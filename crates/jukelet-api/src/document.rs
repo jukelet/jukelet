@@ -18,7 +18,7 @@ use crate::confirmation;
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
-use crate::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
+use crate::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartPlugin};
 use crate::permission::ByToken;
 use crate::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use crate::rules;
@@ -91,6 +91,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<confirmation::Approve>(schemas),
         describe::<confirmation::Deny>(schemas),
         describe::<Compatibility>(schemas),
+        describe::<Devices>(schemas),
         describe::<Overview>(schemas),
         describe::<RestartPlugin>(schemas),
         describe::<ClearStateReplaced>(schemas),

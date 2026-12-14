@@ -1796,6 +1796,110 @@
         ],
         "type": "object"
       },
+      "DeviceInstance": {
+        "additionalProperties": false,
+        "description": "The instance of the configuration that has a device.",
+        "properties": {
+          "name": {
+            "description": "An output by its key, a surface by its place among its station's surfaces, as `streamdeck/0`.",
+            "type": "string"
+          },
+          "station": {
+            "description": "The station whose surface it is; none for an output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DeviceKind": {
+        "description": "What a device is to the node.",
+        "oneOf": [
+          {
+            "const": "output",
+            "description": "A device that plays: a speaker, the machine's own sound.",
+            "type": "string"
+          },
+          {
+            "const": "surface",
+            "description": "A control surface: a deck of keys.",
+            "type": "string"
+          }
+        ]
+      },
+      "DevicePlugin": {
+        "additionalProperties": false,
+        "description": "The devices of one plugin.",
+        "properties": {
+          "add": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewInstance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance to write where the configuration has none of the plugin."
+          },
+          "devices": {
+            "description": "Its devices: those of each instance in the order of the instances, then those a search found, each in the order\nof their identifiers.",
+            "items": {
+              "$ref": "#/components/schemas/SeenDevice"
+            },
+            "type": "array"
+          },
+          "found-by": {
+            "$ref": "#/components/schemas/FoundBy"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind"
+          },
+          "plugin": {
+            "description": "The plugin, as the configuration names it.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why its devices cannot be searched for, or why the last search failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "searching": {
+            "default": false,
+            "description": "Whether a search for its devices runs now: call again for what it finds.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "plugin",
+          "found-by",
+          "devices"
+        ],
+        "type": "object"
+      },
+      "DeviceState": {
+        "description": "Whether a device can be used now.",
+        "oneOf": [
+          {
+            "const": "available",
+            "description": "Its instance reports it, or the last search found it.",
+            "type": "string"
+          },
+          {
+            "const": "unreachable",
+            "description": "A station plays on it and its instance does not report it now, or failed.",
+            "type": "string"
+          }
+        ]
+      },
       "Edit": {
         "description": "One edit of the household's documents.",
         "oneOf": [
@@ -2375,6 +2479,26 @@
           "value"
         ],
         "type": "object"
+      },
+      "FoundBy": {
+        "description": "How the devices of a plugin were learnt.",
+        "oneOf": [
+          {
+            "const": "instances",
+            "description": "From the configuration's instances of the plugin, as they report them.",
+            "type": "string"
+          },
+          {
+            "const": "search",
+            "description": "By the last search, as the configuration has no instance of the plugin.",
+            "type": "string"
+          },
+          {
+            "const": "not-searchable",
+            "description": "Not at all while the configuration has no instance of the plugin: its devices come from its settings or from an\naccount, as `reason` says.",
+            "type": "string"
+          }
+        ]
       },
       "FoundItem": {
         "additionalProperties": false,
@@ -3369,6 +3493,26 @@
         ],
         "type": "object"
       },
+      "NewInstance": {
+        "additionalProperties": false,
+        "description": "An instance of a plugin to write into the configuration.",
+        "properties": {
+          "instance": {
+            "description": "The instance as a document writes it, as `{ \"plugin\": \"network-speakers\" }`."
+          },
+          "key": {
+            "description": "For an output, a key of `outputs` that no output has yet: the instance is written at `[\"outputs\", <key>]`. None\nfor a surface, whose instance is added to the list `surfaces` of the station that is to have its devices.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "instance"
+        ],
+        "type": "object"
+      },
       "Next": {
         "additionalProperties": false,
         "description": "`playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:\nfor the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with\n`conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is its\nlast entry; with `restriction` where a rule of the station's active profile denies the entry; with `no-such-output`\nand `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source first. Where the\nsource answers at once, what comes of it is the call's answer. Where it answers later, the call answers at once with\n`waiting` true: what then plays is told in `playback.now-playing` and in the stream, and an entry refused then is\nrefused as a press's is, in the node's log, with nobody to answer.",
@@ -3380,6 +3524,11 @@
         "required": [
           "output"
         ],
+        "type": "object"
+      },
+      "NodeDevices": {
+        "additionalProperties": false,
+        "description": "`node.devices`: the devices of outputs and surfaces that the node sees, whether the configuration uses them yet or\nnot, by plugin, with what `config.change` writes to use one: for the first start of the WebUI and its settings of\ndevices (F-WEB-3).\n\nA plugin of which the configuration has an instance answers with the devices its instances report, and an output\ndevice a station plays on that its instance does not report is listed as `unreachable`. A plugin of which it has\nnone is searched by the node's program where the program can search it: on the first call, and again on a call a\nminute after the last search. The search runs beside the node; the answer says `searching` while it does and lists\nwhat the last search found, so a client calls again a moment later. A search opens no device and sends a device no\ncommand: it asks a speaker on the network what it is called, and reads the machine's list of attached devices, so\nit neither disturbs what plays nor takes a device that another program holds. A plugin whose devices come from its\nsettings or from an account, and not from a search, is listed with `not-searchable` and the reason.\n\nAn instance of an output or a surface plugin has every device of the plugin that it finds. So a plugin without an\ninstance names the instance to write (`add`); an output's device names the value of a station's `output` that\nplays on it (`output`), with the key `add` proposes where there is no instance yet; and a surface's device is used by\nthe station whose `surfaces` has the plugin's instance. Writing these is `config.change` of the sections `outputs`\nand `stations`, which a person confirms for a token.",
         "type": "object"
       },
       "NotPlayableBecause": {
@@ -4888,6 +5037,79 @@
             "type": "string"
           }
         ]
+      },
+      "SeenDevice": {
+        "additionalProperties": false,
+        "description": "A device the node sees.",
+        "properties": {
+          "id": {
+            "description": "Its identifier, as its plugin names it: the same while it is the same device, as a speaker's room as a word or\na deck's serial number in lower case.",
+            "type": "string"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceInstance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance of the configuration that has it, named as `failed` of `node.overview` names an instance; none for\na device a search found."
+          },
+          "model": {
+            "description": "What the device is, as its maker or the system names it, where a search said; a device's plugin does not say it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What it is called, as a speaker's room; its identifier where the node has not seen it.",
+            "type": "string"
+          },
+          "output": {
+            "description": "For an output's device, the value of a station's `output` that plays on it, as `speakers/kitchen`: with the key of\nits instance, or the key `add` proposes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeviceState"
+          },
+          "stations": {
+            "default": [],
+            "description": "The stations that use it, in the order of their keys: those that play on an output's device, and the station\nwhose surface it is.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SeenDevices": {
+        "additionalProperties": false,
+        "description": "What devices the node sees.",
+        "properties": {
+          "plugins": {
+            "description": "The output plugins first, then the surface plugins, each in the order of their names: those the configuration\nhas an instance of and those the node's program has.",
+            "items": {
+              "$ref": "#/components/schemas/DevicePlugin"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plugins"
+        ],
+        "type": "object"
       },
       "Series": {
         "additionalProperties": false,
@@ -10553,6 +10775,65 @@
         ],
         "summary": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)",
         "x-permission": "signed-in"
+      }
+    },
+    "/api/v1/queries/node.devices": {
+      "get": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "node.devices",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenDevices"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`node.devices`: the devices of outputs and surfaces that the node sees, whether the configuration uses them yet or not, by plugin, with what `config.change` writes to use one: for the first start of the WebUI and its settings of devices (F-WEB-3).  A plugin of which the configuration has an instance answers with the devices its instances report, and an output device a station plays on that its instance does not report is listed as `unreachable`",
+        "x-permission": "administer"
       }
     },
     "/api/v1/queries/node.overview": {

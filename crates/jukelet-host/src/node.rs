@@ -14,6 +14,7 @@
 mod apart;
 mod api;
 mod browse;
+mod devices;
 
 pub(crate) use api::utc;
 mod contain;
@@ -215,6 +216,45 @@ pub trait Plugins {
         let _ = fuse;
         self.surface(plugin, settings, host)
     }
+    /// The output and surface plugins of the program, with how the devices of each are found while the
+    /// configuration has no instance of it (`node.devices`). A program that says none has the node answer only the
+    /// devices of the configuration's instances, as this default does.
+    fn findable(&self) -> Vec<Findable> {
+        Vec::new()
+    }
+}
+
+/// An output or a surface plugin of the program, as `node.devices` lists it.
+#[derive(Clone)]
+pub struct Findable {
+    pub kind: jukelet_api::node::DeviceKind,
+    pub plugin: Slug,
+    pub finding: Finding,
+}
+
+/// How the devices of a plugin are found while the configuration has no instance of it.
+#[derive(Clone)]
+pub enum Finding {
+    /// By a search, which the node runs on a thread of its own, at most one at a time for the plugin. A search opens
+    /// no device and sends a device no command, so that it neither disturbs what plays nor takes a device another
+    /// program holds, and it ends within some seconds; an `Err` says why it failed, in words for a person.
+    Search(DeviceSearch),
+    /// Not without an instance, for the reason given: its devices come from its settings or from an account.
+    Not(String),
+}
+
+/// A search for the devices of a plugin, as [`Finding::Search`] runs it.
+pub type DeviceSearch = Arc<dyn Fn() -> Result<Vec<FoundDevice>, String> + Send + Sync>;
+
+/// A device a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundDevice {
+    /// Its identifier, as an instance of the plugin would name it.
+    pub id: String,
+    /// What it is called, as an instance of the plugin would name it.
+    pub name: String,
+    /// What the device is, as its maker or the system names it, where the search learnt it.
+    pub model: Option<String>,
 }
 
 /// A sign-in the program keeps something of (F-CFG-10), as the node is told of it: the keys it was kept under, and
@@ -951,6 +991,8 @@ struct OutputInstance {
     devices: BTreeMap<String, ConfigKey>,
     /// What each attached device declared it accepts, so that a change of it is seen.
     declared: BTreeMap<String, AcceptedForms>,
+    /// What each attached device is called, as the plugin last said (`node.devices`).
+    names: BTreeMap<String, String>,
 }
 
 struct SurfaceInstance {
@@ -964,6 +1006,8 @@ struct SurfaceInstance {
     place: String,
     plugin: Contained<dyn Surface>,
     devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
+    /// What each attached device is called, as the plugin last said (`node.devices`).
+    names: BTreeMap<String, String>,
 }
 
 /// What the node says in its log, in its order: what went wrong or was done, and the lines that follow a press
@@ -1156,6 +1200,10 @@ pub struct Node {
     listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
     /// What the trees listed of the nodes that clients of the API explore (`tree.list`), the latest used last.
     browsing: Vec<browse::Browse>,
+    /// The output and surface plugins of the program, as it last said, and what searched for the devices of those the
+    /// configuration has no instance of (`node.devices`).
+    findable: Vec<Findable>,
+    searches: BTreeMap<(jukelet_api::node::DeviceKind, Slug), devices::Searched>,
     /// The links of ways to nodes that `tree.list` saw, each a node of a source's tree listing a child node.
     seen: Vec<browse::Seen>,
     /// The searches of nodes of trees by letters whose trees have not answered yet, by the surface whose press began
@@ -1643,6 +1691,8 @@ impl Node {
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
             browsing: Vec::new(),
+            findable: plugins.findable(),
+            searches: BTreeMap::new(),
             seen: Vec::new(),
             searching_nodes: BTreeMap::new(),
             further: BTreeMap::new(),
@@ -2388,6 +2438,8 @@ impl Node {
     }
 
     pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
+        // The program's plugins are the same for every configuration; a program may still say them anew.
+        self.findable = plugins.findable();
         // A change a caller asked for is written to the audit trail before the node first runs it, and is not made
         // when the trail cannot have it: a privileged change is never made without a trace (ADR 0023).
         if let Some(mut tracing) = self.tracing.take() {
@@ -6527,6 +6579,7 @@ impl Node {
         let mut inputs = Vec::new();
         let mut present = BTreeMap::new();
         let mut declared = BTreeMap::new();
+        let mut names = BTreeMap::new();
         let mut with_volume = BTreeSet::new();
         for device in devices {
             let Some(key) = output_key(&instance.key, &device.id) else {
@@ -6593,6 +6646,7 @@ impl Node {
                 with_volume.insert(device.id.clone());
             }
             declared.insert(device.id.clone(), device.accepts);
+            names.insert(device.id.clone(), device.name);
             present.insert(device.id, key);
         }
         for (id, key) in &instance.devices {
@@ -6627,6 +6681,7 @@ impl Node {
         let listed: Vec<String> = present.keys().cloned().collect();
         instance.devices = present;
         instance.declared = declared;
+        instance.names = names;
         self.stop_what_was_left_playing(index, &listed);
         inputs
             .into_iter()
@@ -6701,6 +6756,7 @@ impl Node {
         let mut inputs = Vec::new();
         let mut forget = Vec::new();
         let mut present = BTreeMap::new();
+        let mut names = BTreeMap::new();
         for device in devices {
             let known = instance.devices.get(&device.id).copied();
             let id = match known {
@@ -6730,6 +6786,7 @@ impl Node {
                     id
                 }
             };
+            names.insert(device.id.clone(), device.name);
             present.insert(device.id, (id, device.keys));
         }
         for (id, (surface, _)) in &instance.devices {
@@ -6741,6 +6798,7 @@ impl Node {
             }
         }
         instance.devices = present;
+        instance.names = names;
         forget.into_iter().for_each(|surface| self.forget(surface));
         self.say_clashing_names();
         inputs.into_iter().for_each(|input| self.step(input));
@@ -7749,6 +7807,7 @@ fn new_output(
             plugin,
             devices: BTreeMap::new(),
             declared: BTreeMap::new(),
+            names: BTreeMap::new(),
         };
         (number, output)
     })
@@ -7782,6 +7841,7 @@ fn new_surface(
             place,
             plugin,
             devices: BTreeMap::new(),
+            names: BTreeMap::new(),
         };
         (number, surface)
     })

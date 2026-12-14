@@ -3,13 +3,15 @@
 
 use jukelet_api::config::{Change, Overridden, Steps};
 use jukelet_api::error::Error as Refused;
+use jukelet_api::node::DeviceKind;
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::config::editor::Editor;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
 use jukelet_host::node::{
-    Apart, Author, Configuration, Fuse, Hand, LARGEST_KEY, Node, Plugins, Settings, TakeBack,
+    Apart, Author, Configuration, Findable, Finding, FoundDevice, Fuse, Hand, LARGEST_KEY, Node,
+    Plugins, Settings, TakeBack,
 };
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_api::HostApi;
@@ -42,7 +44,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
-#[cfg(feature = "spotify")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -837,7 +838,106 @@ impl Linked {
     }
 }
 
+/// The output and surface plugins this program links, with how the devices of each are found while the configuration
+/// has no instance of it. A search opens no device and sends none a command: the Sonos speakers are searched for and
+/// asked their names and groups ([`jukelet_plugin_sonos::look`]), the Stream Decks read from the system's list of
+/// attached devices ([`jukelet_plugin_streamdeck::hid::attached`]), and the node's own sound device from the system's
+/// default. The others have devices only through their settings or an account.
+fn findable() -> Vec<Findable> {
+    let plugin = |kind, name: &str, finding| Findable {
+        kind,
+        plugin: name
+            .parse()
+            .expect("the names of the linked plugins are slugs"),
+        finding,
+    };
+    let search =
+        |search: fn() -> Result<Vec<FoundDevice>, String>| Finding::Search(Arc::new(search));
+    let not = |reason: &str| Finding::Not(reason.to_owned());
+    let mut plugins = vec![
+        plugin(
+            DeviceKind::Output,
+            "local-output",
+            search(|| Ok(local_device(jukelet_plugin_local_output::default_device()))),
+        ),
+        plugin(
+            DeviceKind::Output,
+            "simulated-output",
+            not("its one device, a browser's tab, comes with an instance"),
+        ),
+        plugin(
+            DeviceKind::Output,
+            "sonos",
+            search(|| {
+                jukelet_plugin_sonos::look(&jukelet_plugin_sonos::worker::Lan).map(speakers_found)
+            }),
+        ),
+        plugin(
+            DeviceKind::Surface,
+            "streamdeck",
+            search(|| jukelet_plugin_streamdeck::hid::attached().map(decks_found)),
+        ),
+        plugin(
+            DeviceKind::Surface,
+            "virtual-surface",
+            not("its device is made by its settings: its keys, their size and its name"),
+        ),
+    ];
+    if cfg!(feature = "spotify") {
+        plugins.push(plugin(
+            DeviceKind::Output,
+            "spotify-connect",
+            not("its devices are those the accounts of a Spotify source see, once it names the source"),
+        ));
+    }
+    plugins
+}
+
+/// The node's own sound device, as an instance of `local-output` names it, if the machine has one.
+fn local_device(system: Option<String>) -> Vec<FoundDevice> {
+    (system.into_iter())
+        .map(|system| FoundDevice {
+            id: jukelet_plugin_local_output::DEVICE.to_owned(),
+            name: jukelet_plugin_local_output::DEVICE_NAME.to_owned(),
+            model: Some(system).filter(|system| !system.is_empty()),
+        })
+        .collect()
+}
+
+/// The speakers a search found, as an instance of `sonos` names them.
+fn speakers_found(
+    speakers: Vec<(String, jukelet_plugin_sonos::speaker::Description)>,
+) -> Vec<FoundDevice> {
+    (speakers.into_iter())
+        .map(|(id, description)| FoundDevice {
+            id,
+            name: description.room,
+            model: Some(description.model).filter(|model| !model.is_empty()),
+        })
+        .collect()
+}
+
+/// The decks the system lists, as an instance of `streamdeck` names them: by their serial numbers. A deck whose
+/// serial number the system does not list is named by its model as a word, as its instance names it only once it
+/// opened it.
+fn decks_found(decks: Vec<jukelet_plugin_streamdeck::Attached>) -> Vec<FoundDevice> {
+    (decks.into_iter())
+        .map(|deck| {
+            let model = deck.model.name();
+            FoundDevice {
+                id: (deck.serial).unwrap_or_else(|| jukelet_plugin_api::naming::device_word(model)),
+                name: model.to_owned(),
+                model: Some(model.to_owned()),
+            }
+        })
+        .collect()
+}
+
 impl Plugins for Linked {
+    fn findable(&self) -> Vec<Findable> {
+        findable()
+    }
+
     /// The source of an instance ([`Linked::source_maker`]), made in place.
     fn source_of(
         &self,
@@ -1986,6 +2086,69 @@ screens:
         .err()
         .expect("no Spotify Connect output");
         assert_eq!(said, NO_SPOTIFY);
+    }
+
+    #[test]
+    fn the_output_and_surface_plugins_say_how_their_devices_are_found() {
+        let said: Vec<(DeviceKind, String, bool)> = (super::findable().into_iter())
+            .map(|findable| {
+                let searched = matches!(findable.finding, super::Finding::Search(_));
+                (findable.kind, findable.plugin.to_string(), searched)
+            })
+            .collect();
+        let mut expected = vec![
+            (DeviceKind::Output, "local-output".to_owned(), true),
+            (DeviceKind::Output, "simulated-output".to_owned(), false),
+            (DeviceKind::Output, "sonos".to_owned(), true),
+            (DeviceKind::Surface, "streamdeck".to_owned(), true),
+            (DeviceKind::Surface, "virtual-surface".to_owned(), false),
+        ];
+        if cfg!(feature = "spotify") {
+            expected.push((DeviceKind::Output, "spotify-connect".to_owned(), false));
+        }
+        assert_eq!(said, expected);
+    }
+
+    #[test]
+    fn what_a_search_found_is_named_as_an_instance_names_it() {
+        use jukelet_plugin_sonos::speaker::Description;
+        use jukelet_plugin_streamdeck::Attached;
+        let speaker = Description {
+            udn: "RINCON_000000000000001400".into(),
+            room: "Pokój Mii".into(),
+            model: "SYMFONISK Bookshelf".into(),
+        };
+        assert_eq!(
+            super::speakers_found(vec![("pokoj-mii".into(), speaker)]),
+            [FoundDevice {
+                id: "pokoj-mii".into(),
+                name: "Pokój Mii".into(),
+                model: Some("SYMFONISK Bookshelf".into()),
+            }]
+        );
+        let decks = vec![
+            Attached::of(0x008f, Some("AB12C3D4E5")).unwrap(),
+            Attached::of(0x0080, None).unwrap(),
+        ];
+        let found: Vec<(String, String)> = (super::decks_found(decks).into_iter())
+            .map(|deck| (deck.id, deck.name))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("ab12c3d4e5".to_owned(), "Stream Deck XL".to_owned()),
+                ("stream-deck".to_owned(), "Stream Deck".to_owned())
+            ]
+        );
+        assert_eq!(super::local_device(None), []);
+        assert_eq!(
+            super::local_device(Some("Made-up DAC".into())),
+            [FoundDevice {
+                id: "speaker".into(),
+                name: "Audio output".into(),
+                model: Some("Made-up DAC".into()),
+            }]
+        );
     }
 
     #[test]

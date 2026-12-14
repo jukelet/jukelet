@@ -1533,3 +1533,72 @@ fn tokens_and_what_the_audit_trail_says_of_them() {
         }),
     );
 }
+
+#[test]
+fn the_devices_a_node_sees() {
+    use jukelet_api::node::{
+        DeviceInstance, DeviceKind, DevicePlugin, DeviceState, Devices, FoundBy, NewInstance,
+        SeenDevice, SeenDevices,
+    };
+    assert_eq!(
+        (Devices::NAME, Devices::KIND),
+        ("node.devices", Kind::Query)
+    );
+    is_written_as(&Devices {}, json!({}));
+    is_written_as(
+        &SeenDevices {
+            plugins: vec![
+                DevicePlugin {
+                    kind: DeviceKind::Output,
+                    plugin: "network-speakers".into(),
+                    found_by: FoundBy::Search,
+                    reason: None,
+                    searching: false,
+                    add: Some(NewInstance {
+                        key: Some("network-speakers".parse().unwrap()),
+                        instance: json!({ "plugin": "network-speakers" }),
+                    }),
+                    devices: vec![SeenDevice {
+                        id: "kitchen".into(),
+                        name: "Kitchen".into(),
+                        model: Some("Made-up One".into()),
+                        state: DeviceState::Available,
+                        instance: None,
+                        stations: Vec::new(),
+                        output: Some("network-speakers/kitchen".parse().unwrap()),
+                    }],
+                },
+                DevicePlugin {
+                    kind: DeviceKind::Surface,
+                    plugin: "streamdeck".into(),
+                    found_by: FoundBy::Instances,
+                    reason: None,
+                    searching: false,
+                    add: None,
+                    devices: vec![SeenDevice {
+                        id: "ab12c3d4e5".into(),
+                        name: "Stream Deck XL".into(),
+                        model: None,
+                        state: DeviceState::Available,
+                        instance: Some(DeviceInstance {
+                            name: "streamdeck/0".into(),
+                            station: Some("living-room".parse().unwrap()),
+                        }),
+                        stations: vec!["living-room".parse().unwrap()],
+                        output: None,
+                    }],
+                },
+            ],
+        },
+        json!({ "plugins": [
+            { "kind": "output", "plugin": "network-speakers", "found-by": "search", "searching": false,
+              "add": { "key": "network-speakers", "instance": { "plugin": "network-speakers" } },
+              "devices": [ { "id": "kitchen", "name": "Kitchen", "model": "Made-up One", "state": "available",
+                             "stations": [], "output": "network-speakers/kitchen" } ] },
+            { "kind": "surface", "plugin": "streamdeck", "found-by": "instances", "searching": false,
+              "devices": [ { "id": "ab12c3d4e5", "name": "Stream Deck XL", "state": "available",
+                             "instance": { "name": "streamdeck/0", "station": "living-room" },
+                             "stations": ["living-room"] } ] }
+        ] }),
+    );
+}

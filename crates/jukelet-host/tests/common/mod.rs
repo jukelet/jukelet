@@ -699,6 +699,10 @@ pub struct Simulators {
     pub surfaces: RefCell<Vec<Rc<RefCell<VirtualSurface>>>>,
     /// The integration `simulated-integration` created last.
     pub integration: RefCell<Option<Rc<RefCell<SimulatedIntegration>>>>,
+    /// The output and surface plugins this program says it has, with how their devices are found (`node.devices`).
+    pub findable: RefCell<Vec<jukelet_host::node::Findable>>,
+    /// The speakers of the output `found-output`, each by its identifier and name, which an instance of it has.
+    pub speakers: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl Plugins for Simulators {
@@ -795,6 +799,25 @@ impl Plugins for Simulators {
             }));
             *self.fickle.borrow_mut() = Some(state.clone());
             return Ok(Box::new(Fickle { state }));
+        }
+        if plugin.as_str() == "found-output" {
+            let speakers = (self.speakers.lock().unwrap().iter())
+                .map(|(id, name)| Speaker {
+                    id: id.clone(),
+                    name: name.clone(),
+                    accepts: AcceptedForms {
+                        http_schemes: vec!["http".into()],
+                        ..AcceptedForms::default()
+                    },
+                    volume: false,
+                    announce: AnnounceStrategies::default(),
+                    grouping: false,
+                    coordinator: None,
+                })
+                .collect();
+            let output = Rc::new(RefCell::new(SimulatedOutput::new(speakers, host)));
+            self.outputs.borrow_mut().push(output.clone());
+            return Ok(Box::new(Shared(output)));
         }
         if plugin.as_str() != "simulated-output" {
             return Err("this program has no such output plugin".into());
@@ -910,6 +933,10 @@ impl Plugins for Simulators {
         *self.surface.borrow_mut() = Some(surface.clone());
         self.surfaces.borrow_mut().push(surface.clone());
         Ok(Box::new(Shared(surface)))
+    }
+
+    fn findable(&self) -> Vec<jukelet_host::node::Findable> {
+        self.findable.borrow().clone()
     }
 
     fn integration(
