@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the Spotify Connect output: the Spotify Connect devices that a Spotify source's signed-in\naccounts see.",
+  "properties": {
+    "source": {
+      "description": "The key of the source `spotify` whose accounts' devices the output plays on.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "Settings of the plugin `spotify-connect`",
+  "type": "object"
+}

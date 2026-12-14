@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the local files source: the folder whose audio files it offers.",
+  "properties": {
+    "roots": {
+      "description": "The folder whose audio files and folders the source offers, in a list of one: a source offers one folder.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 1,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "roots"
+  ],
+  "title": "Settings of the plugin `local-files`",
+  "type": "object"
+}

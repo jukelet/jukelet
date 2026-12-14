@@ -17,6 +17,7 @@
 mod faulty;
 mod integration;
 mod output;
+pub mod settings;
 mod source;
 mod surface;
 

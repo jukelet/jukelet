@@ -27,6 +27,10 @@ use jukelet_plugin_api::types::{
     PlayableForm,
 };
 use serde::Deserialize;
+pub mod settings;
+
+pub use settings::{Configured, DirectoryChoice, SETTINGS_SCHEMA, SettingsDocument};
+
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -60,12 +64,16 @@ pub const TAGS: usize = 1000;
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
 
 /// A station named in the configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct Station {
-    /// The key it was given, a word: the identifier is `station/<key>`.
+    /// The station's key, a word of lower-case letters, digits and hyphens: the station is the item `station/<key>`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = settings::KEY)))]
     pub key: String,
+    /// The station's name, as it is shown.
     pub name: String,
-    /// The address of its stream, `http` or `https`.
+    /// The address of the station's stream, `http` or `https`.
     pub url: String,
 }
 

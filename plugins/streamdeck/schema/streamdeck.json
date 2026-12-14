@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The Stream Deck surface has no settings: it is every Stream Deck attached to the node's machine, and how bright\nits keys are is the station's.",
+  "title": "Settings of the plugin `streamdeck`",
+  "type": "object"
+}

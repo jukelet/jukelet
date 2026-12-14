@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "Feed": {
+      "additionalProperties": false,
+      "description": "A feed named in the configuration.",
+      "properties": {
+        "key": {
+          "description": "The feed's key, a word of lower-case letters, digits and hyphens: the feed is the item `feed/<key>`.",
+          "pattern": "^[a-z0-9-]+$",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the feed is shown under in place of the title it gives itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The address of the feed, `http` or `https`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the podcasts source: the household's feeds.",
+  "properties": {
+    "every": {
+      "default": "1h",
+      "description": "How often a feed is read again: a whole number and `s`, `m` or `h`, as `30m` or `2h`, of at least five\nminutes.",
+      "pattern": "^[0-9]+[smh]$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "feeds": {
+      "description": "The RSS feeds of the podcasts, each the item `feed/<key>`, whose children are its episodes, the newest first.",
+      "items": {
+        "$ref": "#/$defs/Feed"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "feeds"
+  ],
+  "title": "Settings of the plugin `podcasts`",
+  "type": "object"
+}

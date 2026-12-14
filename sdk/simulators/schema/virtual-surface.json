@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of a virtual surface: one device with a grid of square keys, drawn in a web browser.",
+  "properties": {
+    "columns": {
+      "description": "How many keys a row has.",
+      "format": "uint8",
+      "maximum": 16,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "id": {
+      "default": "deck",
+      "description": "The device's name, a word of lower-case letters, digits and hyphens, so that two virtual surfaces of a node can\nbe told apart.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rows": {
+      "description": "How many rows of keys the device has.",
+      "format": "uint8",
+      "maximum": 16,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "size": {
+      "description": "The side of a key, in pixels.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "rows",
+    "columns",
+    "size"
+  ],
+  "title": "Settings of the plugin `virtual-surface`",
+  "type": "object"
+}

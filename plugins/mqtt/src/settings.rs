@@ -1,7 +1,12 @@
 //! The settings of a connection to a broker: where the broker is, who the node is to it, and under which topics the
 //! node's state and Home Assistant's discovery are published.
 
+use jukelet_plugin_api::settings;
+use serde::Deserialize;
 use std::fmt;
+
+/// The JSON Schema of the settings, generated from [`SettingsDocument`]: what the plugin declares to the node.
+pub const SETTINGS_SCHEMA: &str = include_str!("../schema/mqtt.json");
 
 /// The port of MQTT without TLS.
 pub const PORT: u16 = 1883;
@@ -130,6 +135,54 @@ impl fmt::Debug for Password {
     }
 }
 
+/// The settings of the MQTT integration: the household's broker, where the node publishes its state and takes
+/// commands, as Home Assistant discovers them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SettingsDocument {
+    /// The broker, as `mqtt://<host>` or `mqtt://<host>:<port>` (1883 without a port): a host name, an IPv4 address,
+    /// or an IPv6 address in brackets. MQTT over TLS is not supported yet.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = "^mqtt://[^@/?#]+$")))]
+    pub broker: String,
+    /// The user the node signs in to the broker as; none for a broker that lets anyone in.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// The user's password, best kept as a secret of the node and named here as `{ secret: <name> }`. Only with a
+    /// user.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "secret_text"))]
+    pub password: Option<String>,
+    /// The topic every topic of the node's state and commands begins with, also the node's client identifier at the
+    /// broker: two nodes on one broker need two. Levels of ASCII letters, digits, `-` and `_`, separated by `/`.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = BASE)))]
+    pub base: Option<String>,
+    /// The prefix of Home Assistant's discovery, as Home Assistant is set up to read it.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = DISCOVERY)))]
+    pub discovery: Option<String>,
+}
+
+/// The schema of a setting that grants access: a text, or `{ secret: <name> }`, a secret the node keeps, which it fills
+/// in before the plugin reads the settings. A form does not show it, and the node withholds it from those who read
+/// the configuration: it is `writeOnly`.
+#[cfg(feature = "schema")]
+fn secret_text(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "anyOf": [
+            { "type": "string" },
+            {
+                "type": "object",
+                "properties": { "secret": { "type": "string", "description": "The name of a secret of the node." } },
+                "required": ["secret"],
+                "additionalProperties": false
+            }
+        ],
+        "writeOnly": true
+    })
+}
+
 /// The settings of a connection to a broker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -187,35 +240,29 @@ impl Settings {
         Ok(())
     }
 
-    /// The settings as the configuration writes them, after the host filled in the secret of `password`:
-    /// `broker` (`mqtt://<host>` or `mqtt://<host>:<port>`), and the optional `user`, `password`, `base` and
-    /// `discovery`. They are
-    /// checked as [`Settings::check`] checks them; the message names the setting at fault.
+    /// The settings as the configuration writes them ([`SettingsDocument`]), after the host filled in the secret of
+    /// `password`. They are checked as [`Settings::check`] checks them; the message names the setting at fault, and
+    /// never quotes what `password` holds.
     pub fn read(written: &serde_json::Map<String, serde_json::Value>) -> Result<Settings, String> {
-        const KNOWN: [&str; 5] = ["broker", "user", "password", "base", "discovery"];
-        if let Some(unknown) = written.keys().find(|key| !KNOWN.contains(&key.as_str())) {
-            return Err(format!(
-                "unknown setting `{unknown}`; the settings are {}",
-                KNOWN.join(", ")
-            ));
+        if !written.contains_key("broker") {
+            return Err(
+                "`broker` is missing: it names the broker, as `mqtt://broker.example`".into(),
+            );
         }
-        let text = |name: &str| -> Result<Option<String>, String> {
-            match written.get(name) {
-                None => Ok(None),
-                Some(serde_json::Value::String(value)) => Ok(Some(value.clone())),
-                Some(_) => Err(format!("`{name}` is a text")),
-            }
-        };
-        let broker = text("broker")?
-            .ok_or("`broker` is missing: it names the broker, as `mqtt://broker.example`")?;
-        let mut settings =
-            Settings::new(Broker::parse(&broker).map_err(|reason| format!("`broker`: {reason}"))?);
-        settings.user = text("user")?;
-        settings.password = text("password")?.map(Password::new);
-        if let Some(base) = text("base")? {
+        let document: SettingsDocument =
+            settings::read(written).map_err(|reason| match reason.starts_with("'password'") {
+                true => "`password` is a text".to_owned(),
+                false => reason,
+            })?;
+        let mut settings = Settings::new(
+            Broker::parse(&document.broker).map_err(|reason| format!("`broker`: {reason}"))?,
+        );
+        settings.user = document.user;
+        settings.password = document.password.map(Password::new);
+        if let Some(base) = document.base {
             settings.base = base;
         }
-        if let Some(discovery) = text("discovery")? {
+        if let Some(discovery) = document.discovery {
             settings.discovery = discovery;
         }
         settings.check()?;
@@ -419,14 +466,21 @@ mod tests {
             assert!(error.contains(part), "{error}");
         };
         refused(serde_json::json!({}), "`broker` is missing");
-        refused(serde_json::json!({ "broker": 1883 }), "`broker` is a text");
+        refused(
+            serde_json::json!({ "broker": 1883 }),
+            "'broker': invalid type",
+        );
+        refused(
+            serde_json::json!({ "broker": "mqtt://broker.example", "user": "jukelet", "password": 4321 }),
+            "`password` is a text",
+        );
         refused(
             serde_json::json!({ "broker": "broker.example" }),
             "`broker`: 'broker.example' cannot name a broker",
         );
         refused(
             serde_json::json!({ "broker": "mqtt://broker.example", "port": 1883 }),
-            "unknown setting `port`",
+            "unknown field `port`",
         );
         refused(
             serde_json::json!({ "broker": "mqtt://broker.example", "password": "made-up-secret" }),

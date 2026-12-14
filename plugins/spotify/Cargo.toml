@@ -21,13 +21,17 @@ jukelet-plugin-api = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# The JSON Schema of the settings, generated from the type they are read into by the tests only.
+schemars = { workspace = true, optional = true }
 
 [features]
+# The settings' JSON Schema derived from their type, for the test that keeps the plugin's file of it in step.
+schema = ["dep:schemars"]
 # A made-up Web API player for the tests of the output `spotify-connect`, here and in the programs that link it.
 test-support = []
 
 [dev-dependencies]
-jukelet-plugin-spotify = { workspace = true, features = ["test-support"] }
+jukelet-plugin-spotify = { workspace = true, features = ["schema", "test-support"] }
 jukelet-sdk = { workspace = true }
 # The tests speak to a stand-in for the service on this machine through the node's own client (ADR 0031).
 jukelet-core = { workspace = true }

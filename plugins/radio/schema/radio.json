@@ -1,0 +1,66 @@
+{
+  "$defs": {
+    "Directory": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "pattern": "^https://[^?#]+$",
+          "type": "string"
+        }
+      ]
+    },
+    "Station": {
+      "additionalProperties": false,
+      "description": "A station named in the configuration.",
+      "properties": {
+        "key": {
+          "description": "The station's key, a word of lower-case letters, digits and hyphens: the station is the item `station/<key>`.",
+          "pattern": "^[a-z0-9-]+$",
+          "type": "string"
+        },
+        "name": {
+          "description": "The station's name, as it is shown.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The address of the station's stream, `http` or `https`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the radio source: stations named here, and the stations of a radio-browser directory.",
+  "properties": {
+    "directory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Directory"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": true,
+      "description": "Whether the stations of a radio-browser directory are offered: `true`, `false`, or the `https` address of a\nradio-browser server to read them from, without a query."
+    },
+    "stations": {
+      "description": "The household's stations, each the item `station/<key>`, listed in this order.",
+      "items": {
+        "$ref": "#/$defs/Station"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Settings of the plugin `radio`",
+  "type": "object"
+}

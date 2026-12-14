@@ -47,6 +47,7 @@ pub mod limits;
 #[cfg(feature = "test-support")]
 pub mod made_up;
 pub mod pkce;
+pub mod settings;
 pub mod sign_in;
 pub mod tokens;
 

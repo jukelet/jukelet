@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the simulated output: one device, `browser`, that plays in a web browser.",
+  "properties": {
+    "speed": {
+      "description": "How many times as fast as real time the position moves while the device plays, for tests that need progress.\nWithout it the position stays where it started.",
+      "format": "uint16",
+      "maximum": 1000,
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "title": "Settings of the plugin `simulated-output`",
+  "type": "object"
+}
