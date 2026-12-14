@@ -293,8 +293,28 @@ pub fn effect(operation: &str) -> Option<Effect> {
         .map(|(_, effect)| *effect)
 }
 
+/// Why an operation that changes or reads the configuration one thing at a time is not offered yet: its tool is to
+/// be described for an assistant first.
+const NOT_YET: &str =
+    "a command of the configuration is offered once its tool is described for an assistant";
+
 /// The operations an assistant is not offered, each with the reason it is told when it asks for one.
 pub const REFUSED: &[(&str, &str)] = &[
+    ("screen.create", NOT_YET),
+    ("screen.update", NOT_YET),
+    ("screen.remove", NOT_YET),
+    ("tile.add", NOT_YET),
+    ("tile.update", NOT_YET),
+    ("tile.move", NOT_YET),
+    ("tile.remove", NOT_YET),
+    ("tile.bind", NOT_YET),
+    ("tile.unbind", NOT_YET),
+    ("tile.hide-for", NOT_YET),
+    ("tile.show-for", NOT_YET),
+    ("behaviour.set", NOT_YET),
+    ("behaviour.clear", NOT_YET),
+    ("screen.list", NOT_YET),
+    ("screen.get", NOT_YET),
     (
         "account.sign-in.begin",
         "a person signs an account in, with `jukelet accounts sign-in`",

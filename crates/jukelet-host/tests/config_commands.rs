@@ -1,0 +1,856 @@
+//! The commands that change the configuration one thing at a time (F-MCP-3, F-SCR-4, S-05): each is made into the
+//! edits of `config.change` and goes its way, checked as a whole, written into the household's documents in place as
+//! one step of the history that `config.undo` takes back; with `dry-run` it says what it would change and changes
+//! nothing.
+
+mod common;
+
+use common::*;
+use jukelet_api::behaviour::{ClearBehaviour, Explain, SetBehaviour};
+use jukelet_api::config::{Edited, Undo};
+use jukelet_api::error::ErrorKind;
+use jukelet_api::screen::{
+    CreateScreen, GetScreen, LayoutMode, ListScreens, RemoveScreen, UpdateScreen,
+};
+use jukelet_api::search::{Search, SearchState};
+use jukelet_api::surface::{Gesture, Screen};
+use jukelet_api::tile::{
+    ActionStep, AddTile, BindTile, Binding, GridCell, HideTile, ItemAtSource, MoveTile, RemoveTile,
+    ShowTile, TileContent, TileItem, TilePart, TilePosition, UnbindTile, UpdateTile,
+};
+use jukelet_api::token::Scope;
+use jukelet_host::caller::{Caller, Grants, Role};
+use jukelet_host::config::Layers;
+use jukelet_host::config::editor::Editor;
+use jukelet_host::node::Node;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// A household as a person wrote it, with comments, a source that searches and a second screen with a fixed layout.
+const WRITTEN: &str = r#"# The family's jukebox.
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: { service: true }
+    accounts: { family: {} }
+    default-account: family
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+    selectable-profiles: [family, leo]
+profiles:
+  family: { name: Rodzina, home: music }
+  leo:
+    name: Leo
+    home: music
+    screens: [music, grid]
+screens:
+  music:
+    name: Music
+    placements:
+      # The first tune stays first.
+      tune: { order: 10, item: { source: streaming, path: tune }, label: Tune }
+      zebra: { order: 20, item: { source: streaming, path: library/news }, label: Zebra }
+  grid:
+    name: Grid
+    layout:
+      mode: fixed
+      variants:
+        "3x2": { one: [1, 1] }
+    placements:
+      one: { order: 10, label: One, action: say.time }
+"#;
+
+fn key<T: std::str::FromStr>(text: &str) -> T
+where
+    T::Err: std::fmt::Debug,
+{
+    text.parse().unwrap()
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("config-commands")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), WRITTEN).unwrap();
+    folder
+}
+
+/// A node of the household in its own folder, with the account of its service signed in and what changes its
+/// documents.
+fn start(name: &str) -> (Node, PathBuf) {
+    let folder = folder(name);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_events();
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    (node, folder)
+}
+
+fn home(folder: &Path) -> String {
+    std::fs::read_to_string(folder.join("home.yaml")).unwrap()
+}
+
+/// The labels of the keys the deck shows.
+fn labels(node: &mut Node) -> Vec<String> {
+    let shown = node
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
+        .unwrap();
+    shown.keys.into_iter().map(|key| key.label).collect()
+}
+
+fn add(screen: &str, content: Option<TileContent>, label: Option<&str>) -> AddTile {
+    AddTile {
+        screen: key(screen),
+        tile: None,
+        content,
+        label: label.map(str::to_owned),
+        icon: None,
+        at: None,
+        dry_run: false,
+        session: None,
+        description: None,
+    }
+}
+
+fn at_source(path: &str) -> Option<TileContent> {
+    Some(TileContent::Item(TileItem::AtSource(ItemAtSource {
+        source: "streaming".into(),
+        path: path.into(),
+    })))
+}
+
+/// The tiles of a screen in its order, by their keys.
+fn tiles(node: &mut Node, screen: &str) -> Vec<(String, i32)> {
+    let screen = node
+        .screen_get(
+            &Caller::local(),
+            &GetScreen {
+                screen: key(screen),
+            },
+        )
+        .unwrap();
+    (screen.tiles.into_iter())
+        .map(|tile| (tile.tile.to_string(), tile.order))
+        .collect()
+}
+
+/// S-05 as the API serves it: an assistant searches, asks what adding the item would change, adds it, sees it on the
+/// device, and takes it back with `config.undo` of its session. The comment a person wrote stays throughout.
+#[test]
+fn s05_an_item_found_is_added_with_a_preview_and_taken_back() {
+    let (mut node, folder) = start("s05");
+    let local = Caller::local();
+    let found = node
+        .search(
+            &local,
+            &Search {
+                source: key("streaming"),
+                query: "News".into(),
+                types: None,
+                station: None,
+                profile: None,
+                cursor: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(found.state, SearchState::Found);
+    let item = &found.items[0];
+    let mut command = add("music", at_source(&item.path), Some("Evening news"));
+    command.session = Some("assistant-1".into());
+    command.at = Some(TilePosition::After(key("tune")));
+
+    // The preview says what would change, and nothing is.
+    let preview = node
+        .tile_add(
+            &local,
+            &AddTile {
+                dry_run: true,
+                ..command.clone()
+            },
+        )
+        .unwrap();
+    assert!(!preview.made && preview.step.is_none());
+    assert_eq!(preview.key, "evening-news");
+    assert!(
+        preview
+            .patch
+            .starts_with("--- a/home.yaml\n+++ b/home.yaml\n"),
+        "{}",
+        preview.patch
+    );
+    // Only the lines it adds, none around them, and none taken away.
+    let added: Vec<&str> = (preview.patch.lines().skip(3))
+        .map(|line| line.strip_prefix('+').expect("only lines added"))
+        .collect();
+    assert_eq!(
+        added,
+        [
+            "      evening-news:",
+            "        item:",
+            "          path: library/news",
+            "          source: streaming",
+            "        label: Evening news",
+            "        order: 15",
+        ]
+    );
+    assert!(!preview.patch.contains("first tune"), "no line around it");
+    assert_eq!(home(&folder), WRITTEN);
+    assert!(!labels(&mut node).contains(&"Evening news".to_owned()));
+
+    // Made, it is a step of the history, on the device at once, and the comment stays.
+    let made = node.tile_add(&local, &command).unwrap();
+    assert!(made.made);
+    assert_eq!(made.patch, preview.patch);
+    let step = made.step.clone().expect("a step of the history");
+    assert!(home(&folder).contains("# The first tune stays first."));
+    assert!(home(&folder).contains("evening-news"));
+    assert_eq!(labels(&mut node)[..3], ["Tune", "Evening news", "Zebra"]);
+    assert_eq!(
+        tiles(&mut node, "music"),
+        [
+            ("tune".into(), 10),
+            ("evening-news".into(), 15),
+            ("zebra".into(), 20)
+        ]
+    );
+
+    // "Undo that": the session's step is taken back, and the documents are as the person wrote them.
+    let undone = node
+        .config_undo(
+            &local,
+            &Undo {
+                session: Some("assistant-1".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(undone, step);
+    assert_eq!(home(&folder), WRITTEN);
+    assert!(!labels(&mut node).contains(&"Evening news".to_owned()));
+}
+
+/// A tile goes where F-SCR-4 says: at the end, before or after a tile, in the alphabet's order, and where there is no
+/// room between two orders the screen's tiles are numbered anew.
+#[test]
+fn a_tile_goes_where_its_position_says() {
+    let (mut node, _folder) = start("positions");
+    let local = Caller::local();
+    let mut end = add("music", at_source("tune"), Some("Again"));
+    end.tile = Some(key("again"));
+    assert_eq!(node.tile_add(&local, &end).unwrap().key, "again");
+    // The alphabet puts it before the first tile whose name comes after its own.
+    let mut alpha = add("music", at_source("tune"), Some("Mango"));
+    alpha.at = Some(TilePosition::Alphabetical);
+    node.tile_add(&local, &alpha).unwrap();
+    assert_eq!(
+        tiles(&mut node, "music"),
+        [
+            ("mango".into(), 0),
+            ("tune".into(), 10),
+            ("zebra".into(), 20),
+            ("again".into(), 30)
+        ]
+    );
+    // Between two orders there is room, until there is none: then the tiles are numbered anew in tens.
+    let after = |label: &str, tile: &str| {
+        let mut command = add("music", at_source("tune"), Some(label));
+        command.at = Some(TilePosition::After(key(tile)));
+        command
+    };
+    let mut before = add("music", at_source("tune"), Some("Kiwi"));
+    before.at = Some(TilePosition::Before(key("zebra")));
+    assert_eq!(node.tile_add(&local, &before).unwrap().edits.len(), 1);
+    node.tile_add(&local, &after("Lime", "kiwi")).unwrap();
+    node.tile_add(&local, &after("Fig", "kiwi")).unwrap();
+    let renumbered = node.tile_add(&local, &after("Date", "kiwi")).unwrap();
+    assert!(renumbered.edits.len() > 1, "{:?}", renumbered.edits);
+    assert_eq!(
+        tiles(&mut node, "music"),
+        [
+            ("mango".into(), 10),
+            ("tune".into(), 20),
+            ("kiwi".into(), 30),
+            ("date".into(), 40),
+            ("fig".into(), 50),
+            ("lime".into(), 60),
+            ("zebra".into(), 70),
+            ("again".into(), 80)
+        ]
+    );
+
+    // A move keeps the others in their order.
+    node.tile_move(
+        &local,
+        &MoveTile {
+            screen: key("music"),
+            tile: key("again"),
+            at: TilePosition::Before(key("tune")),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let keys: Vec<String> = tiles(&mut node, "music")
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "mango", "again", "tune", "kiwi", "date", "fig", "lime", "zebra"
+        ]
+    );
+
+    // A key the screen has, and a tile that is not there, are refused.
+    let mut taken = add("music", None, Some("Tune"));
+    taken.tile = Some(key("tune"));
+    assert_eq!(
+        node.tile_add(&local, &taken).unwrap_err().reason.as_deref(),
+        Some("key-taken")
+    );
+    let mut nowhere = add("music", None, Some("X"));
+    nowhere.at = Some(TilePosition::After(key("nothing")));
+    assert_eq!(
+        node.tile_add(&local, &nowhere)
+            .unwrap_err()
+            .reason
+            .as_deref(),
+        Some("no-such-tile")
+    );
+}
+
+/// On a fixed layout a tile takes a key of a variant, given or the first free one, and a key that a tile takes is
+/// refused.
+#[test]
+fn a_tile_takes_a_key_of_a_fixed_layout() {
+    let (mut node, _folder) = start("cells");
+    let local = Caller::local();
+    let action = |name: &str| {
+        Some(TileContent::Action(ActionStep {
+            action: name.into(),
+            with: None,
+        }))
+    };
+    let mut free = add("grid", action("say.profile"), Some("Who"));
+    free.at = Some(TilePosition::FirstFree);
+    let added = node.tile_add(&local, &free).unwrap();
+    assert!(
+        (added.edits.iter()).any(|edit| serde_json::to_string(edit)
+            .unwrap()
+            .contains(r#"["screens","grid","layout","variants","3x2","who"]"#)),
+        "{:?}",
+        added.edits
+    );
+    let detail = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("grid"),
+            },
+        )
+        .unwrap();
+    let who = detail
+        .tiles
+        .iter()
+        .find(|tile| tile.tile.as_str() == "who")
+        .unwrap();
+    assert_eq!((who.cells[0].row, who.cells[0].column), (1, 2));
+
+    let cell = |row, column| {
+        TilePosition::Cell(GridCell {
+            variant: "3x2".into(),
+            row,
+            column,
+        })
+    };
+    let mut taken = add("grid", action("say.time"), Some("Time"));
+    taken.at = Some(cell(1, 1));
+    assert_eq!(
+        node.tile_add(&local, &taken).unwrap_err().reason.as_deref(),
+        Some("cell-taken")
+    );
+    let moved = node
+        .tile_move(
+            &local,
+            &MoveTile {
+                screen: key("grid"),
+                tile: key("one"),
+                at: cell(2, 3),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(moved.edits.len(), 1, "the order stays: {:?}", moved.edits);
+    let detail = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("grid"),
+            },
+        )
+        .unwrap();
+    let one = detail
+        .tiles
+        .iter()
+        .find(|tile| tile.tile.as_str() == "one")
+        .unwrap();
+    assert_eq!((one.cells[0].row, one.cells[0].column), (2, 3));
+}
+
+/// A tile is changed, bound, hidden for a profile, shown again and taken away, each a step.
+#[test]
+fn a_tile_is_changed_bound_hidden_and_removed() {
+    let (mut node, folder) = start("tile");
+    let local = Caller::local();
+    node.tile_update(
+        &local,
+        &UpdateTile {
+            screen: key("music"),
+            tile: key("zebra"),
+            content: None,
+            label: Some("Zebra stories".into()),
+            icon: None,
+            unset: Vec::new(),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    assert!(labels(&mut node).contains(&"Zebra stories".to_owned()));
+    node.tile_update(
+        &local,
+        &UpdateTile {
+            screen: key("music"),
+            tile: key("zebra"),
+            content: Some(TileContent::Action(ActionStep {
+                action: "say.time".into(),
+                with: None,
+            })),
+            label: None,
+            icon: None,
+            unset: vec![TilePart::Label],
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let detail = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("music"),
+            },
+        )
+        .unwrap();
+    let zebra = detail
+        .tiles
+        .iter()
+        .find(|tile| tile.tile.as_str() == "zebra")
+        .unwrap();
+    assert_eq!(zebra.label, None);
+    assert_eq!(
+        zebra.content,
+        Some(TileContent::Action(ActionStep {
+            action: "say.time".into(),
+            with: None
+        }))
+    );
+
+    let bind = BindTile {
+        screen: key("music"),
+        tile: key("tune"),
+        gesture: Gesture::LongPress,
+        action: Binding::Steps(vec![
+            ActionStep {
+                action: "volume.set".into(),
+                with: Some(json!({ "percent": 20 })),
+            },
+            ActionStep {
+                action: "tile.default".into(),
+                with: None,
+            },
+        ]),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.tile_bind(&local, &bind).unwrap();
+    assert!(home(&folder).contains("long-press"));
+    let detail = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("music"),
+            },
+        )
+        .unwrap();
+    assert_eq!(detail.tiles[0].bound, ["long-press"]);
+    let unbind = UnbindTile {
+        screen: key("music"),
+        tile: key("tune"),
+        gesture: Gesture::LongPress,
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    assert!(node.tile_unbind(&local, &unbind).unwrap().step.is_some());
+    assert!(!home(&folder).contains("long-press"));
+    // Unbinding what is not bound changes nothing.
+    let again = node.tile_unbind(&local, &unbind).unwrap();
+    assert!(again.made && again.step.is_none() && again.edits.is_empty());
+
+    // Hidden for Leo, whose list of screens holds it now with the tile among its hidden placements.
+    let hide = HideTile {
+        screen: key("music"),
+        tile: key("tune"),
+        profile: key("leo"),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.tile_hide_for(&local, &hide).unwrap();
+    assert!(home(&folder).contains("hidden-placements"));
+    let show = ShowTile {
+        screen: key("music"),
+        tile: key("tune"),
+        profile: key("leo"),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.tile_show_for(&local, &show).unwrap();
+    assert!(!home(&folder).contains("hidden-placements"));
+    // A profile without a list of screens is given the list of every screen it has now.
+    let family = node
+        .tile_hide_for(
+            &local,
+            &HideTile {
+                profile: key("family"),
+                dry_run: true,
+                ..hide.clone()
+            },
+        )
+        .unwrap();
+    assert!(family.patch.contains("screens"), "{}", family.patch);
+
+    // A tile a profile hides is taken out of its list as it is removed, which the configuration would refuse otherwise.
+    node.tile_hide_for(&local, &hide).unwrap();
+    let removed = node
+        .tile_remove(
+            &local,
+            &RemoveTile {
+                screen: key("music"),
+                tile: key("tune"),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(removed.edits.len(), 2, "{:?}", removed.edits);
+    assert!(!home(&folder).contains("tune:"));
+    assert!(home(&folder).contains("# The family's jukebox."));
+}
+
+/// What the configuration would not take is refused with the path and the reason, and nothing is changed: an action
+/// the node does not know, a screen still in use.
+#[test]
+fn a_change_the_configuration_would_not_take_is_refused_with_its_path() {
+    let (mut node, folder) = start("refused");
+    let local = Caller::local();
+    let refused = node
+        .tile_bind(
+            &local,
+            &BindTile {
+                screen: key("music"),
+                tile: key("tune"),
+                gesture: Gesture::Press,
+                action: Binding::One(ActionStep {
+                    action: "rocket.launch".into(),
+                    with: None,
+                }),
+                dry_run: true,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Validation);
+    assert!(
+        refused.message.contains("rocket.launch"),
+        "{}",
+        refused.message
+    );
+
+    let refused = node
+        .screen_remove(
+            &local,
+            &RemoveScreen {
+                screen: key("music"),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("invalid-configuration"));
+    assert!(
+        refused.message.contains("profiles.family.home"),
+        "{}",
+        refused.message
+    );
+    let refused = node
+        .tile_add(&local, &add("nowhere", None, Some("X")))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-such-screen"));
+    assert_eq!(home(&folder), WRITTEN);
+}
+
+/// A screen is made, changed and taken away, and a tile opens it.
+#[test]
+fn a_screen_is_made_changed_and_removed() {
+    let (mut node, folder) = start("screens");
+    let local = Caller::local();
+    let made = node
+        .screen_create(
+            &local,
+            &CreateScreen {
+                screen: None,
+                name: "Bajki na dobranoc".into(),
+                template: None,
+                layout: Some(LayoutMode::Automatic),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(made.key, "bajki-na-dobranoc");
+    let listed = node.screen_list(&local, &ListScreens {}).unwrap();
+    assert!((listed.screens.iter()).any(|screen| screen.screen.to_string() == "bajki-na-dobranoc"));
+    node.screen_update(
+        &local,
+        &UpdateScreen {
+            screen: key("bajki-na-dobranoc"),
+            name: Some("Bajki".into()),
+            template: None,
+            layout: None,
+            unset: Vec::new(),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    assert!(home(&folder).contains("name: Bajki"));
+    node.tile_add(
+        &local,
+        &add(
+            "music",
+            Some(TileContent::Screen("bajki-na-dobranoc".into())),
+            None,
+        ),
+    )
+    .unwrap();
+    // Still opened by a tile: refused until the tile goes.
+    let remove = RemoveScreen {
+        screen: key("bajki-na-dobranoc"),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let refused = node.screen_remove(&local, &remove).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("invalid-configuration"));
+    node.tile_remove(
+        &local,
+        &RemoveTile {
+            screen: key("music"),
+            tile: key("bajki-na-dobranoc"),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    node.screen_remove(&local, &remove).unwrap();
+    assert!(!home(&folder).contains("Bajki"));
+}
+
+/// A behaviour is set at a rung and cleared, and `behaviour.explain` says where its value comes from.
+#[test]
+fn a_behaviour_is_set_and_cleared_at_a_place_of_the_cascade() {
+    let (mut node, folder) = start("behaviours");
+    let local = Caller::local();
+    let explain = |node: &mut Node| {
+        node.explain(
+            &local,
+            &Explain {
+                behaviour: "core.next".into(),
+                profile: Some(key("leo")),
+                station: None,
+                screen: Some(key("music")),
+                placement: Some(key("tune")),
+                item: None,
+                item_type: None,
+            },
+        )
+        .unwrap()
+    };
+    let set = SetBehaviour {
+        behaviour: "core.next".into(),
+        value: json!("none"),
+        profile: Some(key("leo")),
+        item_type: None,
+        screen: Some(key("music")),
+        tile: None,
+        item: None,
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let made = node.behaviour_set(&local, &set).unwrap();
+    assert_eq!(made.key, "core.next");
+    let explained = explain(&mut node);
+    assert_eq!(explained.value, json!("none"));
+    assert_eq!(explained.found[0].rung, 7);
+    assert!(home(&folder).contains("core.next: none"));
+
+    // A value the behaviour does not take is refused, and a place that cannot be is said.
+    let refused = node
+        .behaviour_set(
+            &local,
+            &SetBehaviour {
+                value: json!("sideways"),
+                ..set.clone()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Validation);
+    let refused = node
+        .behaviour_set(
+            &local,
+            &SetBehaviour {
+                item_type: Some("album".into()),
+                ..set.clone()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("malformed"));
+
+    let clear = ClearBehaviour {
+        behaviour: "core.next".into(),
+        profile: Some(key("leo")),
+        item_type: None,
+        screen: Some(key("music")),
+        tile: None,
+        item: None,
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.behaviour_clear(&local, &clear).unwrap();
+    assert_eq!(explain(&mut node).found.len(), 1, "the default alone");
+    assert!(!home(&folder).contains("core.next"));
+}
+
+/// Who may: a guest edits nothing; a member's token edits screens, and is held for a person's confirmation where the
+/// change reaches a profile; its steps are its own to take back.
+#[test]
+fn the_commands_are_checked_as_config_change_is() {
+    let (mut node, folder) = start("permissions");
+    let guest = Caller::user("guest", Role::Guest, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let refused = node
+        .tile_add(&guest, &add("music", at_source("tune"), Some("Again")))
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Permission);
+    let everyone = ["family", "leo"]
+        .map(key)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let member =
+        Caller::user("ada", Role::Member, None, BTreeSet::new(), everyone.clone()).unwrap();
+    let token = member
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let made = node
+        .tile_add(&token, &add("music", at_source("tune"), Some("Again")))
+        .unwrap();
+    assert!(made.step.is_some());
+    let refused = node
+        .tile_hide_for(
+            &token,
+            &HideTile {
+                screen: key("music"),
+                tile: key("again"),
+                profile: key("leo"),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    assert_eq!(
+        node.config_undo(&token, &Undo { session: None }),
+        Ok(made.step.unwrap())
+    );
+    assert_eq!(home(&folder), WRITTEN);
+    let refused = node
+        .tile_add(
+            &Caller::anonymous(),
+            &add("music", at_source("tune"), Some("Again")),
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Authentication);
+}
+
+/// What a command answers is JSON as the API's documents describe it.
+#[test]
+fn an_answer_reads_back() {
+    let (mut node, _folder) = start("answer");
+    let made = node
+        .tile_add(
+            &Caller::local(),
+            &AddTile {
+                dry_run: true,
+                ..add("music", at_source("tune"), None)
+            },
+        )
+        .unwrap();
+    let value: Value = serde_json::to_value(&made).unwrap();
+    assert_eq!(value["key"], "tune-2");
+    assert_eq!(value["made"], false);
+    let back: Edited = serde_json::from_value(value).unwrap();
+    assert_eq!(back, made);
+}

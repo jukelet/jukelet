@@ -1,11 +1,11 @@
 //! The plugins this program is built with (ADR 0004): linked into the binary, and handed to the node by the
 //! name a configuration calls them.
 
-use jukelet_api::config::{Change, Overridden, Steps};
+use jukelet_api::config::{Change, Edit, Overridden, Steps};
 use jukelet_api::error::Error as Refused;
 use jukelet_api::node::DeviceKind;
 use jukelet_domain::id::{ConfigKey, Slug};
-use jukelet_host::config::editor::Editor;
+use jukelet_host::config::editor::{Editor, Stepped};
 use jukelet_host::config::schema::Declared;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
@@ -592,16 +592,29 @@ impl Changes {
 }
 
 impl Configuration for Changes {
-    fn change(&mut self, node: &mut Node, change: &Change, author: Author) -> Result<(), Refused> {
-        let made = self
-            .editor
-            .borrow_mut()
-            .change(node, &*self.plugins, change, author)?;
+    fn change(
+        &mut self,
+        node: &mut Node,
+        change: &Change,
+        author: Author,
+    ) -> Result<Option<Stepped>, Refused> {
+        let (made, stepped) =
+            self.editor
+                .borrow_mut()
+                .change_stepped(node, &*self.plugins, change, author)?;
         self.made(
             made,
             "the configuration was changed through the API and applied",
         );
-        Ok(())
+        Ok(stepped)
+    }
+
+    fn preview(&mut self, _: &Node, edits: &[Edit]) -> Result<String, Refused> {
+        self.editor.borrow().preview(edits)
+    }
+
+    fn written(&mut self, _: &Node) -> Result<serde_json::Map<String, serde_json::Value>, Refused> {
+        self.editor.borrow().written()
     }
 
     fn overrides(&mut self, node: &Node) -> Result<Overridden, Refused> {

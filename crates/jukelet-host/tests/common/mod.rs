@@ -971,10 +971,23 @@ impl jukelet_host::node::Configuration for Kept {
         node: &mut Node,
         change: &jukelet_api::config::Change,
         author: jukelet_host::node::Author,
-    ) -> Result<(), jukelet_api::error::Error> {
+    ) -> Result<Option<jukelet_host::config::editor::Stepped>, jukelet_api::error::Error> {
         self.editor
-            .change(node, &self.plugins, change, author)
-            .map(|_| ())
+            .change_stepped(node, &self.plugins, change, author)
+            .map(|(_, stepped)| stepped)
+    }
+    fn preview(
+        &mut self,
+        _: &Node,
+        edits: &[jukelet_api::config::Edit],
+    ) -> Result<String, jukelet_api::error::Error> {
+        self.editor.preview(edits)
+    }
+    fn written(
+        &mut self,
+        _: &Node,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, jukelet_api::error::Error> {
+        self.editor.written()
     }
     fn overrides(
         &mut self,

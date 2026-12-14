@@ -40,6 +40,7 @@ pub mod setup;
 pub mod station;
 pub mod stream;
 pub mod surface;
+pub mod tile;
 pub mod token;
 pub mod tree;
 pub mod user;

@@ -125,6 +125,8 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-in_finish` | A person signs an account in, with `jukelet accounts sign-in`. |
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
+| `behaviour_clear` | A command of the configuration is offered once its tool is described for an assistant. |
+| `behaviour_set` | A command of the configuration is offered once its tool is described for an assistant. |
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
 | `config_history` | Its steps hold values of the configuration as they are written, which can hold an address with a password. |
 | `config_history-delete` | A deletion of the history of the configuration cannot be undone, and a person confirms it outside the conversation. |
@@ -139,6 +141,11 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `node_devices` | It makes the node search the network and the machine for devices, and what it answers serves a change of the configuration, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `plugin_restart` | Whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
+| `screen_create` | A command of the configuration is offered once its tool is described for an assistant. |
+| `screen_get` | A command of the configuration is offered once its tool is described for an assistant. |
+| `screen_list` | A command of the configuration is offered once its tool is described for an assistant. |
+| `screen_remove` | A command of the configuration is offered once its tool is described for an assistant. |
+| `screen_update` | A command of the configuration is offered once its tool is described for an assistant. |
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |
 | `series_restart` | Starting a series again cannot be undone, and no key on the device does it. |
 | `series_step-back` | A profile's progress is edited by a person; no key on the device does it. |
@@ -149,6 +156,14 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `setup_show-code` | A person sets the node up, at the device, with the code it shows. |
 | `setup_status` | A person sets the node up, at the device, with the code it shows. |
 | `station_switch-profile` | The command does not ask for the PIN a profile may have; pressing the profile's key with `surface_press` switches to a profile without a PIN, and opens the PIN screen on the device for one with a PIN, where a person enters it. |
+| `tile_add` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_bind` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_hide-for` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_move` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_remove` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_show-for` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_unbind` | A command of the configuration is offered once its tool is described for an assistant. |
+| `tile_update` | A command of the configuration is offered once its tool is described for an assistant. |
 | `token_list` | The tokens of the household's users are identity data, for their users to read. |
 | `token_make` | Making a token waits for a confirmation outside the conversation. |
 | `token_revoke` | A person revokes a token, signed in, so that an assistant does not take away its own. |
