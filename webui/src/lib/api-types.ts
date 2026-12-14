@@ -2653,6 +2653,12 @@ export interface components {
          *     phone plays nothing here (F-SES-8).
          */
         Playing: {
+            /**
+             * @description While nothing of Jukelet's plays, the profile whose session the output let go of while it held it paused, which
+             *     `playback.resume` and the key of play and pause play again for that profile from where it was left; a private
+             *     profile reads `private` as `owner` does. Only in `playback.now-playing`, not in the stream.
+             */
+            "left-owner"?: string | null;
             /** @description The item and its state, or nothing if the output plays nothing of Jukelet's. */
             now?: components["schemas"]["Now"] | null;
             output: string;

@@ -1563,6 +1563,13 @@ impl Playback {
             .map(|last| last.item)
     }
 
+    /// The owner of the session whose item the output let go of while it held it paused, if nothing was asked for
+    /// there since: a going on plays it again for that owner (D234).
+    pub(crate) fn left_owner(&self, output: &ConfigKey) -> Option<&ConfigKey> {
+        let left = self.last.get(output)?.left.as_ref()?;
+        Some(&left.whose.owner)
+    }
+
     /// Whose session played `item` on `output` if the output let go of it while it held it paused, so that it goes on
     /// in that session (F-PRG-10).
     pub(crate) fn left_whose(&self, output: &ConfigKey, item: ItemId) -> Option<&Whose> {

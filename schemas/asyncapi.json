@@ -427,6 +427,13 @@
         "additionalProperties": false,
         "description": "The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a\nphone plays nothing here (F-SES-8).",
         "properties": {
+          "left-owner": {
+            "description": "While nothing of Jukelet's plays, the profile whose session the output let go of while it held it paused, which\n`playback.resume` and the key of play and pause play again for that profile from where it was left; a private\nprofile reads `private` as `owner` does. Only in `playback.now-playing`, not in the stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "now": {
             "anyOf": [
               {

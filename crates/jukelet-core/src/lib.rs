@@ -3762,6 +3762,16 @@ impl Core {
         &self.profiles[&self.household]
     }
 
+    /// The owner of the session that the output let go of while it held it paused, which a going on on `output` plays
+    /// again for that owner (D234, F-PRG-10): a session too, though the output no longer holds it. None where there is
+    /// none, something was asked for there since, or someone else plays there, which a going on acts on instead.
+    pub fn left_owner(&self, output: &ConfigKey) -> Option<&ConfigKey> {
+        if self.playback.session(output).is_some() || self.playback.foreign(output).is_some() {
+            return None;
+        }
+        self.playback.left_owner(output)
+    }
+
     /// What `output` plays that Jukelet did not start, as the core keeps it (F-SES-8): nothing while a request of
     /// Jukelet's is on it, and nothing of a report the core passed over.
     pub fn foreign(&self, output: &ConfigKey) -> Option<&Foreign> {

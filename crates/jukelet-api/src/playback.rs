@@ -35,6 +35,12 @@ pub struct Playing {
     pub volume: Option<u8>,
     /// The item and its state, or nothing if the output plays nothing of Jukelet's.
     pub now: Option<Now>,
+    /// While nothing of Jukelet's plays, the profile whose session the output let go of while it held it paused, which
+    /// `playback.resume` and the key of play and pause play again for that profile from where it was left; a private
+    /// profile reads `private` as `owner` does. Only in `playback.now-playing`, not in the stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub left_owner: Option<ConfigKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
