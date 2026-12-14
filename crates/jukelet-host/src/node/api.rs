@@ -1165,7 +1165,7 @@ impl Node {
 
     /// Runs `make`, a change of the configuration, with its entry of the audit trail written when the node is first
     /// asked to apply what it makes (see [`audit::Tracing`]).
-    fn config_traced(
+    pub(super) fn config_traced(
         &mut self,
         caller: &Caller,
         what: Audited,
@@ -1214,10 +1214,11 @@ impl Node {
         author: Author,
     ) -> Result<(), Error> {
         self.with_configuration(|configuration, node| configuration.change(node, change, author))
+            .map(|_| ())
     }
 
     /// Lends the node to what changes its configuration, so that for the time of the change it is not the node's.
-    fn with_configuration<T>(
+    pub(super) fn with_configuration<T>(
         &mut self,
         work: impl FnOnce(&mut Box<dyn Configuration>, &mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
@@ -1562,7 +1563,7 @@ impl Node {
     /// Which profiles count as private for what `caller` may edit: those the configuration makes private, as the core
     /// and every other operation take them, and those that are one user's own; a member manages the others only. When
     /// the users cannot be read, every profile counts as private, so that a member is refused rather than let through.
-    fn private_for(&self, caller: &Caller) -> impl Fn(&str) -> bool + '_ {
+    pub(super) fn private_for(&self, caller: &Caller) -> impl Fn(&str) -> bool + '_ {
         let owned: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
             ProfileScope::Public => (self.users.list().ok()).map(|users| {
                 (users.into_iter())
@@ -3832,7 +3833,7 @@ pub(super) fn not_selectable(switch: &SwitchProfile) -> Error {
 }
 
 /// A node whose configuration is not read from files keeps no change of it.
-fn no_configuration_files() -> Error {
+pub(super) fn no_configuration_files() -> Error {
     Error {
         kind: ErrorKind::Unavailable,
         message: "this node has no files to keep changes of its configuration in; it was started without them".into(),

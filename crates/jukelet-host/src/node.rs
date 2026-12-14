@@ -18,6 +18,7 @@ mod devices;
 
 pub(crate) use api::utc;
 mod contain;
+mod edits;
 mod integrations;
 mod keeping;
 mod marks;
@@ -288,18 +289,39 @@ pub trait KeptSignIns {
     fn forget(&self, source: &str, account: &str) -> Result<bool, String>;
 }
 
+/// The step of the history a change made: its identifier, and the lines of the household's documents it made and took
+/// away, as a unified diff without the lines around them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stepped {
+    pub id: String,
+    pub patch: String,
+}
+
 /// What changes the household's configuration documents and keeps the history of their changes (ADR 0005,
 /// ADR 0044). The program that runs the node gives it one if it reads the configuration from files: changing it needs
 /// the files and the plugins, which are the program's.
 pub trait Configuration {
     /// Makes the edits in the household's documents and has the node apply what results, as one step of the
-    /// history made by `author`, or changes nothing.
+    /// history made by `author`, or changes nothing. Answers the step, or nothing for a change that changed no
+    /// document.
     fn change(
         &mut self,
         node: &mut Node,
         change: &jukelet_api::config::Change,
         author: Author,
-    ) -> Result<(), jukelet_api::error::Error>;
+    ) -> Result<Option<Stepped>, jukelet_api::error::Error>;
+    /// What the edits would change in the household's documents, nothing written, once the configuration that results
+    /// is found valid as a whole: the lines they make and take away, as a unified diff without the lines around them.
+    fn preview(
+        &mut self,
+        node: &Node,
+        edits: &[jukelet_api::config::Edit],
+    ) -> Result<String, jukelet_api::error::Error>;
+    /// The configuration as its layers write it, merged, for the commands that change it one thing at a time.
+    fn written(
+        &mut self,
+        node: &Node,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, jukelet_api::error::Error>;
     /// What the household's documents override of the packs and the defaults. It is given the node, whose
     /// configuration says whether what was listed before still holds; the node's thread should not read files for
     /// every question.

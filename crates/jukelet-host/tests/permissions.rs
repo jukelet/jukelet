@@ -84,6 +84,8 @@ fn table(name: &str) -> &'static str {
         | "playback.now-playing"
         | "surface.screen"
         | "screen.users"
+        | "screen.list"
+        | "screen.get"
         | "station.profile"
         | "station.mode"
         | "behaviour.explain"
@@ -127,6 +129,10 @@ fn table(name: &str) -> &'static str {
         // What the step it takes back changed is checked by its section once the step is found. A token takes back
         // only its own steps.
         "config.undo" => "yyypap y",
+        // Each is made into the edits of `config.change`, which are checked by their sections as its are.
+        "screen.create" | "screen.update" | "screen.remove" | "tile.add" | "tile.update" | "tile.move"
+        | "tile.remove" | "tile.bind" | "tile.unbind" | "tile.hide-for" | "tile.show-for" | "behaviour.set"
+        | "behaviour.clear" => "yyypap y",
         // The history holds the values as written, of every section; taking back another's step is administration. A
         // token neither reads what a person wrote there nor takes back, restores or deletes it.
         "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap c",
@@ -361,7 +367,24 @@ fn example(name: &str) -> Value {
             json!({ "profile": "family", "from": "2026-12-01", "to": "2026-12-07" })
         }
         "progress.finish" => json!({ "profile": "family", "item": item }),
-        "screen.users" => json!({ "screen": "stories" }),
+        "screen.users" | "screen.get" | "screen.remove" => json!({ "screen": "stories" }),
+        "screen.create" => json!({ "name": "Tales" }),
+        "screen.update" => json!({ "screen": "stories", "name": "Tales" }),
+        "tile.add" => {
+            json!({ "screen": "stories", "label": "Tales", "content": { "screen": "stories" } })
+        }
+        "tile.update" => json!({ "screen": "stories", "tile": "radio", "label": "Tales" }),
+        "tile.move" => json!({ "screen": "stories", "tile": "radio", "at": "end" }),
+        "tile.remove" => json!({ "screen": "stories", "tile": "radio" }),
+        "tile.bind" => {
+            json!({ "screen": "stories", "tile": "radio", "gesture": "long-press", "action": { "do": "playback.stop" } })
+        }
+        "tile.unbind" => json!({ "screen": "stories", "tile": "radio", "gesture": "long-press" }),
+        "tile.hide-for" | "tile.show-for" => {
+            json!({ "screen": "stories", "tile": "radio", "profile": "family" })
+        }
+        "behaviour.set" => json!({ "behaviour": "core.next", "value": "none" }),
+        "behaviour.clear" => json!({ "behaviour": "core.next" }),
         "series.entries" | "series.restart" | "series.step-back" => {
             json!({ "series": "sam", "profile": "family" })
         }
@@ -453,6 +476,21 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "rules.explain" => done(node.explain_rules(caller, &given(name))),
         "rules.log" => done(node.rules_log(caller, &given(name))),
         "screen.users" => done(node.screen_users(caller, &given(name))),
+        "screen.list" => done(node.screen_list(caller, &given(name))),
+        "screen.get" => done(node.screen_get(caller, &given(name))),
+        "screen.create" => done(node.screen_create(caller, &given(name))),
+        "screen.update" => done(node.screen_update(caller, &given(name))),
+        "screen.remove" => done(node.screen_remove(caller, &given(name))),
+        "tile.add" => done(node.tile_add(caller, &given(name))),
+        "tile.update" => done(node.tile_update(caller, &given(name))),
+        "tile.move" => done(node.tile_move(caller, &given(name))),
+        "tile.remove" => done(node.tile_remove(caller, &given(name))),
+        "tile.bind" => done(node.tile_bind(caller, &given(name))),
+        "tile.unbind" => done(node.tile_unbind(caller, &given(name))),
+        "tile.hide-for" => done(node.tile_hide_for(caller, &given(name))),
+        "tile.show-for" => done(node.tile_show_for(caller, &given(name))),
+        "behaviour.set" => done(node.behaviour_set(caller, &given(name))),
+        "behaviour.clear" => done(node.behaviour_clear(caller, &given(name))),
         "series.entries" => done(node.series_entries(caller, &given(name))),
         "series.refresh" => done(node.refresh_series(caller, &given(name))),
         "series.restart" => done(node.restart_series(caller, &given(name))),

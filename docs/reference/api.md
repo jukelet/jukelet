@@ -299,7 +299,9 @@ of its own.
 | `account.sign-in.finish` | administer |
 | `account.sign-out` | administer |
 | `audit.log` | administer |
+| `behaviour.clear` | edit-configuration |
 | `behaviour.explain` | signed-in |
+| `behaviour.set` | edit-configuration |
 | `config.change` | edit-configuration |
 | `config.get` | edit-any |
 | `config.history` | administer |
@@ -335,6 +337,11 @@ of its own.
 | `rules.explain` | view-profile |
 | `rules.log` | view-every-profile |
 | `scene.run` | control-playback |
+| `screen.create` | edit-configuration |
+| `screen.get` | signed-in |
+| `screen.list` | signed-in |
+| `screen.remove` | edit-configuration |
+| `screen.update` | edit-configuration |
 | `screen.users` | signed-in |
 | `series.entries` | view-profile |
 | `series.refresh` | edit-screens |
@@ -360,6 +367,14 @@ of its own.
 | `statistics.unused` | view-profile |
 | `surface.press` | control-playback |
 | `surface.screen` | signed-in |
+| `tile.add` | edit-configuration |
+| `tile.bind` | edit-configuration |
+| `tile.hide-for` | edit-configuration |
+| `tile.move` | edit-configuration |
+| `tile.remove` | edit-configuration |
+| `tile.show-for` | edit-configuration |
+| `tile.unbind` | edit-configuration |
+| `tile.update` | edit-configuration |
 | `token.list` | signed-in |
 | `token.make` | signed-in |
 | `token.revoke` | administer-or-self |

@@ -55,6 +55,8 @@ pub type Made = (Layers, Running);
 /// before the step.
 type Withheld = (Withholding, serde_json::Map<String, Value>);
 
+pub use crate::node::Stepped;
+
 impl Editor {
     /// What changes the configuration that [`Layers::read`] reads from `files`.
     pub fn new(files: impl Into<PathBuf>) -> Self {
@@ -209,6 +211,20 @@ impl Editor {
         change: &Change,
         author: Author,
     ) -> Result<Made, Error> {
+        self.change_stepped(node, plugins, change, author)
+            .map(|(made, _)| made)
+    }
+
+    /// Makes a change as [`Editor::change`] does, and answers with what it made the step it was: its identifier and the
+    /// lines of the documents it changed, without the lines around them ([`Stepped`]); nothing for a change that
+    /// changed no document.
+    pub fn change_stepped(
+        &mut self,
+        node: &mut Node,
+        plugins: &dyn Plugins,
+        change: &Change,
+        author: Author,
+    ) -> Result<(Made, Option<Stepped>), Error> {
         let (layers, current) = self.read()?;
         let keep = node.config().configuration_history;
         self.catch_up(&current, keep)
@@ -231,9 +247,39 @@ impl Editor {
             paths,
             takes_back: Vec::new(),
         };
-        self.make(&layers, &current, &after, step, keep, |config| {
+        let patch = journal::diff_with_context(&current, &after, 0);
+        let (made, id) = self.make(&layers, &current, &after, step, keep, |config| {
             applied(node, plugins, config)
-        })
+        })?;
+        Ok((made, id.map(|id| Stepped { id, patch })))
+    }
+
+    /// What a change would change, nothing written: the lines of the household's documents it makes and takes away,
+    /// as a unified diff without the lines around them, once the configuration that results is found valid as a whole.
+    /// What only the node can refuse, as a plugin it cannot make, is not known before the change is made.
+    pub fn preview(&self, edits: &[Edit]) -> Result<String, Error> {
+        let (layers, current) = self.read()?;
+        let after = self.edited(&layers, &current, edits)?;
+        let names: BTreeMap<String, String> = (after.iter())
+            .map(|(path, text)| (self.name(path), text.clone()))
+            .collect();
+        layers
+            .with_household_documents(&names)
+            .running()
+            .map_err(|problems| {
+                invalid(&problems.iter().map(ToString::to_string).collect::<Vec<_>>())
+            })?;
+        Ok(journal::diff_with_context(&current, &after, 0))
+    }
+
+    /// The configuration as its layers write it, merged: what a command that changes one thing at a time reads to
+    /// find the keys, orders and lists it changes.
+    pub fn written(&self) -> Result<serde_json::Map<String, Value>, Error> {
+        let (layers, _) = self.read()?;
+        let effective = layers
+            .effective()
+            .map_err(|problems| unreadable(&problems))?;
+        Ok(effective.document().clone())
     }
 
     /// What of the documents `layers` has the step being made must keep, if it is made for a caller who is not told of
@@ -381,7 +427,7 @@ impl Editor {
         step: Step,
         kept: bool,
         apply: impl FnOnce(&Config) -> Result<(), Error>,
-    ) -> Result<Made, Error> {
+    ) -> Result<(Made, Option<String>), Error> {
         let names: BTreeMap<String, String> = (after.iter())
             .map(|(path, text)| (self.name(path), text.clone()))
             .collect();
@@ -392,7 +438,7 @@ impl Editor {
         // A step that changes no document changes nothing to record; the node is still given what the files say.
         if after == current {
             apply(&running.config)?;
-            return Ok((layers, running));
+            return Ok(((layers, running), None));
         }
         // Switching the history on starts it here; switching it off is the last step it records.
         let keep = kept || running.config.configuration_history;
@@ -440,6 +486,7 @@ impl Editor {
         // The documents are written and the node runs them. What follows only records that; should it fail, the step
         // stays begun, and the next start finds the documents as the step leaves them and finishes it.
         entry.done = true;
+        let id = entry.id.clone();
         if keep {
             if journal.set_last(after).is_ok() {
                 let _ = journal.write(&entry);
@@ -453,7 +500,7 @@ impl Editor {
             let over = self.remembered.len().saturating_sub(REMEMBERED);
             self.remembered.drain(..over);
         }
-        Ok((layers, running))
+        Ok(((layers, running), Some(id)))
     }
 
     /// Writes documents, each whole, and removes those the outcome has nothing for.
@@ -606,6 +653,7 @@ impl Editor {
         self.make(&layers, &current, &after, step, kept, |config| {
             applied(node, plugins, config)
         })
+        .map(|(made, _)| made)
     }
 
     /// Deletes every step of the history; with the history kept, it begins again from the documents as they are.

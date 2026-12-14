@@ -6,7 +6,7 @@ use super::{Node, api};
 use crate::caller::Caller;
 use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
-use jukelet_api::behaviour::Explain;
+use jukelet_api::behaviour::{ClearBehaviour, Explain, SetBehaviour};
 use jukelet_api::config::{
     Change, Get as ConfigGet, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete,
     Overrides, Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema,
@@ -18,11 +18,16 @@ use jukelet_api::history;
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartPlugin};
 use jukelet_api::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use jukelet_api::rules;
-use jukelet_api::screen::Users;
+use jukelet_api::screen::{
+    CreateScreen, GetScreen, ListScreens, RemoveScreen, UpdateScreen, Users,
+};
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::surface::{Press, Screen};
+use jukelet_api::tile::{
+    AddTile, BindTile, HideTile, MoveTile, RemoveTile, ShowTile, UnbindTile, UpdateTile,
+};
 use jukelet_api::tree::ListTree;
 use jukelet_api::{Kind, Operation};
 use jukelet_domain::id::ConfigKey;
@@ -312,6 +317,31 @@ impl Node {
             (Kind::Command, CompleteSignIn::NAME) => {
                 self.complete_sign_in(caller, &read(input)?).map(json)
             }
+            (Kind::Command, CreateScreen::NAME) => {
+                self.screen_create(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, UpdateScreen::NAME) => {
+                self.screen_update(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, RemoveScreen::NAME) => {
+                self.screen_remove(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, AddTile::NAME) => self.tile_add(caller, &read(input)?).map(json),
+            (Kind::Command, UpdateTile::NAME) => self.tile_update(caller, &read(input)?).map(json),
+            (Kind::Command, MoveTile::NAME) => self.tile_move(caller, &read(input)?).map(json),
+            (Kind::Command, RemoveTile::NAME) => self.tile_remove(caller, &read(input)?).map(json),
+            (Kind::Command, BindTile::NAME) => self.tile_bind(caller, &read(input)?).map(json),
+            (Kind::Command, UnbindTile::NAME) => self.tile_unbind(caller, &read(input)?).map(json),
+            (Kind::Command, HideTile::NAME) => self.tile_hide_for(caller, &read(input)?).map(json),
+            (Kind::Command, ShowTile::NAME) => self.tile_show_for(caller, &read(input)?).map(json),
+            (Kind::Command, SetBehaviour::NAME) => {
+                self.behaviour_set(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, ClearBehaviour::NAME) => {
+                self.behaviour_clear(caller, &read(input)?).map(json)
+            }
+            (Kind::Query, ListScreens::NAME) => self.screen_list(caller, &read(input)?).map(json),
+            (Kind::Query, GetScreen::NAME) => self.screen_get(caller, &read(input)?).map(json),
             (Kind::Query, Screen::NAME) => self.screen(caller, &read(input)?).map(json),
             (Kind::Query, NowPlaying::NAME) => self.now_playing(caller, &read(input)?).map(json),
             (Kind::Query, Profile::NAME) => self.station_profile(caller, &read(input)?).map(json),

@@ -383,3 +383,24 @@ impl Operation for HistoryDelete {
     const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
+
+/// What a command that changes the configuration one thing at a time did, or with `dry-run` would do: `screen.*`,
+/// `tile.*` and `behaviour.set` and `behaviour.clear`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Edited {
+    /// The key of what the command made or changed: the screen's, the tile's or the behaviour's. A tile's key made
+    /// from its label is said here.
+    pub key: String,
+    /// Whether the change was made: `false` for a dry run.
+    pub made: bool,
+    /// The step of the configuration's history the change is, which `config.undo` takes back; nothing for a dry run
+    /// and for a change that changed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// The edits of the household's documents the command is made of, as `config.change` takes them.
+    pub edits: Vec<Edit>,
+    /// The lines of the household's documents that the change makes and takes away, as a unified diff without the
+    /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes.
+    pub patch: String,
+}

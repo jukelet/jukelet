@@ -416,6 +416,12 @@ pub fn settle(texts: &mut Texts, outcome: &Outcome) {
 /// configuration's folder.
 #[must_use]
 pub fn diff(before: &Texts, after: &Texts) -> String {
+    diff_with_context(before, after, 3)
+}
+
+/// The same with `context` unchanged lines around each change: with none, the diff shows only the lines a change
+/// makes and takes away.
+pub fn diff_with_context(before: &Texts, after: &Texts, context: usize) -> String {
     let paths: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
     let mut text = String::new();
     for path in paths {
@@ -425,6 +431,7 @@ pub fn diff(before: &Texts, after: &Texts) -> String {
         }
         let name = path.to_string_lossy().replace('\\', "/");
         let mut options = diffy::DiffOptions::new();
+        options.set_context_len(context);
         options.set_original_filename(match old {
             Some(_) => format!("a/{name}"),
             None => "/dev/null".into(),

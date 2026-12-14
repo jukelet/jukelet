@@ -57,7 +57,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
-use jukelet_api::behaviour::Explain;
+use jukelet_api::behaviour::{ClearBehaviour, Explain, SetBehaviour};
 use jukelet_api::config::{
     Change, Get as ConfigGet, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete,
     Overrides, Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema,
@@ -70,7 +70,9 @@ use jukelet_api::playback::{
     Next as NextEntry, NowPlaying, Pause, Play, Previous, Resume, SetVolume, SkipAsked, Stop,
     VolumeSet,
 };
-use jukelet_api::screen::Users;
+use jukelet_api::screen::{
+    CreateScreen, GetScreen, ListScreens, RemoveScreen, UpdateScreen, Users,
+};
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::session::{SessionSignIn, SessionSignOut, SessionStatus};
@@ -78,6 +80,9 @@ use jukelet_api::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
+use jukelet_api::tile::{
+    AddTile, BindTile, HideTile, MoveTile, RemoveTile, ShowTile, UnbindTile, UpdateTile,
+};
 use jukelet_api::token::{ListTokens, MakeToken, RevokeToken};
 use jukelet_api::tree::ListTree;
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
@@ -288,6 +293,9 @@ enum Call {
         NowPlaying,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    /// An operation the node performs by its name, with its input as JSON: the commands that change the configuration
+    /// one thing at a time and the queries of screens they need ([`BY_NAME`]).
+    Operate(Kind, String, String, Reply),
     /// An operation of the setup or of the users.
     User(UserCall),
     /// The image of a tile, by its hash.
@@ -885,6 +893,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.statistics_unused(caller, &query).map(json)))
         }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
+        Call::Operate(kind, name, input, answer) => {
+            drop(answer.send(node.operate(caller, kind, &name, &input)))
+        }
         Call::NowPlaying(query, answer) => {
             drop(answer.send(node.now_playing(caller, &query).map(json)))
         }
@@ -1555,12 +1566,65 @@ async fn perform_command(
                 "the command takes `state`, and `code` or `error`, each a text",
             ),
         },
+        name if BY_NAME.contains(&name) => match std::str::from_utf8(body) {
+            Ok(input) => {
+                let input = input.to_owned();
+                let name = name.to_owned();
+                answer(api, caller, |reply| {
+                    Call::Operate(Kind::Command, name, input, reply)
+                })
+                .await
+                .into_response_or_error()
+            }
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the body of a command is JSON, in UTF-8",
+            ),
+        },
         _ => failure(
             ErrorKind::Validation,
             "no-such-operation",
             &format!("there is no command '{name}'"),
         ),
     }
+}
+
+/// The commands the node reads by their names, with their bodies as JSON: those that change the configuration one
+/// thing at a time.
+const BY_NAME: [&str; 13] = [
+    CreateScreen::NAME,
+    UpdateScreen::NAME,
+    RemoveScreen::NAME,
+    AddTile::NAME,
+    UpdateTile::NAME,
+    MoveTile::NAME,
+    RemoveTile::NAME,
+    BindTile::NAME,
+    UnbindTile::NAME,
+    HideTile::NAME,
+    ShowTile::NAME,
+    SetBehaviour::NAME,
+    ClearBehaviour::NAME,
+];
+
+/// A query read from its parameters, asked of the node by its name with its input as JSON.
+async fn by_name<T: serde::Serialize>(
+    api: &Api,
+    caller: Caller,
+    name: &str,
+    query: Result<T, Error>,
+) -> Result<serde_json::Value, Error> {
+    let input = serde_json::to_string(&query?).map_err(|error| Error {
+        kind: ErrorKind::Validation,
+        message: error.to_string(),
+        reason: Some("malformed".into()),
+    })?;
+    let name = name.to_owned();
+    answer(api, caller, |reply| {
+        Call::Operate(Kind::Query, name, input, reply)
+    })
+    .await
 }
 
 async fn query(
@@ -1629,6 +1693,8 @@ async fn query(
             Ok(query) => answer(&api, caller, |reply| Call::Entries(query, reply)).await,
             Err(error) => Err(error),
         },
+        ListScreens::NAME => by_name(&api, caller, &name, read::<ListScreens>(&uri)).await,
+        GetScreen::NAME => by_name(&api, caller, &name, read::<GetScreen>(&uri)).await,
         Users::NAME => match read::<Users>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::Users(query, reply)).await,
             Err(error) => Err(error),

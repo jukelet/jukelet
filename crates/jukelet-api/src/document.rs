@@ -10,7 +10,7 @@
 
 use crate::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use crate::audit;
-use crate::behaviour::Explain;
+use crate::behaviour::{ClearBehaviour, Explain, SetBehaviour};
 use crate::config::{
     Change, Get as ConfigGet, History, HistoryDelete, Overrides, Restore, Revert, Schema, Undo,
 };
@@ -22,7 +22,7 @@ use crate::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartP
 use crate::permission::ByToken;
 use crate::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use crate::rules;
-use crate::screen::Users;
+use crate::screen::{CreateScreen, GetScreen, ListScreens, RemoveScreen, UpdateScreen, Users};
 use crate::search::Search;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
 use crate::session::{ANTI_FORGERY, COOKIE, SessionSignIn, SessionSignOut, SessionStatus};
@@ -30,6 +30,9 @@ use crate::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
+use crate::tile::{
+    AddTile, BindTile, HideTile, MoveTile, RemoveTile, ShowTile, UnbindTile, UpdateTile,
+};
 use crate::token::{ListTokens, MakeToken, RevokeToken};
 use crate::tree::ListTree;
 use crate::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
@@ -113,6 +116,21 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Press>(schemas),
         describe::<Screen>(schemas),
         describe::<Users>(schemas),
+        describe::<ListScreens>(schemas),
+        describe::<GetScreen>(schemas),
+        describe::<CreateScreen>(schemas),
+        describe::<UpdateScreen>(schemas),
+        describe::<RemoveScreen>(schemas),
+        describe::<AddTile>(schemas),
+        describe::<UpdateTile>(schemas),
+        describe::<MoveTile>(schemas),
+        describe::<RemoveTile>(schemas),
+        describe::<BindTile>(schemas),
+        describe::<UnbindTile>(schemas),
+        describe::<HideTile>(schemas),
+        describe::<ShowTile>(schemas),
+        describe::<SetBehaviour>(schemas),
+        describe::<ClearBehaviour>(schemas),
         describe::<Search>(schemas),
         describe::<ListTree>(schemas),
         describe::<Entries>(schemas),
