@@ -1247,6 +1247,66 @@ fn a_screen_made_fixed_is_given_a_variant_for_each_grid() {
     assert_eq!(home(&folder), before);
 }
 
+/// A token's `tile.update` that makes a key switch the profile waits for a person, also when it writes the action
+/// field by field, and so does one that changes whom a key that switches the profile switches to; a change of its
+/// label alone does not.
+#[test]
+fn a_token_s_update_that_makes_a_key_switch_the_profile_waits() {
+    let (mut node, _folder) = start("update-guarded");
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let token = member
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let switch_to = |profile: &str| {
+        Some(TileContent::Action(ActionStep {
+            action: "profile.switch".into(),
+            with: Some(json!({ "profile": profile })),
+        }))
+    };
+    let update = |content: Option<TileContent>, label: Option<&str>| UpdateTile {
+        screen: key("grid"),
+        tile: key("one"),
+        content,
+        label: label.map(str::to_owned),
+        icon: None,
+        unset: Vec::new(),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    // `one` says the time; made to switch the profile, it waits.
+    let refused = node
+        .tile_update(&token, &update(switch_to("leo"), None))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    // A person makes it switch to leo; the token's change of whom it switches to waits too.
+    node.tile_update(&Caller::local(), &update(switch_to("leo"), None))
+        .unwrap();
+    let refused = node
+        .tile_update(&token, &update(switch_to("family"), None))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    // Its label is the token's to change, and so is the same action written again.
+    node.tile_update(&token, &update(None, Some("Leo")))
+        .unwrap();
+    node.tile_update(&token, &update(switch_to("leo"), None))
+        .unwrap();
+}
+
 /// A tile that a private profile hides is removed by a member who may edit screens and manage public profiles alone:
 /// taking it out of the profile's list of hidden tiles is part of the removal, and what the member is answered does
 /// not tell of the profile.
