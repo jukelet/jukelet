@@ -749,7 +749,8 @@ fn a_count_towards_a_date_left_from_a_run_before_cuts_by_the_present_date() {
 // counted.
 
 /// [`HOME`] with screens that the profiles see in part: Mia hides the rain on the stories and has no music, Leo, whose
-/// presses are not counted, has no music either, and Dad's private profile, whose statistics he keeps, sees all.
+/// presses are not counted, hides the moon and has no music either, and Dad's private profile, whose statistics he
+/// keeps, sees all.
 const SCREENS: &str = r#"
 schema: 1
 household:
@@ -770,7 +771,7 @@ stations:
     selectable-profiles: [mia, leo]
 profiles:
   mia: { name: Mia, home: stories, screens: [{ screen: stories, hidden-placements: [rain] }] }
-  leo: { name: Leo, home: stories, statistics: false, screens: [stories] }
+  leo: { name: Leo, home: stories, statistics: false, screens: [{ screen: stories, hidden-placements: [moon] }] }
   dad: { name: Dad, home: stories, visibility: private, history: true, statistics: true }
 screens:
   stories:
@@ -837,7 +838,7 @@ fn listed(answer: &jukelet_api::history::UnusedPlacements) -> Vec<(String, Strin
 /// S-10, its second criterion as far as the node answers it: the dashboard lists the tiles not pressed in the period.
 /// Mia presses the fireman on the hall's deck, and the node counts it once it folds; the member who may view Mia and
 /// Leo is told the moon was not pressed. Leo's presses are not recorded, so the answer names him as not counted, and
-/// the rain, which only he sees of them, is not listed. Dad's private profile neither counts for the member nor is
+/// the tiles he sees are not listed. Dad's private profile neither counts for the member nor is
 /// named: his press on the moon leaves it listed. The administrator, who may view Dad, counts him too.
 #[test]
 fn s_10_the_dashboard_lists_the_tiles_not_pressed_in_the_period() {
@@ -875,6 +876,11 @@ fn s_10_the_dashboard_lists_the_tiles_not_pressed_in_the_period() {
         (Some("2026-12-08"), Some("2026-12-14"))
     );
     assert_eq!((week.unreadable, week.past_named), (None, None));
+    assert_eq!(
+        week.seen_not_counted,
+        Some(1),
+        "the fireman, which Leo sees"
+    );
     assert!(!json!(week).to_string().contains("dad"), "{week:?}");
 
     // Mia's press is of today: a period before it lists the fireman too.
@@ -900,12 +906,10 @@ fn s_10_the_dashboard_lists_the_tiles_not_pressed_in_the_period() {
     assert_eq!(all.profiles, [key("dad"), key("mia")]);
     assert_eq!(
         listed(&all),
-        [
-            ("music".into(), "jazz".into(), vec!["dad".to_owned()]),
-            ("stories".into(), "rain".into(), vec!["dad".to_owned()]),
-        ],
-        "Mia pressed the fireman and Dad the moon; the rain is Dad's, as Mia hides it"
+        [("music".into(), "jazz".into(), vec!["dad".to_owned()])],
+        "Mia pressed the fireman and Dad the moon; Leo, not counted, sees the rain"
     );
+    assert_eq!(all.seen_not_counted, Some(2), "the fireman and the rain");
 }
 
 /// What cannot say that a placement was not pressed is counted: a day of presses past those a day names and a day
@@ -930,7 +934,7 @@ fn unused_placements_count_the_days_that_cannot_say() {
         .statistics_unused(&parent, &unused(None, "2026-12-08", "2026-12-14"))
         .unwrap();
     assert_eq!((week.past_named, week.unreadable), (Some(1), Some(1)));
-    assert_eq!(week.placements.len(), 2, "the fireman and the moon");
+    assert_eq!(week.placements.len(), 1, "the moon; Leo sees the fireman");
 
     let ahead = (home.node)
         .statistics_unused(&parent, &unused(None, "2026-12-20", "2026-12-24"))
@@ -1142,4 +1146,21 @@ fn blocked_and_limits_read_a_bounded_part_of_the_totals() {
         }
     }
     assert_eq!(counted, 366);
+}
+
+/// A tile that a profile whose presses are not counted sees as well is not listed, as he may press it every day: the
+/// answer counts it apart. Before Mia's press of today, the fireman, which Leo sees too, is left out, and the moon,
+/// which only Mia sees, is listed.
+#[test]
+fn a_tile_a_profile_not_counted_sees_is_not_listed() {
+    let mut home = start_on("unused-not-counted", SCREENS, MemoryStore::default());
+    let before = (home.node)
+        .statistics_unused(&member(), &unused(None, "2026-12-08", "2026-12-13"))
+        .unwrap();
+    assert_eq!(before.not_counted, [key("leo")]);
+    assert_eq!(
+        listed(&before),
+        [("stories".into(), "moon".into(), vec!["mia".to_owned()])]
+    );
+    assert_eq!(before.seen_not_counted, Some(1));
 }

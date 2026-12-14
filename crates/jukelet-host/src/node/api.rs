@@ -2183,6 +2183,21 @@ impl Node {
                 }
             }
         }
+        // A placement a profile not counted sees may be pressed by it every day, which nothing records: it is left out
+        // and counted, so that the list holds only placements that every profile seeing it is counted for.
+        let mut seen_not_counted = 0_u64;
+        for profile in &not_counted {
+            for (screen, placements) in self.core.placements_seen(profile) {
+                let Some(seen) = seen.get_mut(&screen.to_string()) else {
+                    continue;
+                };
+                for placement in placements {
+                    if seen.remove(placement.as_str()).is_some() {
+                        seen_not_counted += 1;
+                    }
+                }
+            }
+        }
         let mut unreadable = 0_u64;
         let mut past_named = 0_u64;
         if first <= last {
@@ -2244,6 +2259,7 @@ impl Node {
             placements,
             unreadable: (unreadable > 0).then_some(unreadable),
             past_named: (past_named > 0).then_some(past_named),
+            seen_not_counted: (seen_not_counted > 0).then_some(seen_not_counted),
         })
     }
 

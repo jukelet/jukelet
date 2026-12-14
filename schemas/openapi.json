@@ -6421,7 +6421,7 @@
       },
       "StatisticsUnused": {
         "additionalProperties": false,
-        "description": "`statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period\n(F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a\nscreen before a placement is removed from it. The period is of at most 31 dates, as the answer reads every day of\neach profile it counts, and is otherwise as for `statistics.listening`; a longer one is the placements unused in each\nof its parts.\n\nIt counts the profiles that the caller may view and whose statistics the node counts now, as `history.status` says\nit: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller\nmay view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A\nplacement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not\nhidden for it, and none of those profiles pressed it on a date given; a placement that only a profile not counted\nsees is not listed. A placement added during the period, and one of a profile whose statistics were switched on\nduring it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet\ncounted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day\nnames, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a\nplacement it lists may have been pressed then. A period with no date given lists no placement.",
+        "description": "`statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period\n(F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a\nscreen before a placement is removed from it. The period is of at most 31 dates, as the answer reads every day of\neach profile it counts, and is otherwise as for `statistics.listening`; a longer one is the placements unused in each\nof its parts.\n\nIt counts the profiles that the caller may view and whose statistics the node counts now, as `history.status` says\nit: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller\nmay view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A\nplacement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not\nhidden for it, and none of those profiles pressed it on a date given. A placement that a profile not counted sees is\nnot listed, as nothing says whether that profile pressed it: the answer counts those a profile counted sees too\n(`seen-not-counted`), so that a dashboard can say why they are missing. A placement added during the period, and one of a profile whose statistics were switched on\nduring it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet\ncounted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day\nnames, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a\nplacement it lists may have been pressed then. A period with no date given lists no placement.",
         "properties": {
           "from": {
             "type": "string"
@@ -6532,6 +6532,15 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "seen-not-counted": {
+            "description": "How many placements that a profile counted sees are not listed because a profile named in `not-counted` sees\nthem too; missing where there are none.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "unreadable": {
             "description": "How many days of the profiles counted the node could not read the totals of; missing where it read every one.",
