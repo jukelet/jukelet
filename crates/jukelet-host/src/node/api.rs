@@ -1385,9 +1385,9 @@ impl Node {
 
     /// `config.get` as [`config_get`](Self::config_get) answers it, and, for an assistant (`assistant`), as an
     /// assistant is told of profiles: a profile that no station offers is not told of either, as one the caller may
-    /// not be, so the profiles, the entries and the documents of such a profile alone are left out and a value that
-    /// names it reads `private`. The node judges this, as it knows every profile and every station whatever the
-    /// caller may see; a token's caller is shown the screens alone, which name no profile by themselves.
+    /// not be, so such a profile is left out, a value that names it reads `private` and a document named after it is
+    /// not named, and the answer says so in `judged-for-assistant`. The node judges this, as it knows every profile and
+    /// every station whatever the caller may see; a token's caller is shown the screens alone.
     pub fn config_get_as(
         &mut self,
         caller: &Caller,
@@ -1452,9 +1452,6 @@ impl Node {
                     private,
                 )
         };
-        // What belongs to hidden profiles alone is judged by the whole configuration, before a section is chosen.
-        let owned =
-            crate::config::withheld::owned(&current.configuration, &|key| hidden.contains(key));
         current.configuration.retain(|section, _| {
             query.section.as_ref().is_none_or(|asked| asked == section) && shown(section, &private)
         });
@@ -1469,20 +1466,12 @@ impl Node {
                 [section, profile, ..] if section == "profiles" => profile_shown(profile),
                 _ => true,
             });
-        crate::config::withheld::leave_out(
-            &mut current.configuration,
-            &owned,
-            &mut current.withheld,
-        );
         crate::config::withheld::withhold(
             &mut current.configuration,
             &hidden,
             &mut current.withheld,
         );
-        let gone = |path: &[String]| {
-            matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile))
-                || owned.iter().any(|entry| path.starts_with(entry))
-        };
+        let gone = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile));
         // The document of a value withheld is said, as a person edits it there.
         let folder = self
             .configuration

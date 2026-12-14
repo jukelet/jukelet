@@ -116,13 +116,13 @@ the shape of the configuration, the JSON Schema with every option, whole or one 
 how one is written. Where its token may change the configuration, it reads the configuration itself as the node reads
 it, with where each value is written: with a token the screens only, which a token may change without a person's
 confirmation, and without a token every section, the household's profiles among them. What grants access, as a password
-or a token in an address or a header, is left out, as the API leaves it out. So is what belongs only to a profile it is
-not told of: a rule written for that profile, a screen only that profile has, also one a key of its own screens opens,
-and the name of a file or a folder named after it. The node judges this, as it knows every profile, also for a token
-that is shown the screens alone. A name the household chose for something others share is shown as written, so a rule
-called after someone keeps that name. What it reads goes to the assistant's model, wherever that runs. It presses keys,
-plays on an output an item that a key of its station stands for, pauses and goes on, skips to the next or the previous
-of a list, stops what an output plays, sets an output's volume, runs the household's scenes, and marks favourites.
+or a token in an address or a header, is left out, as the API leaves it out. A profile it is not told of is not shown:
+where a value names it, as a rule written for that profile, its key reads `private`, and the name of a file or a folder
+named after it is not given. The node judges this, as it knows every profile, also for a token that is shown the screens
+alone. A name the household chose is shown as written, so a rule or a screen called after someone keeps that name. What
+it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item that a key of
+its station stands for, pauses and goes on, skips to the next or the previous of a list, stops what an output plays,
+sets an output's volume, runs the household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. Playing, going on,
