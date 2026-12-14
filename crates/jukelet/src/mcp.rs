@@ -834,6 +834,14 @@ fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
     }
 }
 
+/// Whether an address of the node is reached outside this machine: one of its addresses is not a loopback address.
+/// An address that cannot be resolved is not, as nothing is sent to it.
+fn leaves_this_machine(node: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    node.to_socket_addrs()
+        .is_ok_and(|mut addresses| addresses.any(|address| !address.ip().is_loopback()))
+}
+
 /// Serves the node at `node` to the client on `input` and `output` until the client closes `input`: with the token
 /// in the file `token`, if one is named, and as the machine's local caller otherwise. A token's file that cannot be
 /// read, or holds no token, ends the program before it reads a request.
@@ -845,7 +853,18 @@ pub fn serve(
 ) -> Said {
     let mut server = match token.map(token::read) {
         None => Server::new(node(node_address, None)),
-        Some(Ok(secret)) => Server::with_token(node(node_address, Some(secret))),
+        Some(Ok(secret)) => {
+            if leaves_this_machine(node_address) {
+                // Standard error, at once: the client shows it while the program serves, and standard output is the
+                // protocol's alone.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "jukelet: the node at {node_address} is not on this machine: the token's secret goes to it with \
+                     every request in plain HTTP, which whoever can watch the local network's traffic can read"
+                );
+            }
+            Server::with_token(node(node_address, Some(secret)))
+        }
         Some(Err(problem)) => {
             return Said {
                 problems: format!("jukelet: {problem}\n"),
@@ -1517,6 +1536,22 @@ mod tests {
             asked.borrow().last(),
             Some(&Asked::Query("node.overview".into(), String::new()))
         );
+    }
+
+    /// The secret goes in plain HTTP; a node that is not on this machine is said to get it so.
+    #[test]
+    fn a_node_off_this_machine_is_told_apart() {
+        for here in [
+            "127.0.0.1:7878",
+            "[::1]:7878",
+            "localhost:7878",
+            "not an address",
+        ] {
+            assert!(!leaves_this_machine(here), "{here}");
+        }
+        for there in ["192.0.2.10:7878", "[2001:db8::1]:7878"] {
+            assert!(leaves_this_machine(there), "{there}");
+        }
     }
 
     /// A node that does not say what the token may call, as an older one, offers nothing, and says so, not that the

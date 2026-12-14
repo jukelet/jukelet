@@ -96,7 +96,10 @@ household: its texts are not cut, and it is about 60 kB whole and at most about 
 ## Who it is to the node
 
 With `--token-file`, the node takes the command for the token's user, within the token's scopes, and refuses it
-everything else itself, what a person confirms first among it.
+everything else itself, what a person confirms first among it. The node speaks plain HTTP, so the token's secret goes
+to it unencrypted with every request: on the node's own machine it stays there, but with `--node` naming a node on
+another machine it crosses the local network, where whoever can watch the network's traffic can read it, and the
+command says so on its standard error when it starts.
 
 Without `--token-file`, the command asks the node as a program of the node's own machine, which the node takes for an
 administrator. What it does not offer then keeps an assistant that follows the protocol from doing more, and stops
