@@ -5790,6 +5790,139 @@
         ],
         "type": "object"
       },
+      "StatisticsBlocked": {
+        "additionalProperties": false,
+        "description": "`statistics.blocked`: the presses a rule refused a profile in a period, by the rule and day by day, and how often\nwrong PINs locked a station's switching while it was active (F-STAT-3, ADR 0017). The period is as for\n`statistics.listening`, of at most 366 dates, and so are the dates given, `kept-from`, the dates marked\n`unreadable` and `more-from`: one answer reads at most a megabyte of records, and the rules and the switching it\nsums are of the dates it gives, so that a dashboard adds the answers of a long period up.\n\nThe node counts these only while the profile's statistics are counted (`statistics`, as `history.status` says it):\nwhat the profile did while they were off is not counted, and a profile whose statistics are not counted now answers\nwith what was counted before. Nor are the presses of the last quarter of an hour, which the node has not yet added\nto the totals. The totals of a day name at most a hundred rules; the presses of those the day met after them count\nto `other`. Who may ask is as for `statistics.listening`.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "StatisticsBlockedCounted": {
+        "additionalProperties": false,
+        "description": "The presses a rule refused a profile, and the locked switching.",
+        "properties": {
+          "days": {
+            "description": "Each date given, oldest first, with how many presses a rule refused on it; a date whose totals the node could\nnot read is marked so, without a number.",
+            "items": {
+              "$ref": "#/components/schemas/StatisticsBlockedDay"
+            },
+            "type": "array"
+          },
+          "kept-from": {
+            "description": "As in `statistics.listening`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "more-from": {
+            "description": "As in `statistics.listening`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "other": {
+            "description": "The refused presses of rules a day did not name, past the hundred it names.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "rules": {
+            "description": "The rules that refused presses on the dates given, most first, the key deciding a tie.",
+            "items": {
+              "$ref": "#/components/schemas/StatisticsBlockedRule"
+            },
+            "type": "array"
+          },
+          "statistics": {
+            "$ref": "#/components/schemas/StatisticsCounting",
+            "description": "Whether the node counts the profile's statistics now, of which these totals are made."
+          },
+          "switching": {
+            "$ref": "#/components/schemas/StatisticsSwitching",
+            "description": "The switching locked on the dates given."
+          },
+          "unreadable": {
+            "description": "As in `statistics.listening`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profile",
+          "statistics",
+          "days",
+          "rules",
+          "other",
+          "switching"
+        ],
+        "type": "object"
+      },
+      "StatisticsBlockedDay": {
+        "additionalProperties": false,
+        "description": "How many presses a rule refused on a household date; none where the node could not read the date's totals.",
+        "properties": {
+          "blocked": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string"
+          },
+          "unreadable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "type": "object"
+      },
+      "StatisticsBlockedRule": {
+        "additionalProperties": false,
+        "description": "A rule, by its key, with the presses it refused.",
+        "properties": {
+          "presses": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "presses"
+        ],
+        "type": "object"
+      },
       "StatisticsCount": {
         "additionalProperties": false,
         "description": "Plays and how long they were heard, in milliseconds, pauses and announcements left out.",
@@ -5808,6 +5941,36 @@
         "required": [
           "plays",
           "heard-ms"
+        ],
+        "type": "object"
+      },
+      "StatisticsCounter": {
+        "additionalProperties": false,
+        "description": "A counter of limits at the end of a date: its key, its count, whether it counts minutes, and its limit.",
+        "properties": {
+          "count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counter": {
+            "type": "string"
+          },
+          "limit": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minutes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "counter",
+          "count"
         ],
         "type": "object"
       },
@@ -5855,6 +6018,99 @@
         },
         "required": [
           "date"
+        ],
+        "type": "object"
+      },
+      "StatisticsLimitDay": {
+        "additionalProperties": false,
+        "description": "The counters of a household date.",
+        "properties": {
+          "counters": {
+            "items": {
+              "$ref": "#/components/schemas/StatisticsCounter"
+            },
+            "type": "array"
+          },
+          "date": {
+            "type": "string"
+          },
+          "unreadable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date",
+          "counters"
+        ],
+        "type": "object"
+      },
+      "StatisticsLimitDays": {
+        "additionalProperties": false,
+        "description": "How far a profile's counters got, day by day.",
+        "properties": {
+          "days": {
+            "description": "Each date given, oldest first, with its counters in the order of their keys; none on a date that counted none,\nand a date whose totals the node could not read is marked so.",
+            "items": {
+              "$ref": "#/components/schemas/StatisticsLimitDay"
+            },
+            "type": "array"
+          },
+          "kept-from": {
+            "description": "As in `statistics.listening`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "more-from": {
+            "description": "As in `statistics.listening`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "statistics": {
+            "$ref": "#/components/schemas/StatisticsCounting",
+            "description": "Whether the node counts the profile's statistics now, of which these totals are made."
+          },
+          "unreadable": {
+            "description": "As in `statistics.listening`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profile",
+          "statistics",
+          "days"
+        ],
+        "type": "object"
+      },
+      "StatisticsLimits": {
+        "additionalProperties": false,
+        "description": "`statistics.limits`: how far a profile's counters of limits got on each household date of a period, with the limit\na rule compared each with (F-STAT-3, ADR 0017), for a chart of the use of limits. The period and what the answer\ngives of it, the switch of statistics and who may ask are as for `statistics.blocked`.\n\nA counter's count goes to the totals once its date has ended, also where the node was off at midnight, so the\npresent date has none; a counter that counted nothing on a date has none there. The count is the\ncounter's at the end of the date, in items or in whole minutes; the limit is the least count a rule compared it with\nthen, and is missing where no rule did. The totals of a day name at most a hundred counters.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -6102,6 +6358,27 @@
         ],
         "type": "object"
       },
+      "StatisticsSwitching": {
+        "additionalProperties": false,
+        "description": "How often wrong PINs locked a station's switching to profiles with a PIN while the profile was active (`locked`),\nand how often a press then asked for such a profile while it was locked (`refused`); which profile is not counted.",
+        "properties": {
+          "locked": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refused": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "locked",
+          "refused"
+        ],
+        "type": "object"
+      },
       "StatisticsTop": {
         "additionalProperties": false,
         "description": "`statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those\nitems and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays\nor by the time heard (`by`, plays without it). The period is of at most 31 dates, as the answer reads each day's\nwhole totals while the node waits for it; what is not counted and who may ask are as for `statistics.listening`.\n\nThe totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the\nday met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that\nnamed it, so on a day of much variety an item may count less than it was played. A play of an item without an\nartist, or that is in no series, counts to no row and to no `other` of that kind.",
@@ -6139,6 +6416,137 @@
           "profile",
           "from",
           "to"
+        ],
+        "type": "object"
+      },
+      "StatisticsUnused": {
+        "additionalProperties": false,
+        "description": "`statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period\n(F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a\nscreen before a placement is removed from it. The period is of at most 31 dates, as the answer reads every day of\neach profile it counts, and is otherwise as for `statistics.listening`; a longer one is the placements unused in each\nof its parts.\n\nIt counts the profiles that the caller may view and whose statistics the node counts now, as `history.status` says\nit: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller\nmay view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A\nplacement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not\nhidden for it, and none of those profiles pressed it on a date given; a placement that only a profile not counted\nsees is not listed. A placement added during the period, and one of a profile whose statistics were switched on\nduring it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet\ncounted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day\nnames, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a\nplacement it lists may have been pressed then. A period with no date given lists no placement.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "StatisticsUnusedPlacement": {
+        "additionalProperties": false,
+        "description": "A placement not pressed: its screen and its key, what it reads, as its label or the title of its item where the\nnode knows it, and the profiles counted that see it, in the order of their keys.",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placement": {
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "screen": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "screen",
+          "placement",
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "StatisticsUnusedPlacements": {
+        "additionalProperties": false,
+        "description": "The placements no profile counted pressed.",
+        "properties": {
+          "first": {
+            "description": "The first and the last date given: those of the period from the first one kept to the last that is not after\nthe present date. Missing where the period has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kept-from": {
+            "description": "As in `statistics.listening`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not-counted": {
+            "description": "The profiles the caller may view whose statistics are not counted now, in the order of their keys.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "past-named": {
+            "description": "How many days of the profiles counted had presses on more placements than a day names; missing where none had.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "placements": {
+            "description": "The placements not pressed, by screen and placement in the order of their keys.",
+            "items": {
+              "$ref": "#/components/schemas/StatisticsUnusedPlacement"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "description": "The profile asked about, where the call named one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profiles": {
+            "description": "The profiles whose presses are counted, in the order of their keys.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unreadable": {
+            "description": "How many days of the profiles counted the node could not read the totals of; missing where it read every one.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profiles",
+          "not-counted",
+          "placements"
         ],
         "type": "object"
       },
@@ -11836,6 +12244,174 @@
         "x-permission": "signed-in"
       }
     },
+    "/api/v1/queries/statistics.blocked": {
+      "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
+        "operationId": "statistics.blocked",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatisticsBlockedCounted"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`statistics.blocked`: the presses a rule refused a profile in a period, by the rule and day by day, and how often wrong PINs locked a station's switching while it was active (F-STAT-3, ADR 0017)",
+        "x-permission": "view-profile"
+      }
+    },
+    "/api/v1/queries/statistics.limits": {
+      "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
+        "operationId": "statistics.limits",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatisticsLimitDays"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`statistics.limits`: how far a profile's counters of limits got on each household date of a period, with the limit a rule compared each with (F-STAT-3, ADR 0017), for a chart of the use of limits",
+        "x-permission": "view-profile"
+      }
+    },
     "/api/v1/queries/statistics.listening": {
       "get": {
         "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
@@ -12030,6 +12606,93 @@
           }
         ],
         "summary": "`statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays or by the time heard (`by`, plays without it)",
+        "x-permission": "view-profile"
+      }
+    },
+    "/api/v1/queries/statistics.unused": {
+      "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
+        "operationId": "statistics.unused",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatisticsUnusedPlacements"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period (F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a screen before a placement is removed from it",
         "x-permission": "view-profile"
       }
     },

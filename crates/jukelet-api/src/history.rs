@@ -396,6 +396,253 @@ pub struct RankedOneSeries {
     pub heard_ms: u64,
 }
 
+/// `statistics.blocked`: the presses a rule refused a profile in a period, by the rule and day by day, and how often
+/// wrong PINs locked a station's switching while it was active (F-STAT-3, ADR 0017). The period is as for
+/// `statistics.listening`, of at most 366 dates, and so are the dates given, `kept-from`, the dates marked
+/// `unreadable` and `more-from`: one answer reads at most a megabyte of records, and the rules and the switching it
+/// sums are of the dates it gives, so that a dashboard adds the answers of a long period up.
+///
+/// The node counts these only while the profile's statistics are counted (`statistics`, as `history.status` says it):
+/// what the profile did while they were off is not counted, and a profile whose statistics are not counted now answers
+/// with what was counted before. Nor are the presses of the last quarter of an hour, which the node has not yet added
+/// to the totals. The totals of a day name at most a hundred rules; the presses of those the day met after them count
+/// to `other`. Who may ask is as for `statistics.listening`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsBlocked")]
+pub struct Blocked {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    pub from: String,
+    pub to: String,
+}
+
+impl Operation for Blocked {
+    const NAME: &'static str = "statistics.blocked";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = BlockedCounts;
+}
+
+/// The presses a rule refused a profile, and the locked switching.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsBlockedCounted")]
+pub struct BlockedCounts {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    /// Whether the node counts the profile's statistics now, of which these totals are made.
+    pub statistics: Counting,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_from: Option<String>,
+    /// Each date given, oldest first, with how many presses a rule refused on it; a date whose totals the node could
+    /// not read is marked so, without a number.
+    pub days: Vec<DayBlocked>,
+    /// The rules that refused presses on the dates given, most first, the key deciding a tie.
+    pub rules: Vec<RuleBlocked>,
+    /// The refused presses of rules a day did not name, past the hundred it names.
+    pub other: u64,
+    /// The switching locked on the dates given.
+    pub switching: Switching,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u64>,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_from: Option<String>,
+}
+
+/// How many presses a rule refused on a household date; none where the node could not read the date's totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsBlockedDay")]
+pub struct DayBlocked {
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<u64>,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub unreadable: bool,
+}
+
+/// A rule, by its key, with the presses it refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsBlockedRule")]
+pub struct RuleBlocked {
+    #[schemars(with = "String")]
+    pub rule: ConfigKey,
+    pub presses: u64,
+}
+
+/// How often wrong PINs locked a station's switching to profiles with a PIN while the profile was active (`locked`),
+/// and how often a press then asked for such a profile while it was locked (`refused`); which profile is not counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsSwitching")]
+pub struct Switching {
+    pub locked: u64,
+    pub refused: u64,
+}
+
+/// `statistics.limits`: how far a profile's counters of limits got on each household date of a period, with the limit
+/// a rule compared each with (F-STAT-3, ADR 0017), for a chart of the use of limits. The period and what the answer
+/// gives of it, the switch of statistics and who may ask are as for `statistics.blocked`.
+///
+/// A counter's count goes to the totals once its date has ended, also where the node was off at midnight, so the
+/// present date has none; a counter that counted nothing on a date has none there. The count is the
+/// counter's at the end of the date, in items or in whole minutes; the limit is the least count a rule compared it with
+/// then, and is missing where no rule did. The totals of a day name at most a hundred counters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsLimits")]
+pub struct Limits {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    pub from: String,
+    pub to: String,
+}
+
+impl Operation for Limits {
+    const NAME: &'static str = "statistics.limits";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = LimitDays;
+}
+
+/// How far a profile's counters got, day by day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsLimitDays")]
+pub struct LimitDays {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    /// Whether the node counts the profile's statistics now, of which these totals are made.
+    pub statistics: Counting,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_from: Option<String>,
+    /// Each date given, oldest first, with its counters in the order of their keys; none on a date that counted none,
+    /// and a date whose totals the node could not read is marked so.
+    pub days: Vec<DayLimits>,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u64>,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_from: Option<String>,
+}
+
+/// The counters of a household date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsLimitDay")]
+pub struct DayLimits {
+    pub date: String,
+    pub counters: Vec<CounterCounted>,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub unreadable: bool,
+}
+
+/// A counter of limits at the end of a date: its key, its count, whether it counts minutes, and its limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsCounter")]
+pub struct CounterCounted {
+    pub counter: String,
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub minutes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// `statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period
+/// (F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a
+/// screen before a placement is removed from it. The period is of at most 31 dates, as the answer reads every day of
+/// each profile it counts, and is otherwise as for `statistics.listening`; a longer one is the placements unused in each
+/// of its parts.
+///
+/// It counts the profiles that the caller may view and whose statistics the node counts now, as `history.status` says
+/// it: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller
+/// may view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A
+/// placement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not
+/// hidden for it, and none of those profiles pressed it on a date given; a placement that only a profile not counted
+/// sees is not listed. A placement added during the period, and one of a profile whose statistics were switched on
+/// during it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet
+/// counted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day
+/// names, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a
+/// placement it lists may have been pressed then. A period with no date given lists no placement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsUnused")]
+pub struct Unused {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub profile: Option<ConfigKey>,
+    pub from: String,
+    pub to: String,
+}
+
+impl Operation for Unused {
+    const NAME: &'static str = "statistics.unused";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = UnusedPlacements;
+}
+
+/// The placements no profile counted pressed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsUnusedPlacements")]
+pub struct UnusedPlacements {
+    /// The profile asked about, where the call named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub profile: Option<ConfigKey>,
+    /// The profiles whose presses are counted, in the order of their keys.
+    #[schemars(with = "Vec<String>")]
+    pub profiles: Vec<ConfigKey>,
+    /// The profiles the caller may view whose statistics are not counted now, in the order of their keys.
+    #[schemars(with = "Vec<String>")]
+    pub not_counted: Vec<ConfigKey>,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_from: Option<String>,
+    /// The first and the last date given: those of the period from the first one kept to the last that is not after
+    /// the present date. Missing where the period has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
+    /// The placements not pressed, by screen and placement in the order of their keys.
+    pub placements: Vec<UnusedPlacement>,
+    /// How many days of the profiles counted the node could not read the totals of; missing where it read every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u64>,
+    /// How many days of the profiles counted had presses on more placements than a day names; missing where none had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past_named: Option<u64>,
+}
+
+/// A placement not pressed: its screen and its key, what it reads, as its label or the title of its item where the
+/// node knows it, and the profiles counted that see it, in the order of their keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsUnusedPlacement")]
+pub struct UnusedPlacement {
+    #[schemars(with = "String")]
+    pub screen: ConfigKey,
+    pub placement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[schemars(with = "Vec<String>")]
+    pub profiles: Vec<ConfigKey>,
+}
+
 /// `history.status`: what the node keeps of a profile's history and statistics (F-STAT-1, F-STAT-5, F-STAT-6): whether
 /// it records them now, the household's switches and periods, the oldest household date of the plays it still keeps
 /// and of their totals, and the first dates the household keeps as of the present date, before which the node erases

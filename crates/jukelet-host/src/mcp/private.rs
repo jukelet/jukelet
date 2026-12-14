@@ -67,6 +67,10 @@ pub const ARGUMENTS_WITHHELD: &str =
 pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profiles its stations offer, so nothing that \
                                  can name a profile is given to an assistant.";
 
+/// Why the placements no profile pressed are not given: the node counted a profile that no station offers.
+pub const COUNTS_UNNAMED: &str = "Not answered: the answer counts the presses of a profile that no station offers. Ask \
+                                  about one profile a station offers.";
+
 /// Why an operation is not answered when no rule says what of a private profile it names.
 pub const UNDECIDED: &str = "Not answered: this program does not know yet what this operation says of private \
                              profiles.";
@@ -119,6 +123,13 @@ pub enum Rule {
     /// `station.blocked`: wrong PINs and locked switches, each for a profile, which reads `private` if no station
     /// offers it.
     Blocked,
+    /// `statistics.unused`: the placements that the profiles it counts did not press, with those profiles. With a
+    /// profile it is as [`Rule::AboutProfile`]. Without one the node counts every profile whose statistics it counts,
+    /// private ones too for the program's caller, so its answer is not given where it counts a profile that no station
+    /// offers, as which placements are listed then says something of what that profile pressed; the assistant may ask
+    /// about each profile a station offers instead. Of the profiles it names as not counted, those that no station
+    /// offers are left out.
+    Unused,
     /// `confirmation.list`: the calls of the assistant's token that waited for a person, with the fields it sent and,
     /// once made, what each answered. That answer is given as its operation's own rule would give it, and withheld
     /// where that rule withholds it or where the operation has none; neither an error nor what the call was sent names
@@ -143,6 +154,9 @@ pub const RULES: &[(&str, Rule)] = &[
     ("history.status", Rule::AboutProfile),
     ("statistics.listening", Rule::AboutProfile),
     ("statistics.top", Rule::AboutProfile),
+    ("statistics.blocked", Rule::AboutProfile),
+    ("statistics.limits", Rule::AboutProfile),
+    ("statistics.unused", Rule::Unused),
     (
         "node.compatibility",
         Rule::NamesNone("outputs and the forms of items they play"),
@@ -285,7 +299,7 @@ pub fn needs_offer(rule: Rule) -> bool {
 pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Option<&'static str> {
     let text = |field: &str| arguments.get(field).and_then(Value::as_str);
     match (rule, arguments.get("profile")) {
-        (Rule::AboutProfile | Rule::AboutActive, Some(Value::String(profile)))
+        (Rule::AboutProfile | Rule::AboutActive | Rule::Unused, Some(Value::String(profile)))
             if !offer.offered.contains(profile) =>
         {
             Some(NOT_OFFERED)
@@ -385,6 +399,15 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
         }
         Rule::Users => {
             if let Some(profiles) = answer.get_mut("profiles").and_then(Value::as_array_mut) {
+                profiles.retain(|profile| !hidden(profile));
+            }
+        }
+        Rule::Unused => {
+            let counted = answer.get("profiles").and_then(Value::as_array);
+            if hidden(&answer["profile"]) || counted.into_iter().flatten().any(hidden) {
+                return Err(COUNTS_UNNAMED);
+            }
+            if let Some(profiles) = (answer.get_mut("not-counted")).and_then(Value::as_array_mut) {
                 profiles.retain(|profile| !hidden(profile));
             }
         }
@@ -749,6 +772,29 @@ mod tests {
             after(Rule::AboutProfile, mias.clone(), &offered()),
             Ok(mias)
         );
+    }
+
+    /// The placements no profile pressed are given only where the node counted no profile that no station offers, and
+    /// name none of those among the profiles not counted; a profile asked about is as for any query about a profile.
+    #[test]
+    fn unused_placements_count_no_profile_no_station_offers() {
+        let asking =
+            |arguments: Value| before(Rule::Unused, arguments.as_object().unwrap(), &offered());
+        assert_eq!(asking(json!({ "profile": "dad" })), Some(NOT_OFFERED));
+        assert_eq!(asking(json!({ "profile": "mia" })), None);
+        assert_eq!(asking(json!({ "from": "2026-12-08" })), None);
+        let unused = |profiles: Value| {
+            json!({ "profiles": profiles, "not-counted": ["dad", "family"], "placements": [
+                { "screen": "stories", "placement": "sam", "profiles": ["mia"] },
+            ] })
+        };
+        assert_eq!(
+            after(Rule::Unused, unused(json!(["dad", "mia"])), &offered()),
+            Err(COUNTS_UNNAMED)
+        );
+        let given = after(Rule::Unused, unused(json!(["mia"])), &offered()).unwrap();
+        assert_eq!(given["not-counted"], json!(["family"]));
+        assert_eq!(given["placements"], unused(json!(["mia"]))["placements"]);
     }
 
     /// A refusal about the station's active profile, which is private, names it `private`.

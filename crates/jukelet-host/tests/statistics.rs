@@ -1,6 +1,8 @@
 //! The statistics of each profile's history (ADR 0017, F-STAT-3, F-STAT-7): how long a profile listened each day of a
 //! period and what it played most, read from the totals the node keeps, and what the node keeps of a history, each for
-//! whoever may view the profile's history; S-10's dashboard of listening time and its member's view.
+//! whoever may view the profile's history; the presses rules refused, the counters of limits and the placements not
+//! pressed, from the totals of the interaction records; S-10's dashboard of listening time and of the tiles not
+//! pressed, and its member's view.
 
 mod common;
 
@@ -740,4 +742,404 @@ fn a_count_towards_a_date_left_from_a_run_before_cuts_by_the_present_date() {
         status.keeps_from.map(|keeps| keeps.today).as_deref(),
         Some("2026-12-14")
     );
+}
+
+// The statistics of what the profiles did: the presses rules refused, the counters of limits and the placements not
+// pressed, from the totals of the interaction records, which the node writes only while a profile's statistics are
+// counted.
+
+/// [`HOME`] with screens that the profiles see in part: Mia hides the rain on the stories and has no music, Leo, whose
+/// presses are not counted, has no music either, and Dad's private profile, whose statistics he keeps, sees all.
+const SCREENS: &str = r#"
+schema: 1
+household:
+  history: true
+  statistics: true
+  timezone: Europe/Warsaw
+  retention: { detail: 7d, totals: 14d }
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  hall:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo]
+profiles:
+  mia: { name: Mia, home: stories, screens: [{ screen: stories, hidden-placements: [rain] }] }
+  leo: { name: Leo, home: stories, statistics: false, screens: [stories] }
+  dad: { name: Dad, home: stories, visibility: private, history: true, statistics: true }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
+      moon: { order: 20, item: { source: catalogue, path: sam/2 }, label: Moon }
+      rain: { order: 30, item: { source: catalogue, path: sam/3 }, label: Rain }
+  music:
+    name: Music
+    placements:
+      jazz: { order: 10, item: { source: catalogue, path: sam/4 }, label: Jazz }
+"#;
+
+/// Puts records of totals into `store`, each of a profile and a date, as the fold would have written them.
+fn totals(store: &mut MemoryStore, records: &[(&str, &str, Json)]) {
+    let batch = (records.iter())
+        .map(|(profile, date, day)| Write::Put {
+            collection: format!("history-totals/{profile}"),
+            key: (*date).into(),
+            value: serde_json::to_vec(day).unwrap(),
+        })
+        .collect();
+    store.apply(batch).unwrap();
+}
+
+fn blocked(profile: &str, from: &str, to: &str) -> jukelet_api::history::Blocked {
+    jukelet_api::history::Blocked {
+        profile: key(profile),
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+fn limits(profile: &str, from: &str, to: &str) -> jukelet_api::history::Limits {
+    jukelet_api::history::Limits {
+        profile: key(profile),
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+fn unused(profile: Option<&str>, from: &str, to: &str) -> jukelet_api::history::Unused {
+    jukelet_api::history::Unused {
+        profile: profile.map(key),
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+/// The placements an answer of `statistics.unused` lists, each with the profiles counted that see it.
+fn listed(answer: &jukelet_api::history::UnusedPlacements) -> Vec<(String, String, Vec<String>)> {
+    (answer.placements.iter())
+        .map(|placement| {
+            (
+                placement.screen.to_string(),
+                placement.placement.clone(),
+                placement.profiles.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .collect()
+}
+
+/// S-10, its second criterion as far as the node answers it: the dashboard lists the tiles not pressed in the period.
+/// Mia presses the fireman on the hall's deck, and the node counts it once it folds; the member who may view Mia and
+/// Leo is told the moon was not pressed. Leo's presses are not recorded, so the answer names him as not counted, and
+/// the rain, which only he sees of them, is not listed. Dad's private profile neither counts for the member nor is
+/// named: his press on the moon leaves it listed. The administrator, who may view Dad, counts him too.
+#[test]
+fn s_10_the_dashboard_lists_the_tiles_not_pressed_in_the_period() {
+    let mut store = MemoryStore::default();
+    totals(
+        &mut store,
+        &[(
+            "dad",
+            "2026-12-10",
+            json!({ "version": 1, "presses": { "stories": { "moon": 1 } } }),
+        )],
+    );
+    let mut home = start_on("unused", SCREENS, store);
+    let deck = (home._plugins.surface.borrow().clone()).expect("the surface was created");
+    deck.borrow_mut().press("deck", 0, 0).unwrap();
+    home.node.pump();
+    // The press waits two seconds in the buffer, and the fold counts it within a quarter of an hour.
+    home.node.advance(Duration::from_secs(3));
+    home.node.advance(Duration::from_secs(15 * 60));
+    home.node.advance(TICK);
+
+    let parent = member();
+    let week = (home.node)
+        .statistics_unused(&parent, &unused(None, "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!(week.profiles, [key("mia")]);
+    assert_eq!(week.not_counted, [key("leo")]);
+    assert_eq!(
+        listed(&week),
+        [("stories".into(), "moon".into(), vec!["mia".to_owned()])]
+    );
+    assert_eq!(week.placements[0].label.as_deref(), Some("Moon"));
+    assert_eq!(
+        (week.first.as_deref(), week.last.as_deref()),
+        (Some("2026-12-08"), Some("2026-12-14"))
+    );
+    assert_eq!((week.unreadable, week.past_named), (None, None));
+    assert!(!json!(week).to_string().contains("dad"), "{week:?}");
+
+    // Mia's press is of today: a period before it lists the fireman too.
+    let before = (home.node)
+        .statistics_unused(&parent, &unused(Some("mia"), "2026-12-08", "2026-12-13"))
+        .unwrap();
+    assert_eq!(before.profile, Some(key("mia")));
+    assert_eq!(
+        listed(&before),
+        [
+            ("stories".into(), "moon".into(), vec!["mia".to_owned()]),
+            ("stories".into(), "sam".into(), vec!["mia".to_owned()]),
+        ]
+    );
+    let refused = (home.node)
+        .statistics_unused(&parent, &unused(Some("dad"), "2026-12-08", "2026-12-14"))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
+
+    let all = (home.node)
+        .statistics_unused(&administrator(), &unused(None, "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!(all.profiles, [key("dad"), key("mia")]);
+    assert_eq!(
+        listed(&all),
+        [
+            ("music".into(), "jazz".into(), vec!["dad".to_owned()]),
+            ("stories".into(), "rain".into(), vec!["dad".to_owned()]),
+        ],
+        "Mia pressed the fireman and Dad the moon; the rain is Dad's, as Mia hides it"
+    );
+}
+
+/// What cannot say that a placement was not pressed is counted: a day of presses past those a day names and a day
+/// whose totals cannot be read. A period after today, or longer than a month, gives no placement or is refused.
+#[test]
+fn unused_placements_count_the_days_that_cannot_say() {
+    let mut store = MemoryStore::default();
+    totals(
+        &mut store,
+        &[
+            (
+                "mia",
+                "2026-12-09",
+                json!({ "version": 1, "other": { "presses": 3 } }),
+            ),
+            ("mia", "2026-12-10", json!("not a day")),
+        ],
+    );
+    let mut home = start_on("unused-cannot-say", SCREENS, store);
+    let parent = member();
+    let week = (home.node)
+        .statistics_unused(&parent, &unused(None, "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!((week.past_named, week.unreadable), (Some(1), Some(1)));
+    assert_eq!(week.placements.len(), 2, "the fireman and the moon");
+
+    let ahead = (home.node)
+        .statistics_unused(&parent, &unused(None, "2026-12-20", "2026-12-24"))
+        .unwrap();
+    assert!(ahead.placements.is_empty());
+    assert_eq!((ahead.first, ahead.last), (None, None));
+    let refused = (home.node)
+        .statistics_unused(&parent, &unused(None, "2026-11-13", "2026-12-14"))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("period-too-long"));
+}
+
+/// The presses rules refused, by the rule over the period and in all day by day, the switching locked, and what the
+/// days counted past the rules they name; a profile whose statistics are not counted says so, and Dad's private one is
+/// as no profile to the member.
+#[test]
+fn blocked_presses_are_summed_by_rule_and_day() {
+    let mut store = MemoryStore::default();
+    totals(
+        &mut store,
+        &[
+            (
+                "mia",
+                "2026-12-08",
+                json!({ "version": 1, "blocked": { "bedtime": 2, "screen-time": 1 },
+                        "switching": { "locked": 1 } }),
+            ),
+            (
+                "mia",
+                "2026-12-10",
+                json!({ "version": 1, "blocked": { "screen-time": 4 }, "other": { "blocked": 2 },
+                        "switching": { "locked": 1, "refused": 3 } }),
+            ),
+            ("mia", "2026-12-11", json!([])),
+            (
+                "leo",
+                "2026-12-09",
+                json!({ "version": 1, "blocked": { "bedtime": 1 } }),
+            ),
+        ],
+    );
+    let mut home = start_on("blocked", SCREENS, store);
+    let parent = member();
+    let mia = (home.node)
+        .statistics_blocked(&parent, &blocked("mia", "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!(mia.statistics, Counting::Counted);
+    let days: Vec<(&str, Option<u64>, bool)> = (mia.days.iter())
+        .map(|day| (day.date.as_str(), day.blocked, day.unreadable))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("2026-12-08", Some(3), false),
+            ("2026-12-09", Some(0), false),
+            ("2026-12-10", Some(6), false),
+            ("2026-12-11", None, true),
+            ("2026-12-12", Some(0), false),
+            ("2026-12-13", Some(0), false),
+            ("2026-12-14", Some(0), false),
+        ]
+    );
+    let rules: Vec<(String, u64)> = (mia.rules.iter())
+        .map(|rule| (rule.rule.to_string(), rule.presses))
+        .collect();
+    assert_eq!(
+        rules,
+        [("screen-time".to_owned(), 5), ("bedtime".to_owned(), 2)]
+    );
+    assert_eq!(mia.other, 2);
+    assert_eq!((mia.switching.locked, mia.switching.refused), (2, 3));
+    assert_eq!(mia.unreadable, Some(1));
+    assert_eq!(mia.more_from, None);
+
+    let leo = (home.node)
+        .statistics_blocked(&parent, &blocked("leo", "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!(leo.statistics, Counting::NotCounted);
+    assert_eq!(leo.rules[0].presses, 1, "what was counted before");
+
+    for profile in ["dad", "nobody"] {
+        let refusals = [
+            (home.node)
+                .statistics_blocked(&parent, &blocked(profile, "2026-12-08", "2026-12-14"))
+                .unwrap_err(),
+            (home.node)
+                .statistics_limits(&parent, &limits(profile, "2026-12-08", "2026-12-14"))
+                .unwrap_err(),
+        ];
+        for refusal in refusals {
+            assert_eq!(refusal.reason.as_deref(), Some("no-such-profile"));
+        }
+    }
+    assert!(
+        (home.node)
+            .statistics_blocked(
+                &administrator(),
+                &blocked("dad", "2026-12-08", "2026-12-14")
+            )
+            .is_ok()
+    );
+}
+
+/// The counters of each day as they were when the day ended, with their limits; today has none yet.
+#[test]
+fn limits_give_each_counter_of_each_day() {
+    let mut store = MemoryStore::default();
+    totals(
+        &mut store,
+        &[(
+            "mia",
+            "2026-12-12",
+            json!({ "version": 1, "limits": {
+                "screen-time": { "count": 42, "minutes": true, "limit": 60 },
+                "stories": { "count": 3 },
+            } }),
+        )],
+    );
+    let mut home = start_on("limits", SCREENS, store);
+    let mia = (home.node)
+        .statistics_limits(&member(), &limits("mia", "2026-12-11", "2026-12-20"))
+        .unwrap();
+    assert_eq!(mia.statistics, Counting::Counted);
+    let days: Vec<&str> = mia.days.iter().map(|day| day.date.as_str()).collect();
+    assert_eq!(
+        days,
+        ["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"]
+    );
+    assert!(mia.days[0].counters.is_empty());
+    assert_eq!(
+        json!(mia.days[1].counters),
+        json!([
+            { "counter": "screen-time", "count": 42, "minutes": true, "limit": 60 },
+            { "counter": "stories", "count": 3 },
+        ])
+    );
+}
+
+/// A year of the largest records of what was refused and counted is read in several answers, each going on where the
+/// one before stopped, each day once.
+#[test]
+fn blocked_and_limits_read_a_bounded_part_of_the_totals() {
+    let rules: serde_json::Map<String, Json> = (0..100)
+        .map(|rule| (format!("a-rule-of-the-household-{rule}"), json!(rule + 1)))
+        .collect();
+    let counters: serde_json::Map<String, Json> = (0..100)
+        .map(|counter| {
+            (
+                format!("a-counter-of-the-household-{counter}"),
+                json!({ "count": counter, "minutes": true, "limit": 120 }),
+            )
+        })
+        .collect();
+    let day = json!({ "version": 1, "blocked": rules, "limits": counters });
+    let mut store = MemoryStore::default();
+    let first: jukelet_core::time::Date = "2025-12-14".parse().unwrap();
+    let batch = (0..366)
+        .map(|day_of| Write::Put {
+            collection: "history-totals/mia".into(),
+            key: jukelet_core::time::Date::from_days(first.days() + day_of).to_string(),
+            value: serde_json::to_vec(&day).unwrap(),
+        })
+        .collect();
+    store.apply(batch).unwrap();
+    let mut home = start_on(
+        "blocked-bounded",
+        &HOME.replace(
+            "retention: { detail: 7d, totals: 14d }",
+            "retention: { detail: 7d, totals: 2y }",
+        ),
+        store,
+    );
+    let parent = member();
+    let (mut from, mut answers, mut days, mut presses) =
+        ("2025-12-14".to_owned(), 0, Vec::new(), 0);
+    loop {
+        let answer = (home.node)
+            .statistics_blocked(&parent, &blocked("mia", &from, "2026-12-14"))
+            .unwrap();
+        answers += 1;
+        days.extend(answer.days.iter().map(|day| day.date.clone()));
+        presses += answer.rules.iter().map(|rule| rule.presses).sum::<u64>();
+        match answer.more_from {
+            Some(more) => from = more,
+            None => break,
+        }
+    }
+    assert!(answers > 1, "{answers}");
+    assert_eq!(days.len(), 366);
+    assert!(
+        days.windows(2).all(|pair| pair[0] < pair[1]),
+        "each day once"
+    );
+    assert_eq!(presses, 366 * 5_050);
+
+    let (mut from, mut counted) = ("2025-12-14".to_owned(), 0);
+    loop {
+        let answer = (home.node)
+            .statistics_limits(&parent, &limits("mia", &from, "2026-12-14"))
+            .unwrap();
+        counted += answer
+            .days
+            .iter()
+            .filter(|day| day.counters.len() == 100)
+            .count();
+        match answer.more_from {
+            Some(more) => from = more,
+            None => break,
+        }
+    }
+    assert_eq!(counted, 366);
 }

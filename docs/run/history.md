@@ -95,7 +95,17 @@ wrong PINs locked the switching to a profile with a PIN and each press that aske
 each limit when its day ended. A press is written within two seconds, with the presses that came meanwhile, so a power
 cut in those seconds loses them. The node adds them to the profile's totals of each day with the plays, and erases each
 once it is counted: only the counts are kept, as long as the totals. `jukeletd history rebuild` keeps what the totals
-of a day counted of them, as it cannot count them again. Nothing shows them yet.
+of a day counted of them, as it cannot count them again.
+
+The API reads these counts for the panel's statistics and for an assistant, for whoever may see the profile's history,
+in periods as for the listening: `statistics.blocked` gives the presses rules refused on each day and by each rule, and
+the locked switching; `statistics.limits` how far each counter got on each day, with its limit, of which today has
+none yet. `statistics.unused` lists the tiles that no profile pressed in up to 31 days. It counts one profile, or every
+profile the caller may see whose statistics are counted, and names them, and the profiles it may see whose statistics
+are not counted apart: a tile only those see is not listed. A tile a profile hides, or on a screen not attached to it,
+counts as unseen by that profile. The panel's editor can then remove a tile; `screen.users` says which profiles use its
+screen. Each answer says whether the profile's statistics are counted now; what it did while they were off was not
+counted, so a tile added during the period, or a profile whose statistics were switched on during it, can look unused.
 
 ## How long it is kept
 

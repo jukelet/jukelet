@@ -97,7 +97,10 @@ fn table(name: &str) -> &'static str {
         | "history.list"
         | "history.status"
         | "statistics.listening"
-        | "statistics.top" => "yyyyay y",
+        | "statistics.top"
+        | "statistics.blocked"
+        | "statistics.limits"
+        | "statistics.unused" => "yyyyay y",
         "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay y",
         // What a key of the station does: a guest, who has no grant to control playback, uses the device itself. A
         // token's volume is held to the ceiling, as a key's is, and its scene as its press is, before any step runs.
@@ -350,7 +353,11 @@ fn example(name: &str) -> Value {
         "profile.favourites" | "history.list" | "history.delete" | "history.status" => {
             json!({ "profile": "family" })
         }
-        "statistics.listening" | "statistics.top" => {
+        "statistics.listening"
+        | "statistics.top"
+        | "statistics.blocked"
+        | "statistics.limits"
+        | "statistics.unused" => {
             json!({ "profile": "family", "from": "2026-12-01", "to": "2026-12-07" })
         }
         "progress.finish" => json!({ "profile": "family", "item": item }),
@@ -438,6 +445,9 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "history.status" => done(node.history_status(caller, &given(name))),
         "statistics.listening" => done(node.statistics_listening(caller, &given(name))),
         "statistics.top" => done(node.statistics_top(caller, &given(name))),
+        "statistics.blocked" => done(node.statistics_blocked(caller, &given(name))),
+        "statistics.limits" => done(node.statistics_limits(caller, &given(name))),
+        "statistics.unused" => done(node.statistics_unused(caller, &given(name))),
         "history.delete" => done(node.history_delete(caller, &given(name))),
         "progress.finish" => done(node.finish_progress(caller, &given(name))),
         "rules.explain" => done(node.explain_rules(caller, &given(name))),
@@ -610,6 +620,9 @@ fn an_integration_is_held_to_its_grants_whatever_operations_it_is_let_ask() {
         "history.status",
         "statistics.listening",
         "statistics.top",
+        "statistics.blocked",
+        "statistics.limits",
+        "statistics.unused",
         "favourite.set",
     ] {
         let (_, kind, _) = (jukelet_api::document::permissions().into_iter())
@@ -1089,12 +1102,15 @@ fn users_of_the_household() -> Users {
 }
 
 /// The operations whose input is checked for its caller too, once it is read: a profile it names, or the user.
-const READ_FIRST: [&str; 10] = [
+const READ_FIRST: [&str; 13] = [
     "series.entries",
     "history.list",
     "history.status",
     "statistics.listening",
     "statistics.top",
+    "statistics.blocked",
+    "statistics.limits",
+    "statistics.unused",
     "profile.favourites",
     "rules.explain",
     "favourite.set",

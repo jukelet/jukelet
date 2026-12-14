@@ -52,8 +52,11 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 | `station_profile` | reads | Which profile is active on a station, and which can be chosen there. | `station` | any | – |
 | `station_start-mode` | changes | Make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does. | `mode`, `station`; optional: `for`, `until` | control | a person confirms it first |
 | `station_stop-mode` | changes | End the mode active on a station, as a rule's `mode.stop` does. | `station` | control | a person confirms it first |
+| `statistics_blocked` | reads | The presses a rule refused a profile in a period, by the rule and day by day, and how often wrong PINs locked a station's switching while it was active. | `from`, `profile`, `to` | read | – |
+| `statistics_limits` | reads | How far a profile's counters of limits got on each household date of a period, with the limit a rule compared each with, for a chart of the use of limits. | `from`, `profile`, `to` | read | – |
 | `statistics_listening` | reads | How long a profile listened on each household date of a period, and how many plays started on it, for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them and both in the period, at most 366 of them; `from` after `to` is refused. | `from`, `profile`, `to` | read | – |
 | `statistics_top` | reads | What a profile played most in a period: its items, the artists of those items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays or by the time heard (`by`, plays without it). | `from`, `profile`, `to`; optional: `by`, `limit` | read | – |
+| `statistics_unused` | reads | The placements of the configuration the node runs that no profile counted pressed in a period, so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a screen before a placement is removed from it. | `from`, `to`; optional: `profile` | read | – |
 | `surface_press` | changes | A key of a surface was pressed, by someone who sees its screen elsewhere. | `key`, `surface`; optional: `gesture` | control | – |
 | `surface_screen` | reads | What a surface shows now. | `surface` | any | – |
 | `tree_list` | reads | What a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them. | `tree`; optional: `cursor`, `limit`, `node`, `profile`, `station`, `via` | any | – |
@@ -87,8 +90,11 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/station.blocked{?after,station}`
 - `jukelet://queries/station.mode{?station}`
 - `jukelet://queries/station.profile{?station}`
+- `jukelet://queries/statistics.blocked{?from,profile,to}`
+- `jukelet://queries/statistics.limits{?from,profile,to}`
 - `jukelet://queries/statistics.listening{?from,profile,to}`
 - `jukelet://queries/statistics.top{?by,from,limit,profile,to}`
+- `jukelet://queries/statistics.unused{?from,profile,to}`
 - `jukelet://queries/surface.screen{?surface}`
 - `jukelet://queries/tree.list{?cursor,limit,node,profile,station,tree,via}`
 

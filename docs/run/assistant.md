@@ -110,7 +110,8 @@ Of what follows, it is offered only what its token may call; [MCP tools](../refe
 each tool needs. It reads what the node can tell: what each output plays, what each surface shows, the rules and their
 log, favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
 the household keeps it, with how long each profile listened a day, what it played most and how long its history is
-kept, so that it can answer "what did Mia listen to this week?". It reads the shape of the
+kept, so that it can answer "what did Mia listen to this week?", and where the household counts statistics, the presses
+rules refused, how far limits got and which tiles nobody pressed, counting no private profile. It reads the shape of the
 configuration, the JSON Schema with every option, whole or one section, to say what a setting does or how one is
 written. What it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item
 that a key of its station stands for, pauses and goes on, skips to the next or the previous of a list, stops what an
