@@ -170,6 +170,63 @@ describe("what waits for a person to confirm it", () => {
     ).toBeTruthy();
   });
 
+  it("says which screen, tile, key and behaviour a change of the screens acts on", async () => {
+    const switchTo = { do: "profile.switch", with: { profile: "leo" } };
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("c000000000000001", "screen.remove", { screen: "bedtime" }),
+              confirmation("c000000000000002", "tile.remove", { screen: "stories", tile: "rain" }),
+              confirmation("c000000000000003", "tile.bind", {
+                screen: "stories",
+                tile: "calm",
+                gesture: "long-press",
+                action: [{ do: "say.time" }, switchTo],
+              }),
+              confirmation("c000000000000004", "tile.add", {
+                screen: "stories",
+                label: "Lights",
+                content: { action: { do: "http.request", with: { request: "lights-off" } } },
+              }),
+              confirmation("c000000000000005", "tile.update", {
+                screen: "stories",
+                tile: "calm",
+                content: { action: { do: "mode.start", with: { mode: "evening" } } },
+              }),
+              confirmation("c000000000000006", "tile.hide-for", { screen: "stories", tile: "calm", profile: "leo" }),
+              confirmation("c000000000000007", "tile.show-for", { screen: "stories", tile: "calm", profile: "leo" }),
+              confirmation("c000000000000008", "behaviour.set", {
+                behaviour: "core.next",
+                value: "group",
+                profile: "leo",
+                "item-type": "album",
+              }),
+              confirmation("c000000000000009", "behaviour.clear", { behaviour: "core.next", profile: "leo" }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    for (const said of [
+      "Remove the screen “bedtime” and its tiles",
+      "Remove the tile “rain” from the screen “stories”",
+      "Long-press the tile “calm” of the screen “stories” to do this: do “say.time”, then switch to the profile leo",
+      "Add a tile “Lights” to the screen “stories”, which will do this: send the request “lights-off”",
+      "Change the tile “calm” of the screen “stories”, which will do this: start the mode “evening”",
+      "Hide the tile “calm” of the screen “stories” from leo",
+      "Show the tile “calm” of the screen “stories” to leo again",
+      "Set “core.next” to \"group\" on every album, for leo",
+      "Take the value of “core.next” away for leo",
+    ]) {
+      expect(within(waiting).getByText(said)).toBeTruthy();
+    }
+  });
+
   it("says when nothing waits, and what became of those that ended", async () => {
     node({
       "confirmation.list": [

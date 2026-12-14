@@ -65,6 +65,44 @@
     integration: "integration",
   };
 
+  /** What a key's action or steps do, in the household's words, from `{ do, with }` or a list of such steps. */
+  function actions(value: unknown): string {
+    const steps = (Array.isArray(value) ? value : [value]).filter(
+      (step): step is Record<string, unknown> => typeof step === "object" && step !== null,
+    );
+    const said = steps.map((step) => {
+      const with_ = (step.with ?? {}) as Record<string, unknown>;
+      switch (text(step.do)) {
+        case "profile.switch":
+          return `switch to the profile ${text(with_.profile) ?? "?"}`;
+        case "mode.start":
+          return `start the mode “${text(with_.mode) ?? "?"}”`;
+        case "mode.stop":
+          return "end the mode";
+        case "http.request":
+          return `send the request “${text(with_.request) ?? "?"}”`;
+        default:
+          return `do “${text(step.do) ?? "?"}”`;
+      }
+    });
+    return `do this: ${said.length > 0 ? said.join(", then ") : "?"}`;
+  }
+
+  /** Where a behaviour is set, in the household's words. */
+  function place(given: Record<string, unknown>): string {
+    const at = [
+      text(given.tile) ? `the tile “${text(given.tile)}”` : undefined,
+      text(given.screen) ? `the screen “${text(given.screen)}”` : undefined,
+      text(given.item) ? `the item ${text(given.item)}` : undefined,
+      text(given["item-type"]) ? `every ${text(given["item-type"])}` : undefined,
+    ].filter((each): each is string => each !== undefined);
+    const profile = text(given.profile);
+    if (at.length === 0) {
+      return profile ? ` for ${profile}` : " for the whole household";
+    }
+    return ` on ${at.join(" of ")}${profile ? `, for ${profile}` : ""}`;
+  }
+
   /** What a call would do, in the household's words. */
   function described(confirmation: api.Confirmation): string {
     const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
@@ -131,6 +169,31 @@
         return "Change the household's settings: rules, limits, modes, scenes or profiles";
       case "config.history-delete":
         return "Delete the history of the household's settings";
+      case "screen.remove":
+        return `Remove the screen “${field("screen")}” and its tiles`;
+      case "tile.remove":
+        return `Remove the tile “${field("tile")}” from the screen “${field("screen")}”`;
+      case "tile.bind": {
+        const gesture = GESTURES[text(given.gesture) ?? "press"] ?? "Press";
+        return `${gesture} the tile “${field("tile")}” of the screen “${field("screen")}” to ${actions(given.action)}`;
+      }
+      case "tile.add": {
+        const label = text(given.label);
+        const action = (given.content as Record<string, unknown> | undefined)?.action;
+        return `Add a tile${label ? ` “${label}”` : ""} to the screen “${field("screen")}”, which will ${actions(action)}`;
+      }
+      case "tile.update": {
+        const action = (given.content as Record<string, unknown> | undefined)?.action;
+        return `Change the tile “${field("tile")}” of the screen “${field("screen")}”, which will ${actions(action)}`;
+      }
+      case "tile.hide-for":
+        return `Hide the tile “${field("tile")}” of the screen “${field("screen")}” from ${field("profile")}`;
+      case "tile.show-for":
+        return `Show the tile “${field("tile")}” of the screen “${field("screen")}” to ${field("profile")} again`;
+      case "behaviour.set":
+        return `Set “${field("behaviour")}” to ${JSON.stringify(given.value)}${place(given)}`;
+      case "behaviour.clear":
+        return `Take the value of “${field("behaviour")}” away${place(given)}`;
       default:
         return `Make “${confirmation.operation}”`;
     }
