@@ -1740,13 +1740,22 @@ impl Node {
                 history_read::totals::<history_read::Listened>(&*self.store, profile, first, last)
                     .map_err(|error| statistics_unavailable(profile, &error))?
             }
-            false => (Vec::new(), 0),
+            false => (Vec::new(), Vec::new()),
         };
         let mut found = found.into_iter().peekable();
         let mut days = Vec::new();
         let mut all = StatisticsCount::default();
         for day in first.days()..=last.days() {
             let date = Date::from_days(day);
+            if unreadable.contains(&date) {
+                days.push(DayListened {
+                    date: date.to_string(),
+                    plays: None,
+                    heard_ms: None,
+                    unreadable: true,
+                });
+                continue;
+            }
             let mut count = jukelet_core::history::Count::default();
             while let Some((on, kept)) = found.next_if(|(on, _)| *on <= date) {
                 if on == date {
@@ -1757,10 +1766,12 @@ impl Node {
             all.heard_ms = all.heard_ms.saturating_add(count.heard_ms);
             days.push(DayListened {
                 date: date.to_string(),
-                plays: count.plays,
-                heard_ms: count.heard_ms,
+                plays: Some(count.plays),
+                heard_ms: Some(count.heard_ms),
+                unreadable: false,
             });
         }
+        let unreadable = unreadable.len() as u64;
         Ok(ListeningDays {
             profile: profile.clone(),
             state,
@@ -1796,8 +1807,9 @@ impl Node {
                 last,
             )
             .map_err(|error| statistics_unavailable(profile, &error))?,
-            false => (Vec::new(), 0),
+            false => (Vec::new(), Vec::new()),
         };
+        let unreadable = unreadable.len() as u64;
         let summed = history_read::Summed::of(found.iter().map(|(_, day)| day));
         let count = |count: jukelet_core::history::Count| StatisticsCount {
             plays: count.plays,

@@ -229,8 +229,19 @@ fn top(profile: &str, from: &str, to: &str) -> Top {
 fn day(date: &str, plays: u64, heard_ms: u64) -> DayListened {
     DayListened {
         date: date.into(),
-        plays,
-        heard_ms,
+        plays: Some(plays),
+        heard_ms: Some(heard_ms),
+        unreadable: false,
+    }
+}
+
+/// A date whose totals the node could not read.
+fn unread(date: &str) -> DayListened {
+    DayListened {
+        date: date.into(),
+        plays: None,
+        heard_ms: None,
+        unreadable: true,
     }
 }
 
@@ -251,7 +262,7 @@ fn s_10_the_dashboard_shows_listening_time_per_profile_and_day() {
             day("2026-12-08", 2, 90_000),
             day("2026-12-09", 0, 0),
             day("2026-12-10", 2, 130_000),
-            day("2026-12-11", 0, 0),
+            unread("2026-12-11"),
             day("2026-12-12", 0, 0),
             day("2026-12-13", 0, 0),
             day("2026-12-14", 1, 20_000),
