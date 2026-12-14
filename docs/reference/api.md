@@ -164,14 +164,19 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
   one. Each says what was asked (`operation`, `arguments`), by which user and token, when it was asked and when it
   expires, and its `state`: `pending`, `approved` while it is made, `done`, `failed` with the `error` the node answered,
   `denied` or `expired`, with who decided and when. The answer of a call that was made, as a new token's secret, is
-  given in `result` to the token that asked alone.
+  given in `result` to the token that asked alone, known by its secret: a token made later under the same name is
+  another token, and sees none of it.
 - `confirmation.approve` and `confirmation.deny` answer a pending one by its `id`. Only a signed-in person answers one
   (`person-needed`): never a token, not one of the same user, nor a program of the node's machine that did not sign in.
   The person sees it (`no-such-confirmation` otherwise) and may call the operation itself, else the confirmation is
   refused as the operation would be and waits on. An approved call is made as the token now, within what the person
-  may do, and fails as the token would where the token was revoked or its user may no longer make it.
+  may do, and fails as the token would where the token was revoked or its user may no longer make it. A call that an
+  assistant's MCP server sent, which says so in the header `jukelet-via: mcp`, is held to the assistant's guard of
+  private profiles again: where its station listens as a private profile by then, it is not made and fails
+  (`private-profile`).
 - One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
-  most (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour.
+  most (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour. Only
+  one that is over gives way to a new one; one that waits or is being made does not.
 
 The audit trail has each confirmation asked, approved, denied and expired, with the operation but without its
 arguments.
