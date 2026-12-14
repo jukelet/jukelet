@@ -444,7 +444,9 @@ fn full_day() -> Day {
             items: count(7),
             artists: count(8),
             series: count(9),
+            ..Other::default()
         },
+        ..Day::default()
     }
 }
 

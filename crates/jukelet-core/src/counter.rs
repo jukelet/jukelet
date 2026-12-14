@@ -105,6 +105,15 @@ pub(crate) struct Counted {
     pub(crate) count: u32,
 }
 
+/// The count of a counter for a profile on a date that ended, as the counts were last kept of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) profile: ConfigKey,
+    pub(crate) counter: Slug,
+    pub(crate) date: Date,
+    pub(crate) count: u32,
+}
+
 /// A counter's count for a profile today, as the API says it (D108).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Count {
@@ -151,6 +160,8 @@ pub(crate) struct Counters {
     kept: BTreeMap<(ConfigKey, Slug), Kept>,
     /// The date the counts were last settled at.
     date: Option<Date>,
+    /// The counts of dates that ended, dropped by the last settling and not taken yet.
+    ended: Vec<Ended>,
     /// What each output's session is, while it has one.
     listening: BTreeMap<ConfigKey, Listening>,
     /// What each output's last session was, which "oops" may play again.
@@ -179,6 +190,17 @@ impl Counters {
             listening.timing.retain(|name| kept(name, true));
         }
         self.counters = counters;
+    }
+
+    /// The counter of this name, if the household has it.
+    pub(crate) fn counter(&self, name: &Slug) -> Option<&Counter> {
+        self.counters.iter().find(|counter| counter.name == *name)
+    }
+
+    /// The counts of dates that ended since the last call: those a settling at another date dropped, also at the first
+    /// date after the node started, so that a date that ended while the node was off is told as it starts.
+    pub(crate) fn take_ended(&mut self) -> Vec<Ended> {
+        core::mem::take(&mut self.ended)
     }
 
     /// Whether the household has a counter of this name.
@@ -247,6 +269,16 @@ impl Counters {
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in old {
+                if let Some(kept) = self.kept.get(&key)
+                    && kept.count > 0
+                {
+                    self.ended.push(Ended {
+                        profile: key.0.clone(),
+                        counter: key.1.clone(),
+                        date: Date::from_days(kept.date),
+                        count: kept.count,
+                    });
+                }
                 self.kept.remove(&key);
                 writes.push(Write::Delete {
                     collection: COLLECTION.into(),

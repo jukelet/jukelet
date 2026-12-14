@@ -1466,6 +1466,12 @@ pub enum Effect {
     /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
     /// that does not take them is answered with [`Input::StoreFailed`].
     Store { batch: Vec<storage::Write> },
+    /// Apply these writes to the node's store within a few seconds, in one batch with others given so meanwhile, and
+    /// before anything that reads or deletes what they write; all of them or none. They are records that may wait, as
+    /// a press's interaction records (ADR 0017, ADR 0006's buffer), so that a press does not cost a write to the medium
+    /// of its own. A store that does not take them loses them, as a power cut within those seconds does, and the core
+    /// is not told.
+    StoreSoon { writes: Vec<storage::Write> },
     /// Place `item` on the library screen `screen` as the placement `placement` with this `order`, as a change of the
     /// configuration that is kept where the program keeps its own (ADR 0005), and answer with [`Input::Pinned`]
     /// (F-EXP-6). The host knows where the item is at its source. Until it answers, the core asks for no other pin
@@ -1621,6 +1627,9 @@ pub struct Core {
     asked: BTreeMap<ConfigKey, u8>,
     /// What the rules did in the step, for the rule log (D104), stamped and kept at the step's end.
     logged: Vec<rule_log::What>,
+    /// What the step's presses did, by the profile active at the station, for its interaction records (ADR 0017): kept
+    /// at the step's end, through the host's buffer, for a profile whose statistics are kept.
+    interacted: Vec<(ConfigKey, history::Did)>,
     /// The accounts the output instances play sources' items with where their devices play a service with an account
     /// of their own (F-OUT-6), as the setup names them.
     output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
@@ -2070,6 +2079,7 @@ impl Core {
             requested: BTreeSet::new(),
             asked: BTreeMap::new(),
             logged: Vec::new(),
+            interacted: Vec::new(),
             output_accounts: setup.output_accounts,
         };
         core.settle_ceilings();
@@ -2276,6 +2286,31 @@ impl Core {
             .collect();
         let (writes, counted) = self.counters.settle(date, &seen);
         self.pending.extend(writes);
+        // The count of each counter whose date ended goes to the interaction records of its profile, in the batch that
+        // drops it, so that a power cut neither loses it nor records it twice (ADR 0017, F-STAT-3).
+        let now = self.clock.now();
+        for ended in self.counters.take_ended() {
+            if !self.keeps_statistics(&ended.profile) {
+                continue;
+            }
+            let minutes =
+                (self.counters.counter(&ended.counter)).is_some_and(|counter| counter.time);
+            let limit = (self.rules.limits(&ended.counter, &ended.profile).first()).copied();
+            let did = history::Did::Counted {
+                counter: ended.counter,
+                count: ended.count,
+                minutes,
+                limit,
+            };
+            let named = self.history.name(&ended.profile);
+            self.pending.extend(named);
+            (self.pending).push(history::interacted(
+                &ended.profile,
+                now.as_ref(),
+                Some(ended.date),
+                did,
+            ));
+        }
         (counted.into_iter())
             .map(|counted| {
                 Output::Event(Event::Counted {
@@ -3799,6 +3834,15 @@ impl Core {
         // A press is a person's at the station: what it plays or stops carries its mark, and the rules it sets off, by
         // the press, by a switch of profile it makes or by what it plays or stops, and the chain they begin, play for
         // the station's active profile where they name none (ADR 0043).
+        // The press goes to the interaction records of the profile active when it came (ADR 0017).
+        if let Some((Some(screen), Some(placement), _)) = &placed {
+            let did = history::Did::Pressed {
+                station: self.stations[s].key.clone(),
+                screen: screen.clone(),
+                placement: placement.clone(),
+            };
+            self.interacted.push((self.stations[s].active.clone(), did));
+        }
         let outputs = self.marked_as_pressed(true, |core| {
             let outputs = core.pressed(s, surface, key, pressed);
             if let Some((Some(screen), Some(placement), _)) = placed {
@@ -6407,6 +6451,10 @@ impl Core {
             for id in open {
                 outputs.extend(station.navigation.close(&id));
             }
+            let did = history::Did::Locked {
+                station: station.key.clone(),
+            };
+            self.interacted.push((station.active.clone(), did));
             self.keep_lockout(s);
             return outputs;
         }
@@ -8751,6 +8799,8 @@ impl Core {
         self.keep_notes();
         // What was first heard and what ended goes to its owner's history, with the step (ADR 0017).
         self.record_history();
+        // What the step's presses did goes to the interaction records, through the host's buffer.
+        effects.extend(self.record_interactions());
         // What the rules did goes to their log (D104).
         let logged = core::mem::take(&mut self.logged);
         self.pending
@@ -9111,6 +9161,34 @@ impl Core {
         self.pending.extend(writes);
     }
 
+    /// The interaction records of what the step's presses did, for the profiles whose statistics are kept (ADR 0017,
+    /// F-STAT-2): one effect for the host's buffer, and nothing for a profile whose statistics are off. A profile not
+    /// named among those with a history is named in the step's batch, so that the host folds its records.
+    fn record_interactions(&mut self) -> Option<Output> {
+        let interacted = core::mem::take(&mut self.interacted);
+        let now = self.clock.now();
+        let mut writes = Vec::new();
+        for (profile, did) in interacted {
+            if !self.keeps_statistics(&profile) {
+                continue;
+            }
+            let named = self.history.name(&profile);
+            self.pending.extend(named);
+            let date = now.as_ref().map(|now| now.date);
+            writes.push(history::interacted(&profile, now.as_ref(), date, did));
+        }
+        (!writes.is_empty()).then_some(Output::Effect(Effect::StoreSoon { writes }))
+    }
+
+    /// Whether the interactions of `profile` are recorded for its statistics: those of a profile of the household, or of
+    /// a private one active on a station, whose statistics are kept.
+    fn keeps_statistics(&self, profile: &ConfigKey) -> bool {
+        let private = (self.stations.iter())
+            .filter_map(|station| station.private.as_ref())
+            .find(|private| private.key == *profile);
+        (self.profiles.get(profile).or(private)).is_some_and(|known| known.statistics)
+    }
+
     /// The inactivity of a station starts again when its output plays nothing any more, so that what played before
     /// does not count towards what plays next (D100).
     fn forget_quiet(&mut self, lived: &[playback::Lived]) {
@@ -9253,8 +9331,24 @@ impl Core {
 
     /// Notes in the rule log what a press on a station asked for that a rule restricted: an item a rule denies, and a
     /// volume key refused or held at a rule's ceiling (D104). What a rule's own action met is noted with the action.
+    /// Each also goes to the interaction records of the station's active profile, with a press that asked for a profile
+    /// with a PIN while wrong PINs locked the switching to it (ADR 0017).
     fn log_restricted(&mut self, events: &[Output]) {
         for event in events {
+            if let Output::Event(Event::ProfileSwitchRefused {
+                station,
+                why: SwitchRefusal::Locked,
+                surface: Some(_),
+                ..
+            }) = event
+                && let Some(s) = self.station(station)
+            {
+                let did = history::Did::SwitchRefused {
+                    station: station.clone(),
+                };
+                self.interacted.push((self.stations[s].active.clone(), did));
+                continue;
+            }
             let (surface, rule, command) = match event {
                 Output::Event(Event::PlayRefused {
                     surface: Some(surface),
@@ -9316,6 +9410,19 @@ impl Core {
                 _ => continue,
             };
             if let Some(s) = self.station_of(*surface) {
+                let asked = match &command {
+                    rule_log::Command::Play { .. } => history::Asked::Play,
+                    rule_log::Command::Volume { .. } => history::Asked::Volume,
+                    rule_log::Command::Explore { .. } => history::Asked::Explore,
+                    rule_log::Command::Open { .. } => history::Asked::Open,
+                    rule_log::Command::Resume { .. } => history::Asked::Resume,
+                };
+                let did = history::Did::Blocked {
+                    station: self.stations[s].key.clone(),
+                    rule: rule.clone(),
+                    asked,
+                };
+                self.interacted.push((self.stations[s].active.clone(), did));
                 self.logged.push(rule_log::What::Restricted {
                     rule: rule.clone(),
                     station: self.stations[s].key.clone(),

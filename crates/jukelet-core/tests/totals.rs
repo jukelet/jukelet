@@ -108,6 +108,7 @@ fn a_play_counts_to_the_date_it_started_on() {
             artists: BTreeMap::from([(item(900), count(2, 90_000))]),
             series: BTreeMap::from([(key("sam"), count(2, 90_000))]),
             other: Other::default(),
+            ..Day::default()
         }
     );
     assert_eq!(

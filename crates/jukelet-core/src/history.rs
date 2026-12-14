@@ -30,7 +30,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
-use jukelet_domain::id::{ConfigKey, ItemId, RecordId};
+use jukelet_domain::id::{ConfigKey, ItemId, RecordId, Slug};
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{Record, Write};
@@ -332,13 +332,7 @@ impl Recorder {
             }
             let (session, reserved) = id();
             writes.extend(reserved);
-            if self.named.insert(seen.owner.clone()) {
-                writes.push(Write::Put {
-                    collection: PROFILES.into(),
-                    key: alloc::format!("{}", seen.owner),
-                    value: Vec::new(),
-                });
-            }
+            writes.extend(self.name(seen.owner));
             let Keys { artist, series } = keys(seen.item);
             writes.push(append(
                 seen.owner,
@@ -388,6 +382,122 @@ fn append(owner: &ConfigKey, session: RecordId, now: Option<&Now>, what: What) -
     }
 }
 
+// The interactions.
+
+/// The version of the interaction records this recorder writes.
+pub const INTERACTIONS_VERSION: u32 = 1;
+
+/// What the name of every journal of interaction records begins with: [`interactions`] adds the profile's key.
+pub const INTERACTIONS: &str = "interactions/";
+
+/// The journal of the interaction records of `profile`.
+pub fn interactions(profile: &ConfigKey) -> String {
+    alloc::format!("{INTERACTIONS}{profile}")
+}
+
+/// An interaction record of a profile (ADR 0017, F-STAT-2), as its journal keeps it: JSON with a version. It is written
+/// only for a profile whose statistics are kept ([`Profile::statistics`](crate::profile::Profile::statistics)), and it
+/// lives only until [`fold_interactions`] has counted it in the profile's totals, which keep nothing of it but counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Interaction {
+    /// The form of the record: [`INTERACTIONS_VERSION`].
+    pub version: u32,
+    /// The time service's time when it happened, in milliseconds since 1970, and its confidence (ADR 0018); none
+    /// before the time service's first reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    /// The household date it counts to, as ISO 8601 writes it: the date it happened on, and for a count the date
+    /// counted. None before the time service's first reading, which counts to no day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(flatten)]
+    pub what: Did,
+}
+
+/// What an interaction record says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "interaction")]
+pub enum Did {
+    /// A key of the station showing this placement of a screen of the configuration was pressed while the profile was
+    /// active there.
+    #[serde(rename_all = "kebab-case")]
+    Pressed {
+        station: ConfigKey,
+        screen: ConfigKey,
+        placement: Slug,
+    },
+    /// A press on the station asked for what the rule restricts for the profile.
+    #[serde(rename_all = "kebab-case")]
+    Blocked {
+        station: ConfigKey,
+        rule: ConfigKey,
+        asked: Asked,
+    },
+    /// Wrong PINs entered while the profile was active locked the station's switching to profiles with a PIN.
+    #[serde(rename_all = "kebab-case")]
+    Locked { station: ConfigKey },
+    /// A press asked for a profile with a PIN while that switching was locked; which profile is not said.
+    #[serde(rename_all = "kebab-case")]
+    SwitchRefused { station: ConfigKey },
+    /// The count of a counter of limits for the profile when its date ended: items, or whole minutes for a counter of
+    /// time, and the least count a rule compared it with then (the limit), if one did.
+    #[serde(rename_all = "kebab-case")]
+    Counted {
+        counter: Slug,
+        count: u32,
+        #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+        minutes: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+}
+
+/// What a press asked for that a rule restricted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Asked {
+    Play,
+    Volume,
+    Explore,
+    Open,
+    Resume,
+}
+
+/// The write that appends to `profile`'s interaction records what it `did` at `now`, counted to `date`.
+pub(crate) fn interacted(
+    profile: &ConfigKey,
+    now: Option<&Now>,
+    date: Option<Date>,
+    what: Did,
+) -> Write {
+    let record = Interaction {
+        version: INTERACTIONS_VERSION,
+        at: now.map(|now| now.unix_ms),
+        confidence: now.map(|now| now.confidence),
+        date: date.map(|date| alloc::format!("{date}")),
+        what,
+    };
+    Write::Append {
+        journal: interactions(profile),
+        entry: serde_json::to_vec(&record).expect("an interaction record is written as JSON"),
+    }
+}
+
+impl Recorder {
+    /// The write that names `profile` in [`PROFILES`], where the store is not known to have it: the host folds and
+    /// keeps only the histories named there.
+    pub(crate) fn name(&mut self, profile: &ConfigKey) -> Option<Write> {
+        self.named.insert(profile.clone()).then(|| Write::Put {
+            collection: PROFILES.into(),
+            key: alloc::format!("{profile}"),
+            value: Vec::new(),
+        })
+    }
+}
+
 // The totals.
 
 /// The version of the totals of a day and of the record of a fold that [`fold`] writes.
@@ -428,9 +538,79 @@ pub struct Day {
     /// The plays of an entry of a series, by the series.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub series: BTreeMap<ConfigKey, Count>,
-    /// The plays of the items, artists and series that the day met after it had named [`NAMED_A_DAY`] of their kind.
+    /// The plays of the items, artists and series that the day met after it had named [`NAMED_A_DAY`] of their kind,
+    /// and the presses and refusals past [`PLACEMENTS_A_DAY`] and [`NAMED_A_DAY`].
     #[serde(default)]
     pub other: Other,
+    /// The presses on placements while the profile was active, by screen and placement; at most [`PLACEMENTS_A_DAY`]
+    /// placements a day.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presses: BTreeMap<ConfigKey, BTreeMap<Slug, u64>>,
+    /// The presses a rule refused, by the rule.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocked: BTreeMap<ConfigKey, u64>,
+    /// The switching that wrong PINs locked.
+    #[serde(default, skip_serializing_if = "Switching::is_empty")]
+    pub switching: Switching,
+    /// Each counter of limits as it was when the day ended, by the counter.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limits: BTreeMap<Slug, Limit>,
+}
+
+impl Day {
+    /// Whether the day's totals count nothing of the interaction records: no press, refusal, lock or count.
+    pub fn no_interactions(&self) -> bool {
+        self.presses.is_empty()
+            && self.blocked.is_empty()
+            && self.switching.is_empty()
+            && self.limits.is_empty()
+            && self.other.presses == 0
+            && self.other.blocked == 0
+    }
+
+    /// Takes from `day` what its totals count of the interaction records, in place of this day's.
+    pub fn take_interactions(&mut self, day: Day) {
+        self.presses = day.presses;
+        self.blocked = day.blocked;
+        self.switching = day.switching;
+        self.limits = day.limits;
+        self.other.presses = day.other.presses;
+        self.other.blocked = day.other.blocked;
+    }
+}
+
+/// How many placements the totals of one profile's day count presses of at most. Presses of one more count to the day's
+/// [`Other::presses`]: a placement among them may look unpressed, which whoever reads them is told by that count. A
+/// household has fewer placements than this on the screens a profile uses in a day.
+pub const PLACEMENTS_A_DAY: usize = 500;
+
+/// How often wrong PINs locked the switching of a station while the profile was active, and how often a press asked
+/// for a profile with a PIN while it was locked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Switching {
+    #[serde(default)]
+    pub locked: u64,
+    #[serde(default)]
+    pub refused: u64,
+}
+
+impl Switching {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A counter of limits at the end of a day: its count, whether it counts minutes, and the least count a rule compared
+/// it with then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Limit {
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub minutes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
 }
 
 /// The plays that count to no row of their kind in a day's totals.
@@ -443,6 +623,16 @@ pub struct Other {
     pub artists: Count,
     #[serde(default)]
     pub series: Count,
+    /// The presses on placements past [`PLACEMENTS_A_DAY`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub presses: u64,
+    /// The refused presses of rules past [`NAMED_A_DAY`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub blocked: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// How far the totals of a profile's history are made: the position of the last entry folded into them, and the plays
@@ -625,4 +815,85 @@ fn row<'a, K: Ord + Clone>(
         return named.entry(key.clone()).or_default();
     }
     other
+}
+
+/// The dates whose totals a fold of the interaction records `records` changes, which the caller reads before it folds.
+pub fn interaction_dates(records: &[(u64, Interaction)]) -> BTreeSet<Date> {
+    (records.iter())
+        .filter_map(|(_, record)| record.date.as_deref()?.parse().ok())
+        .collect()
+}
+
+/// Folds the interaction records `records` of a profile into the totals `days`, which hold every date
+/// [`interaction_dates`] gives that has totals already, and returns the dates whose totals it changed. A record counts
+/// to the household date it names; one without a date, from before the node read its clock, counts to no day. A count
+/// of a counter keeps the largest count the day's records name, so that a count recorded twice counts once.
+///
+/// The records live only until they are folded: the caller erases those it folded in the batch that keeps the totals,
+/// so that each counts once whatever stops the node, and the journal holds only what is not counted yet.
+pub fn fold_interactions(
+    days: &mut BTreeMap<Date, Day>,
+    records: &[(u64, Interaction)],
+) -> BTreeSet<Date> {
+    let mut changed = BTreeSet::new();
+    for (_, record) in records {
+        let Some(date) = (record.date.as_deref()).and_then(|date| date.parse::<Date>().ok()) else {
+            continue;
+        };
+        let day = days.entry(date).or_default();
+        match &record.what {
+            Did::Pressed {
+                screen, placement, ..
+            } => {
+                let named: usize = day.presses.values().map(BTreeMap::len).sum();
+                let known = (day.presses.get(screen))
+                    .is_some_and(|placements| placements.contains_key(placement));
+                match known || named < PLACEMENTS_A_DAY {
+                    true => {
+                        let count = (day.presses.entry(screen.clone()).or_default())
+                            .entry(placement.clone())
+                            .or_default();
+                        *count = count.saturating_add(1);
+                    }
+                    false => day.other.presses = day.other.presses.saturating_add(1),
+                }
+            }
+            Did::Blocked { rule, .. } => {
+                match day.blocked.contains_key(rule) || day.blocked.len() < NAMED_A_DAY {
+                    true => {
+                        let count = day.blocked.entry(rule.clone()).or_default();
+                        *count = count.saturating_add(1);
+                    }
+                    false => day.other.blocked = day.other.blocked.saturating_add(1),
+                }
+            }
+            Did::Locked { .. } => {
+                day.switching.locked = day.switching.locked.saturating_add(1);
+            }
+            Did::SwitchRefused { .. } => {
+                day.switching.refused = day.switching.refused.saturating_add(1);
+            }
+            Did::Counted {
+                counter,
+                count,
+                minutes,
+                limit,
+            } => {
+                if !day.limits.contains_key(counter) && day.limits.len() >= NAMED_A_DAY {
+                    continue;
+                }
+                let kept = day.limits.entry(counter.clone()).or_default();
+                if *count >= kept.count {
+                    *kept = Limit {
+                        count: *count,
+                        minutes: *minutes,
+                        limit: *limit,
+                    };
+                }
+            }
+        }
+        day.version = TOTALS_VERSION;
+        changed.insert(date);
+    }
+    changed
 }
