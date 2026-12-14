@@ -29,3 +29,55 @@ body {
 a {
   color: var(--accent);
 }
+
+:root {
+  color-scheme: light;
+  --background: #f4f1e9;
+  --surface: #fffdf8;
+  --text: #202820;
+  --muted: #555e55;
+  --accent: #006451;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #141916;
+  --surface: #222b26;
+  --text: #fffaf0;
+  --muted: #bdc9bf;
+  --accent: #90e7ba;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #141916;
+    --surface: #222b26;
+    --text: #fffaf0;
+    --muted: #bdc9bf;
+    --accent: #90e7ba;
+  }
+}
+select, button, input {
+  font: inherit;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+select, .controls button, .studio button, .studio input {
+  min-height: 44px;
+  padding: .5rem .75rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  border-radius: .85rem;
+}
+.controls, .studio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.controls button:hover, .studio button[aria-pressed=true] {
+  background: var(--accent);
+  color: var(--background);
+}
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button, select { cursor: pointer; }
+input { accent-color: var(--accent); }

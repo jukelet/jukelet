@@ -262,3 +262,21 @@ export const confirmations = (): Promise<Confirmation[]> =>
 export const approve = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.approve", { id });
 /** Denies a call that waits: the node never makes it. */
 export const deny = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.deny", { id });
+
+export const transport = (action: "previous" | "next" | "pause" | "resume", output: string) =>
+  command("playback." + action, { output });
+export const volume = (output: string, percent: number) => command("playback.set-volume", { output, percent });
+export const current = () => query<Schemas["ConfigCurrent"]>("config.get");
+export const steps = () => query<Schemas["ConfigSteps"]>("config.history");
+export const revert = (step: string) => command("config.revert", { step });
+export const editScreen = (edits: Edit[], session: string) => command("config.change", { edits, session });
+export const undo = (session: string) => command("config.undo", { session });
+export const search = (source:string, term:string, cursor?:string) =>
+  query<Schemas["SearchPage"]>("source.search", {source, query:term, ...(cursor ? {cursor} : {})});
+export const devices = () => query<Schemas["SeenDevices"]>("node.devices");
+export const tokens = () => query<Schemas["TokenList"]>("token.list");
+export const revoke = (token:Schemas["Token"]) => command("token.revoke", {name:token.name,user:token.user});
+export const issue = (options:Schemas["MakeToken"]) => command<Schemas["MadeToken"]>("token.make",options);
+export const listening = (profile:string, from:string, to:string) =>
+  query<Schemas["StatisticsListened"]>("statistics.listening",{profile,from,to});
+export const schema = () => query<unknown>("config.schema");

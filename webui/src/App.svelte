@@ -17,9 +17,20 @@
   import Setup from "./lib/Setup.svelte";
   import SignIn from "./lib/SignIn.svelte";
 
-  type View = "jukebox" | "confirm" | "accounts" | "people" | "password";
+  import { preferences, t } from "./lib/i18n.svelte";
+  import Studio from "./lib/Studio.svelte";
 
-  const VIEWS = ["#confirm", "#accounts", "#people", "#password"];
+  $effect(() => {
+    document.documentElement.lang = preferences.language;
+    document.documentElement.dataset.theme = preferences.theme;
+    localStorage.setItem("language", preferences.language);
+    localStorage.setItem("theme", preferences.theme);
+  });
+
+  import Tools from "./lib/Tools.svelte";
+  type View = "tools" | "screens" | "history" | "jukebox" | "confirm" | "accounts" | "people" | "password";
+
+  const VIEWS = ["#tools", "#screens", "#history", "#confirm", "#accounts", "#people", "#password"];
   const viewOf = (hash: string): View => (VIEWS.includes(hash) ? (hash.slice(1) as View) : "jukebox");
 
   let session: Session | undefined = $state();
@@ -67,6 +78,9 @@
   function signedIn(next: Session): void {
     problem = undefined;
     session = next;
+    if (next.caller === "user" && !next.operations) {
+      api.sessionStatus().then(found => { if (session?.user === next.user) session = found; }, say);
+    }
   }
 
   function signOut(): void {
@@ -77,6 +91,9 @@
   const views = $derived(
     [
       { view: "jukebox", name: "Jukebox", shown: true },
+      { view: "screens", shown: session?.operations?.includes("config.get") && session.operations.includes("config.change") },
+      { view: "tools", shown: session?.operations?.some(op => ["token.list","node.devices","statistics.listening"].includes(op)) },
+      { view: "history", shown: session?.operations?.includes("config.history") },
       // Only a person signed in answers what a program with a token asks for.
       { view: "confirm", name: "To confirm", shown: session?.caller === "user" },
       { view: "accounts", name: "Accounts", shown: administrator },
@@ -90,6 +107,14 @@
   <header>
     <!-- Focusable from the page's code, as where the focus goes when what had it is gone. -->
     <h1 tabindex="-1">Jukelet</h1>
+    <div>
+      <select aria-label="Language / Język" bind:value={preferences.language}>
+        <option value="en">EN</option><option value="pl">PL</option>
+      </select>
+      <select aria-label={t("theme")} bind:value={preferences.theme}>
+        {#each ["auto","light","dark"] as theme}<option value={theme}>{t(theme)}</option>{/each}
+      </select>
+    </div>
     {#if session?.caller === "user"}
       <p class="who">
         <span>Signed in as {session.user}</span>
@@ -116,7 +141,7 @@
       <nav aria-label="Views">
         {#each views as each (each.view)}
           <a href={each.view === "jukebox" ? "#" : `#${each.view}`} aria-current={view === each.view ? "page" : undefined}>
-            {each.name}
+            {t(each.view)}
           </a>
         {/each}
       </nav>
@@ -137,14 +162,20 @@
         <Password name={session.user} own={true} />
       </section>
     {:else}
-      <Home />
+      {#if view === "tools" && views.some(v => v.view === view)}
+        {#key session.user}<Tools operations={session.operations ?? []} />{/key}
+      {:else if (view === "screens" || view === "history") && views.some(v => v.view === view)}
+        {#key view}<Studio history={view === "history"} operations={session.operations ?? []} />{/key}
+      {:else}
+        <Home operations={session.operations ?? []} />
+      {/if}
     {/if}
   {/if}
 </main>
 
 <style>
   main {
-    max-width: 34rem;
+    max-width: 48rem;
     margin: 0 auto;
     padding: 1.5rem 1.25rem;
   }
@@ -160,7 +191,7 @@
 
   h1 {
     margin: 0;
-    font-size: 1.5rem;
+    font-size: 2rem; letter-spacing: -.06em; text-transform: lowercase;
   }
 
   h2 {
@@ -177,7 +208,7 @@
 
   nav a {
     text-decoration: none;
-    padding-bottom: 0.1rem;
+    padding: .7rem 0; font-weight: 600;
     border-bottom: 0.15rem solid transparent;
   }
 
