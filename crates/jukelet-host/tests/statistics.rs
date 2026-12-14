@@ -17,6 +17,7 @@ use jukelet_host::node::Node;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Mia and Leo, whose presses are not counted, and Dad's private profile, whose history he keeps; the household keeps a
@@ -59,16 +60,18 @@ const TICK: Duration = Duration::from_millis(100);
 /// A node with the simulated devices it runs with.
 struct Home {
     node: Node,
+    clock: Set,
     _plugins: Simulators,
 }
 
-/// A clock that says [`NOON`], synchronised.
-struct Noon;
+/// A synchronised clock the test sets, at [`NOON`] first.
+#[derive(Clone)]
+struct Set(Arc<Mutex<u64>>);
 
-impl Clock for Noon {
+impl Clock for Set {
     fn read(&self) -> WallClock {
         WallClock {
-            unix_ms: NOON,
+            unix_ms: *self.0.lock().unwrap(),
             synchronised: true,
         }
     }
@@ -176,13 +179,15 @@ fn household_with_plays(name: &str) -> Home {
     let plugins = Simulators::default();
     let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
         .expect("the node starts");
-    node.use_clock(Box::new(Noon));
+    let clock = Set(Arc::new(Mutex::new(NOON)));
+    node.use_clock(Box::new(clock.clone()));
     // A tick reads the clock, and the node folds and trims a history a tick.
     for _ in 0..30 {
         node.advance(TICK);
     }
     Home {
         node,
+        clock,
         _plugins: plugins,
     }
 }
@@ -554,4 +559,36 @@ fn a_profile_without_history_answers_not_recorded() {
         (status.history, status.statistics, status.keeps_from),
         (Recording::NotRecorded, Counting::NotCounted, None)
     );
+}
+
+/// A clock that jumps months ahead gives a date the node does not trim by until it has run a day with it: until then the
+/// answers neither cut the period at that date nor say that the household keeps only what follows it, as the totals are
+/// all still there.
+#[test]
+fn a_date_the_clock_jumped_ahead_to_cuts_nothing() {
+    let mut home = household_with_plays("jump");
+    // 2027-03-01, as a time server that answered wrongly might say.
+    *home.clock.0.lock().unwrap() = NOON + 77 * 86_400_000;
+    // The node reads its clock every minute or so; ticks after it look at the date it read.
+    home.node.advance(Duration::from_secs(60));
+    for _ in 0..3 {
+        home.node.advance(TICK);
+    }
+    let parent = member();
+    let mia = (home.node)
+        .statistics_listening(&parent, &listening("mia", "2026-12-08", "2026-12-14"))
+        .unwrap();
+    assert_eq!(mia.kept_from, None);
+    assert_eq!(mia.days.len(), 7);
+    assert_eq!(mia.all.plays, 5);
+    let status = (home.node)
+        .history_status(
+            &parent,
+            &Status {
+                profile: key("mia"),
+            },
+        )
+        .unwrap();
+    assert_eq!(status.keeps_from, None);
+    assert_eq!(status.oldest_totals.as_deref(), Some("2026-12-08"));
 }
