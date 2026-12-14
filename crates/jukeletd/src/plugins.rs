@@ -23,10 +23,13 @@ use jukelet_plugin_api::output::{
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, KeyGrid, Surface};
 use jukelet_plugin_local_files::LocalFiles;
-use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
+use jukelet_plugin_local_output::LocalOutput;
 use jukelet_plugin_mqtt::{Mqtt, Said};
-use jukelet_plugin_podcasts::{Feed, Podcasts};
-use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
+use jukelet_plugin_podcasts::Podcasts;
+use jukelet_plugin_radio::Radio;
+use jukelet_plugin_simulators::settings::{
+    SimulatedIntegrationSettings, SimulatedOutputSettings, VirtualSurfaceSettings,
+};
 use jukelet_plugin_simulators::{SimulatedIntegration, SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
 #[cfg(feature = "spotify")]
@@ -35,7 +38,8 @@ use jukelet_plugin_spotify::{
     client::Client,
     connect::Connect,
     limits::Limits,
-    sign_in::{App, Hosts, REDIRECT},
+    settings::{ConnectSettings, SourceSettings},
+    sign_in::{App, Hosts},
 };
 use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
@@ -293,33 +297,7 @@ impl Linked {
         instance: &SourceInstance,
         requests: &jukelet_host::http::Requests,
     ) -> Result<Maker<dyn Source>, String> {
-        let settings = &instance.settings;
-        if let Some(unknown) = (settings.keys())
-            .find(|name| !["client-id", "redirect", "audiobooks"].contains(&name.as_str()))
-        {
-            return Err(format!(
-                "there is no setting '{unknown}': the settings are 'client-id', 'redirect' and 'audiobooks'"
-            ));
-        }
-        let text = |name: &str| match settings.get(name) {
-            None => Ok(None),
-            Some(value) => match value.as_str() {
-                Some(text) => Ok(Some(text.to_owned())),
-                None => Err(format!("'{name}' is a text")),
-            },
-        };
-        let app = App {
-            client_id: text("client-id")?.ok_or(
-                "the setting 'client-id' is missing: the client ID of the app the household registered with \
-                 the service, which `jukelet accounts spotify-app` walks through",
-            )?,
-            redirect: text("redirect")?.unwrap_or_else(|| REDIRECT.to_owned()),
-        };
-        app.check()?;
-        let audiobooks = match settings.get("audiobooks") {
-            None => false,
-            Some(value) => value.as_bool().ok_or("'audiobooks' is true or false")?,
-        };
+        let (app, audiobooks) = SourceSettings::read(&instance.settings)?;
         let Some(default) = instance.default_account() else {
             return Err(
                 "the source has no accounts: `accounts` names at least one, as `accounts: { family: {} }`"
@@ -751,26 +729,10 @@ impl Linked {
             #[cfg(not(feature = "spotify"))]
             "spotify" => Err(NO_SPOTIFY.into()),
             "radio" => {
-                let stations = radio_stations(settings)?;
-                let directory = match settings.get("directory") {
-                    None => Some(RADIO_BROWSER.to_owned()),
-                    Some(value) => match (value.as_bool(), value.as_str()) {
-                        (Some(true), _) => Some(RADIO_BROWSER.to_owned()),
-                        (Some(false), _) => None,
-                        (_, Some(address))
-                            if address.starts_with("https://")
-                                && jukelet_plugin_radio::web_address(address)
-                                && !address.contains(['?', '#']) =>
-                        {
-                            Some(address.to_owned())
-                        }
-                        _ => {
-                            return Err("'directory' is true, false, or the https address of a radio-browser \
-                                        server, without a query"
-                                .into());
-                        }
-                    },
-                };
+                let jukelet_plugin_radio::Configured {
+                    stations,
+                    directory,
+                } = jukelet_plugin_radio::SettingsDocument::read(settings)?;
                 let counted = requests.clone();
                 let fetch: jukelet_plugin_radio::Fetch =
                     std::sync::Arc::new(move |url: &str| counted.fetch(url));
@@ -780,17 +742,8 @@ impl Linked {
                 }))
             }
             "podcasts" => {
-                let feeds = podcast_feeds(settings)?;
-                let every = match settings.get("every") {
-                    None => jukelet_plugin_podcasts::EVERY,
-                    Some(every) => {
-                        let every = every
-                            .as_str()
-                            .ok_or("'every' is a time, as '30m' or '2h'")?;
-                        jukelet_plugin_podcasts::interval(every)
-                            .map_err(|reason| format!("'every': {reason}"))?
-                    }
-                };
+                let jukelet_plugin_podcasts::Configured { feeds, every } =
+                    jukelet_plugin_podcasts::SettingsDocument::read(settings)?;
                 let counted = requests.clone();
                 let fetch: jukelet_plugin_podcasts::Fetch =
                     std::sync::Arc::new(move |url: &str| counted.fetch_feed(url));
@@ -799,22 +752,10 @@ impl Linked {
                 }))
             }
             "local-files" => {
-                let roots = settings.get("roots").and_then(|roots| roots.as_array());
-                match roots.map(Vec::as_slice) {
-                    Some([root]) => match root.as_str() {
-                        Some(root) => {
-                            let root = root.to_owned();
-                            Ok(Box::new(move || {
-                                Ok(Box::new(LocalFiles::new(&root)) as Box<dyn Source>)
-                            }))
-                        }
-                        None => Err("'roots' holds folders, as text".into()),
-                    },
-                    Some(_) => Err("'roots' holds exactly one folder for now".into()),
-                    None => Err(
-                        "the setting 'roots' is missing: a list with the folder to offer".into(),
-                    ),
-                }
+                let root = jukelet_plugin_local_files::SettingsDocument::read(settings)?;
+                Ok(Box::new(move || {
+                    Ok(Box::new(LocalFiles::new(&root)) as Box<dyn Source>)
+                }))
             }
             _ => Err("this program has no such source plugin".into()),
         }
@@ -1002,20 +943,15 @@ impl Plugins for Linked {
     ) -> Result<Box<dyn Output>, String> {
         match plugin.as_str() {
             "local-output" => {
-                let volume = match settings.get("volume") {
-                    None => START_VOLUME,
-                    Some(volume) => (volume.as_u64())
-                        .filter(|volume| *volume <= 100)
-                        .ok_or("'volume' is a whole number of per cent, from 0 to 100")?
-                        as u8,
-                };
+                let volume = jukelet_plugin_local_output::SettingsDocument::read(settings)?.volume;
                 let sound =
                     Apart::make(fuse, move || Ok(Box::new(LocalOutput::new(volume, host))))?;
                 self.sound.borrow_mut().push(sound.hand());
                 Ok(Box::new(sound))
             }
             "sonos" => {
-                let SonosSettings { hosts, spotify } = sonos_settings(settings)?;
+                let jukelet_plugin_sonos::SettingsDocument { hosts, spotify } =
+                    jukelet_plugin_sonos::SettingsDocument::read(settings)?;
                 let detailed = crate::log::detailed();
                 let speakers = Apart::make(fuse, move || {
                     let mut speakers = Sonos::new(hosts, host);
@@ -1069,15 +1005,8 @@ impl Plugins for Linked {
                     grouping: false,
                     coordinator: None,
                 };
-                let clock = match settings.get("speed") {
-                    None => None,
-                    Some(speed) => {
-                        match speed.as_u64().filter(|speed| (1..=1000).contains(speed)) {
-                            Some(speed) => Some(Clock::new(speed)),
-                            None => return Err("'speed' is a whole number from 1 to 1000".into()),
-                        }
-                    }
-                };
+                let speed = SimulatedOutputSettings::read(settings)?.speed;
+                let clock = speed.map(|speed| Clock::new(speed.into()));
                 let output = Apart::make(fuse, move || {
                     Ok(Box::new(SimulatedOutput::new(vec![device], host)))
                 })?;
@@ -1114,29 +1043,21 @@ impl Plugins for Linked {
     ) -> Result<Box<dyn Surface>, String> {
         match plugin.as_str() {
             "virtual-surface" => {
-                let number = |name: &str, most: u64| match settings
-                    .get(name)
-                    .and_then(|value| value.as_u64())
-                {
-                    Some(value) if (1..=most).contains(&value) => Ok(value),
-                    Some(value) => Err(format!("'{name}' is between 1 and {most}; found {value}")),
-                    None => Err(format!("the setting '{name}' is missing: a whole number")),
-                };
-                let size = number("size", u64::from(LARGEST_KEY))? as u16;
+                let written = VirtualSurfaceSettings::read(settings, LARGEST_KEY)?;
                 let keys = KeyGrid {
-                    rows: number("rows", 16)? as u8,
-                    columns: number("columns", 16)? as u8,
-                    image_width: size,
-                    image_height: size,
+                    rows: written.rows,
+                    columns: written.columns,
+                    image_width: written.size,
+                    image_height: written.size,
                 };
-                let id = match settings.get("id") {
+                let id = match written.id {
                     None => "deck".to_owned(),
-                    Some(value) => match value.as_str().map(str::parse::<Slug>) {
-                        Some(Ok(id)) => id.to_string(),
-                        _ => {
+                    Some(id) => match id.parse::<Slug>() {
+                        Ok(id) => id.to_string(),
+                        Err(_) => {
                             return Err(format!(
                                 "'id' is a name of lower-case letters, digits and hyphens, as 'kitchen-deck'; \
-                                 found {value}"
+                                 found '{id}'"
                             ));
                         }
                     },
@@ -1158,11 +1079,7 @@ impl Plugins for Linked {
                     .into(),
             ),
             "streamdeck" => {
-                if let Some(unknown) = settings.keys().next() {
-                    return Err(format!(
-                        "'streamdeck' has no settings; found '{unknown}'. Brightness is the station's"
-                    ));
-                }
+                jukelet_plugin_streamdeck::SettingsDocument::read(settings)?;
                 // The decks are opened on the instance's thread, where they are used.
                 let decks = Apart::make(fuse, move || {
                     let mut plugin = StreamDeck::new(System::new()?, host);
@@ -1202,16 +1119,12 @@ impl Plugins for Linked {
         fuse: &Fuse,
     ) -> Result<Box<dyn Integration>, String> {
         match plugin.as_str() {
-            "simulated-integration" => match settings.keys().next() {
-                Some(unknown) => Err(format!(
-                    "'simulated-integration' has no settings; found '{unknown}'"
-                )),
-                None => {
-                    let made =
-                        Apart::make(fuse, move || Ok(Box::new(SimulatedIntegration::new(host))))?;
-                    Ok(Box::new(made))
-                }
-            },
+            "simulated-integration" => {
+                SimulatedIntegrationSettings::read(settings)?;
+                let made =
+                    Apart::make(fuse, move || Ok(Box::new(SimulatedIntegration::new(host))))?;
+                Ok(Box::new(made))
+            }
             // The client connects on a thread of its own, so a broker that cannot be reached keeps no one waiting:
             // the plugin publishes once it is connected, and the log says what became of the connection. It asks
             // the node nothing, so it is not handed the host.
@@ -1232,124 +1145,11 @@ impl Plugins for Linked {
 #[cfg(feature = "spotify")]
 /// The key of the source whose accounts the Spotify Connect output plays with, from its settings.
 fn connect_settings(settings: &Settings) -> Result<String, String> {
-    if let Some(unknown) = settings.keys().find(|name| name.as_str() != "source") {
-        return Err(format!(
-            "there is no setting '{unknown}': the setting is 'source'"
-        ));
-    }
-    let source = (settings.get("source")).ok_or(
-        "the setting 'source' is missing: the key of the source `spotify` whose accounts play",
-    )?;
-    let source = source.as_str().ok_or("'source' is the key of a source")?;
+    let source = ConnectSettings::read(settings)?;
     source
         .parse::<ConfigKey>()
         .map_err(|_| format!("'source': '{source}' is no key"))?;
-    Ok(source.to_owned())
-}
-
-/// What the settings of the Sonos output say.
-#[derive(Debug, PartialEq, Eq)]
-struct SonosSettings {
-    /// `hosts`: addresses of speakers to try besides those that answer a search, each checked.
-    hosts: Vec<String>,
-    /// `spotify`: whether the household's speakers have the Spotify service (D195); they have it unless it says no.
-    spotify: bool,
-}
-
-fn sonos_settings(settings: &Settings) -> Result<SonosSettings, String> {
-    let hosts = match settings.get("hosts") {
-        None => Vec::new(),
-        Some(list) => (list.as_array())
-            .and_then(|list| {
-                list.iter()
-                    .map(|host| host.as_str().map(String::from))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .ok_or("'hosts' is a list of addresses, as text")?,
-    };
-    for host in &hosts {
-        jukelet_plugin_sonos::check_host(host).map_err(|reason| format!("'hosts': {reason}"))?;
-    }
-    let spotify = match settings.get("spotify") {
-        None => true,
-        Some(spotify) => (spotify.as_bool()).ok_or("'spotify' is true or false")?,
-    };
-    Ok(SonosSettings { hosts, spotify })
-}
-
-/// The stations of the setting `stations` of the radio source, a list, in the order written.
-fn radio_stations(settings: &Settings) -> Result<Vec<Station>, String> {
-    let Some(stations) = settings.get("stations") else {
-        return Ok(Vec::new());
-    };
-    let stations = stations
-        .as_array()
-        .ok_or("'stations' is a list of { key, name, url }")?;
-    let mut found: Vec<Station> = Vec::new();
-    for (index, station) in stations.iter().enumerate() {
-        let text = |field: &str| {
-            (station.get(field))
-                .and_then(|value| value.as_str())
-                .map(str::to_owned)
-                .ok_or(format!(
-                    "the station at {index} of 'stations' needs '{field}', as text"
-                ))
-        };
-        let station = Station {
-            key: text("key")?,
-            name: text("name")?,
-            url: text("url")?,
-        };
-        station
-            .check()
-            .map_err(|reason| format!("'stations': {reason}"))?;
-        if found.iter().any(|other| other.key == station.key) {
-            return Err(format!(
-                "'stations': the key '{}' is given twice",
-                station.key
-            ));
-        }
-        found.push(station);
-    }
-    Ok(found)
-}
-
-/// The feeds of the setting `feeds` of the source `podcasts`, each checked, in the order written.
-fn podcast_feeds(settings: &Settings) -> Result<Vec<Feed>, String> {
-    let feeds = settings
-        .get("feeds")
-        .ok_or("the setting 'feeds' is missing: a list of { key, url, name }")?
-        .as_array()
-        .ok_or("'feeds' is a list of { key, url, name }")?;
-    let mut found: Vec<Feed> = Vec::new();
-    for (index, feed) in feeds.iter().enumerate() {
-        let text = |field: &str| match feed.get(field) {
-            None => Ok(None),
-            Some(value) => value
-                .as_str()
-                .map(|text| Some(text.to_owned()))
-                .ok_or(format!(
-                    "'{field}' of the feed at {index} of 'feeds' is text"
-                )),
-        };
-        let needed = |field: &str| {
-            text(field)?.ok_or(format!(
-                "the feed at {index} of 'feeds' needs '{field}', as text"
-            ))
-        };
-        let feed = Feed {
-            key: needed("key")?,
-            url: needed("url")?,
-            name: text("name")?,
-        };
-        feed.check()
-            .map_err(|reason| format!("'feeds': {reason}"))?;
-        if found.iter().any(|other| other.key == feed.key) {
-            return Err(format!("'feeds': the key '{}' is given twice", feed.key));
-        }
-        found.push(feed);
-    }
-    Ok(found)
+    Ok(source)
 }
 
 /// The device of the simulated output, which is all it has.
@@ -1418,6 +1218,8 @@ mod tests {
     use super::*;
     use jukelet_plugin_api::output::PlayRequest;
     use jukelet_plugin_api::types::{Encoding, LocalFile, PlayableForm};
+    #[cfg(feature = "spotify")]
+    use jukelet_plugin_spotify::sign_in::REDIRECT;
     use jukelet_sdk::{Recorder, Reported};
 
     fn output() -> (SimulatedOutput, Recorder) {
@@ -1809,7 +1611,7 @@ screens:
             "plugin": "spotify", "accounts": { "family": {} },
             "settings": { "client-id": "0123456789abcdef", "client-secret": "made-up" },
         }));
-        assert!(said.contains("no setting 'client-secret'"), "{said}");
+        assert!(said.contains("unknown field `client-secret`"), "{said}");
         let said = refused(serde_json::json!({
             "plugin": "spotify", "accounts": { "family": {} },
             "settings": { "client-id": "0123456789abcdef", "redirect": "http://example.org/" },
@@ -1819,7 +1621,7 @@ screens:
             "plugin": "spotify", "accounts": { "family": {} },
             "settings": { "client-id": "0123456789abcdef", "audiobooks": "yes" },
         }));
-        assert!(said.contains("'audiobooks' is true or false"), "{said}");
+        assert!(said.contains("'audiobooks': invalid type"), "{said}");
     }
 
     /// One wake-up of the program at `ms` after `zero`, as `Linked::ticker` makes it.
@@ -2023,22 +1825,23 @@ screens:
     /// network: a household has the Spotify service unless `spotify` says no, and nothing but true or false says it.
     #[test]
     fn the_settings_of_the_sonos_output_say_whether_the_household_has_spotify() {
+        use jukelet_plugin_sonos::SettingsDocument;
         let read = |written: serde_json::Value| {
             let serde_json::Value::Object(written) = written else {
                 panic!("settings are an object");
             };
-            sonos_settings(&written)
+            SettingsDocument::read(&written)
         };
         assert_eq!(
             read(serde_json::json!({})),
-            Ok(SonosSettings {
+            Ok(SettingsDocument {
                 hosts: Vec::new(),
                 spotify: true
             })
         );
         assert_eq!(
             read(serde_json::json!({ "spotify": false, "hosts": ["192.0.2.38"] })),
-            Ok(SonosSettings {
+            Ok(SettingsDocument {
                 hosts: vec!["192.0.2.38".into()],
                 spotify: false
             })
@@ -2052,11 +1855,8 @@ screens:
             serde_json::json!(0),
             serde_json::Value::Null,
         ] {
-            assert_eq!(
-                read(serde_json::json!({ "spotify": not })),
-                Err("'spotify' is true or false".to_owned()),
-                "{not}"
-            );
+            let said = read(serde_json::json!({ "spotify": not })).unwrap_err();
+            assert!(said.starts_with("'spotify': invalid type"), "{not}: {said}");
         }
     }
 
