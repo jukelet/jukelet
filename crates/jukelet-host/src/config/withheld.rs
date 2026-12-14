@@ -211,8 +211,9 @@ pub fn leave_out(
 }
 
 /// Leaves out of `origins` those that `gone` says are of what is left out, and says no document's name where it could
-/// name a profile the caller may not be told of: where the document's path has the key of one of `untold` in it, as
-/// `dad.yaml` has, and where the value is withheld (`withheld`, a path within an entry).
+/// name a profile the caller may not be told of: where the document's path has the key of one of `untold` as a part of
+/// its own ([`names`]), as `dad.yaml` and `profiles/dad/` have, and where the value is withheld (`withheld`, a path
+/// within an entry).
 pub fn withhold_documents(
     origins: &mut Vec<jukelet_api::config::Origin>,
     gone: &dyn Fn(&[String]) -> bool,
@@ -222,15 +223,30 @@ pub fn withhold_documents(
     origins.retain(|origin| !gone(&origin.path));
     for origin in origins.iter_mut() {
         let masked = (withheld.iter()).any(|path| path.len() > 1 && origin.path.starts_with(path));
-        let named = untold
-            .iter()
-            .any(|key| origin.document.contains(key.as_str()));
+        let named = untold.iter().any(|key| names(&origin.document, key));
         if masked || named {
             origin.document = WITHHELD_DOCUMENT.to_owned();
             origin.line = None;
             origin.column = None;
         }
     }
+}
+
+/// Whether a document's path names `key`: where the key's words are words of the path, one after the other, a word
+/// being what lies between `/`, `.`, `-` and `_`, in any case. So `dad.yaml` and `profiles/big-sister/home.yaml` name
+/// `dad` and `big-sister`, and `/home/jana/household.yaml` does not name `ana`.
+fn names(document: &str, key: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        (text.split(['/', '.', '-', '_']))
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (document, key) = (words(document), words(key));
+    !key.is_empty()
+        && document
+            .windows(key.len())
+            .any(|window| window == key.as_slice())
 }
 
 /// Members whose values name a profile, or list profiles: where the key of a profile the caller may not be told of
@@ -524,6 +540,40 @@ mod tests {
         );
         let rules: Vec<&String> = shown["rules"].as_object().unwrap().keys().collect();
         assert_eq!(rules, ["everyone", "family-quiet"]);
+    }
+
+    /// A document names a profile by the words of its path, not by a key that is part of a word.
+    #[test]
+    fn a_document_names_a_profile_by_a_word_of_its_path() {
+        assert!(!names("/home/jana/jukelet/household.yaml", "ana"));
+        assert!(names("/home/jana/jukelet/ana.yaml", "ana"));
+        assert!(names("/etc/jukelet/profiles/ana/home.yaml", "ana"));
+        assert!(names("/etc/jukelet/Ana_screens.yaml", "ana"));
+        assert!(names("/etc/jukelet/big-sister.yaml", "big-sister"));
+        assert!(!names("/etc/jukelet/sister.yaml", "big-sister"));
+        let origin = |document: &str| jukelet_api::config::Origin {
+            path: vec!["screens".into(), "stories".into()],
+            layer: "files".into(),
+            document: document.into(),
+            line: Some(3),
+            column: Some(1),
+        };
+        let mut origins = vec![
+            origin("/home/jana/jukelet/household.yaml"),
+            origin("/home/jana/jukelet/ana.yaml"),
+        ];
+        let untold: BTreeSet<String> = ["ana".to_owned()].into();
+        withhold_documents(&mut origins, &|_| false, &untold, &[]);
+        let documents: Vec<&str> = origins
+            .iter()
+            .map(|origin| origin.document.as_str())
+            .collect();
+        assert_eq!(
+            documents,
+            ["/home/jana/jukelet/household.yaml", WITHHELD_DOCUMENT]
+        );
+        assert_eq!(origins[0].line, Some(3));
+        assert_eq!(origins[1].line, None);
     }
 
     #[test]
