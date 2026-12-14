@@ -165,12 +165,13 @@ fn make_room(kept: &mut Vec<Kept>) -> bool {
 
 /// Ends what waited too long, and forgets what came of a call kept long enough, as `now` says; answers what ended, for
 /// the audit trail.
-fn tidy(kept: &mut Vec<Kept>, now: Instant, unix: u64) -> Vec<(String, String)> {
+fn tidy(kept: &mut Vec<Kept>, now: Instant) -> Vec<(String, String)> {
     let mut ended = Vec::new();
     for call in kept.iter_mut() {
         if call.state == State::Pending && now.saturating_duration_since(call.asked) >= PENDING {
+            // It ended when its time was up, whenever that is seen.
             call.state = State::Expired;
-            call.decided = Some((now, unix));
+            call.decided = Some((call.asked + PENDING, call.asked_unix + PENDING.as_secs()));
             ended.push((call.id.clone(), call.operation.clone()));
         }
     }
@@ -187,11 +188,44 @@ fn tidy(kept: &mut Vec<Kept>, now: Instant, unix: u64) -> Vec<(String, String)> 
 fn tidied(api: &Api) {
     let ended = {
         let mut kept = api.confirmations.lock();
-        tidy(
-            &mut kept,
-            api.access.clock.instant(),
-            api.access.clock.unix(),
-        )
+        tidy(&mut kept, api.access.clock.instant())
+    };
+    for (id, operation) in ended {
+        let (answer, _) = oneshot::channel();
+        let what = Audited::ConfirmationExpired { id, operation };
+        let _ = api.node.send(Ask::Audit(None, what, answer));
+    }
+}
+
+/// How often what waits is looked at for what expired, so that its entry in the audit trail is written soon after its
+/// time is up, also while nobody asks.
+const SWEEP: Duration = Duration::from_secs(5);
+
+/// Ends what waited too long every [`SWEEP`], with its entry in the audit trail, as long as the server runs.
+pub(super) async fn sweep(api: Api) {
+    let mut every = tokio::time::interval(SWEEP);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        tidied(&api);
+    }
+}
+
+/// Ends every call that waits as the server stops, which forgets them, with an entry in the audit trail of each as
+/// expired: so that the trail does not keep a call asked for without an end where the node stopped as it should. A
+/// node that did not stop so, as one whose power was cut, leaves the call asked for without an end.
+pub(super) fn stopping(api: &Api) {
+    let ended: Vec<(String, String)> = {
+        let mut kept = api.confirmations.lock();
+        let (now, unix) = (api.access.clock.instant(), api.access.clock.unix());
+        (kept.iter_mut())
+            .filter(|call| call.state == State::Pending)
+            .map(|call| {
+                call.state = State::Expired;
+                call.decided = Some((now, unix));
+                (call.id.clone(), call.operation.clone())
+            })
+            .collect()
     };
     for (id, operation) in ended {
         let (answer, _) = oneshot::channel();
@@ -758,14 +792,27 @@ mod tests {
     fn a_call_ends_unanswered_and_is_forgotten_later() {
         let start = Instant::now();
         let mut kept = vec![call("a", State::Pending, start)];
-        assert!(tidy(&mut kept, start + PENDING - Duration::from_secs(1), 0).is_empty());
+        assert!(tidy(&mut kept, start + PENDING - Duration::from_secs(1)).is_empty());
         assert_eq!(kept[0].state, State::Pending);
-        let ended = tidy(&mut kept, start + PENDING, 1);
+        let ended = tidy(&mut kept, start + PENDING);
         assert_eq!(ended, vec![("a".into(), "station.start-mode".into())]);
         assert_eq!(kept[0].state, State::Expired);
         assert_eq!(kept.len(), 1);
-        tidy(&mut kept, start + PENDING + KEPT, 2);
+        tidy(&mut kept, start + PENDING + KEPT);
         assert!(kept.is_empty());
+    }
+
+    /// A call that waited too long ended when its time was up, however late that is seen.
+    #[test]
+    fn a_call_ends_when_its_time_is_up_however_late_that_is_seen() {
+        let start = Instant::now();
+        let mut kept = vec![call("a", State::Pending, start)];
+        tidy(&mut kept, start + PENDING + Duration::from_secs(10 * 60));
+        assert_eq!(kept[0].state, State::Expired);
+        assert_eq!(
+            kept[0].decided,
+            Some((start + PENDING, 1_800_000_000 + PENDING.as_secs()))
+        );
     }
 
     /// A call that was approved and is being made does not give way to a new one, nor is it forgotten while it is made,
@@ -785,9 +832,8 @@ mod tests {
         tidy(
             &mut kept,
             start + PENDING.min(KEPT) - Duration::from_secs(1),
-            0,
         );
-        tidy(&mut kept, start + KEPT + KEPT, 0);
+        tidy(&mut kept, start + KEPT + KEPT);
         assert!(kept.iter().any(|call| call.id == "making"));
 
         let mut kept: Vec<Kept> = (0..KEPT_MOST - 1)

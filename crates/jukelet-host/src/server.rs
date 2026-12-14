@@ -540,6 +540,8 @@ impl Server {
                     let _ = ended.wait_for(|ended| *ended).await;
                 };
                 let media_api = api.clone();
+                let sweep_api = api.clone();
+                let sweep_ended = ended.clone();
                 let hooks_api = api.clone();
                 let hooks_ended = ended.clone();
                 let api_service =
@@ -587,11 +589,20 @@ impl Server {
                             .await;
                     }
                 };
+                let stop_api = sweep_api.clone();
                 let stop = async {
                     let _ = stopped.await;
+                    confirmations::stopping(&stop_api);
                     let _ = ending.send(true);
                 };
-                let _ = tokio::join!(api_server, media_server, hooks_server, stop);
+                // What waits for a person ends when its time is up, also while nobody asks.
+                let sweeper = async move {
+                    tokio::select! {
+                        () = until(sweep_ended) => {}
+                        () = confirmations::sweep(sweep_api) => {}
+                    }
+                };
+                let _ = tokio::join!(api_server, media_server, hooks_server, stop, sweeper);
             });
         });
         Ok(Self {
