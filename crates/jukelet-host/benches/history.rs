@@ -43,7 +43,10 @@
 //!
 //! Then the statistics read from those totals, over days whose totals are each the largest record of a day:
 //! `statistics.listening` of a year, each answer as a chart reads the year from answer to answer, and
-//! `statistics.top` of a month, the longest period it takes.
+//! `statistics.top` of a month, the longest period it takes. Over days whose totals are each the largest record of a
+//! day with the interaction records too, five hundred placements pressed among six hundred: `statistics.blocked` and
+//! `statistics.limits` of a year, each answer as a dashboard reads the year from answer to answer, and
+//! `statistics.unused` of a month, the longest period it takes, for three profiles.
 //!
 //! The run fails as well if the 95th percentile of a tick that folds exceeds the budget of press feedback. It reports
 //! how long `jukeletd history rebuild` takes to make the year's totals again, which runs only while no node does.
@@ -69,7 +72,7 @@
 //! ```
 
 use jukelet_api::history::Delete;
-use jukelet_api::history::{List, Listened, Listening, Top};
+use jukelet_api::history::{Blocked, Limits, List, Listened, Listening, Top, Unused};
 use jukelet_core::history::{Count, Day, Folded, Other};
 use jukelet_core::storage::{Entry as Stored, Purge, Record, Store, StoreError, Write};
 use jukelet_core::time::Date;
@@ -555,6 +558,194 @@ fn statistics(folder: &Path) -> (Vec<Duration>, Vec<Duration>, usize, usize) {
     let mut ranked = ranked;
     ranked.sort();
     (listened, ranked, answers, value.len())
+}
+
+/// The profiles whose statistics `statistics.unused` counts in the benchmark, each with the largest record of a day.
+const COUNTED: [&str; 3] = ["mia", "leo", "ida"];
+/// How many screens of [`PLACEMENTS_A_SCREEN`] placements each the household of the interaction statistics has: more
+/// placements than a day names, so that some are not pressed.
+const SCREENS: usize = 30;
+const PLACEMENTS_A_SCREEN: usize = 20;
+
+/// A household whose history and statistics are on, with the profiles of [`COUNTED`] and [`SCREENS`] screens.
+fn counted_home() -> jukelet_host::config::Config {
+    let mut screens = String::new();
+    for screen in 0..SCREENS {
+        screens.push_str(&format!(
+            "  screen-{screen}:\n    name: Screen {screen}\n    placements:\n"
+        ));
+        for placement in 0..PLACEMENTS_A_SCREEN {
+            screens.push_str(&format!(
+                "      tile-{placement}: {{ order: {placement}, label: Tile {placement} }}\n"
+            ));
+        }
+    }
+    let document = format!(
+        "
+schema: 1
+household: {{ history: true, statistics: true }}
+outputs: {{ room: {{ plugin: speaker }} }}
+stations:
+  hall: {{ surfaces: [], output: room/speaker, default-profile: mia, selectable-profiles: [mia, leo, ida] }}
+profiles:
+  mia: {{ name: Mia, home: screen-0 }}
+  leo: {{ name: Leo, home: screen-0 }}
+  ida: {{ name: Ida, home: screen-0 }}
+screens:
+{screens}"
+    );
+    parse(&document, "home.yaml").expect("the document is valid")
+}
+
+/// The totals of a day that names the most a day names of plays and of interaction records: [`full_day`]'s plays, the
+/// presses of 500 placements, a hundred rules and a hundred counters, and the presses past them: the largest record
+/// of a day.
+fn full_interactions() -> Day {
+    let mut day = full_day();
+    for placement in 0..jukelet_core::history::PLACEMENTS_A_DAY {
+        let screen: ConfigKey = format!("screen-{}", placement / PLACEMENTS_A_SCREEN)
+            .parse()
+            .unwrap();
+        let tile: Slug = format!("tile-{}", placement % PLACEMENTS_A_SCREEN)
+            .parse()
+            .unwrap();
+        (day.presses.entry(screen).or_default()).insert(tile, 1 + placement as u64 % 7);
+    }
+    for number in 0..100_u64 {
+        let rule: ConfigKey = format!("a-rule-of-the-household-{number}").parse().unwrap();
+        day.blocked.insert(rule, 1 + number % 5);
+        let counter: Slug = format!("a-counter-of-the-household-{number}")
+            .parse()
+            .unwrap();
+        let limit = jukelet_core::history::Limit {
+            count: number as u32,
+            minutes: true,
+            limit: Some(120),
+        };
+        day.limits.insert(counter, limit);
+    }
+    day.other.presses = 11;
+    day.other.blocked = 12;
+    day.switching.locked = 2;
+    day.switching.refused = 3;
+    day
+}
+
+/// What the interaction statistics took: each answer of `statistics.blocked` and `statistics.limits` of
+/// [`LISTENING_DAYS`] days as a dashboard reads them, from answer to answer, and how many answers that took; each
+/// answer of `statistics.unused` of [`TOP_DAYS`] for the profiles of [`COUNTED`]; and the record's size in bytes.
+struct Interacted {
+    blocked: Vec<Duration>,
+    blocked_answers: usize,
+    limits: Vec<Duration>,
+    limits_answers: usize,
+    unused: Vec<Duration>,
+    size: usize,
+}
+
+/// The answers of `statistics.blocked`, `statistics.limits` and `statistics.unused` over days whose totals are each the
+/// largest record of a day, [`SAMPLES`] times each in all.
+fn interactions(folder: &Path) -> Interacted {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).unwrap();
+    let mut store = SqliteStore::open(folder.join("state.db")).expect("the store opens");
+    let last: Date = date(DAYS - 1).parse().unwrap();
+    let first = Date::from_days(last.days() - LISTENING_DAYS + 1);
+    let value = serde_json::to_vec(&full_interactions()).unwrap();
+    for profile in COUNTED {
+        let days: Vec<Write> = (first.days()..=last.days())
+            .map(|day| Write::Put {
+                collection: format!("history-totals/{profile}"),
+                key: Date::from_days(day).to_string(),
+                value: value.clone(),
+            })
+            .collect();
+        for chunk in days.chunks(100) {
+            store.apply(chunk.to_vec()).unwrap();
+        }
+    }
+    let mut node = Node::start_keeping(
+        &folder.join("node"),
+        Box::new(store),
+        &counted_home(),
+        &Plugged,
+        None,
+    )
+    .expect("the node starts");
+    node.use_clock(Box::new(Stopped(WallClock {
+        unix_ms: NEW_YEAR + (DAYS - 1) * DAY_MS + DAY_MS / 2,
+        synchronised: true,
+    })));
+    for _ in 0..10 {
+        node.advance(TICK);
+    }
+    let caller = Caller::local();
+    // Each answer of a period read from answer to answer, until there are enough of them.
+    let mut walk = |ask: &mut dyn FnMut(&mut Node, String) -> Option<String>| {
+        let (mut samples, mut answers) = (Vec::new(), 0);
+        while samples.len() < SAMPLES {
+            let mut from = first.to_string();
+            answers = 0;
+            loop {
+                let started = Instant::now();
+                let more = ask(&mut node, from);
+                samples.push(started.elapsed());
+                answers += 1;
+                match more {
+                    Some(more) => from = more,
+                    None => break,
+                }
+            }
+        }
+        samples.sort();
+        (samples, answers)
+    };
+    let (blocked, blocked_answers) = walk(&mut |node, from| {
+        let query = Blocked {
+            profile: "mia".parse().unwrap(),
+            from,
+            to: last.to_string(),
+        };
+        let answer = (node.statistics_blocked(&caller, &query)).expect("the node answers");
+        assert_eq!(answer.rules.len(), 100);
+        answer.more_from
+    });
+    let (limits, limits_answers) = walk(&mut |node, from| {
+        let query = Limits {
+            profile: "mia".parse().unwrap(),
+            from,
+            to: last.to_string(),
+        };
+        let answer = (node.statistics_limits(&caller, &query)).expect("the node answers");
+        assert!(answer.days.iter().all(|day| day.counters.len() == 100));
+        answer.more_from
+    });
+    let query = Unused {
+        profile: None,
+        from: Date::from_days(last.days() - TOP_DAYS + 1).to_string(),
+        to: last.to_string(),
+    };
+    let mut unused: Vec<Duration> = (0..SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            let answer = (node.statistics_unused(&caller, &query)).expect("the node answers");
+            assert_eq!(answer.profiles.len(), COUNTED.len());
+            assert_eq!(
+                answer.placements.len(),
+                SCREENS * PLACEMENTS_A_SCREEN - jukelet_core::history::PLACEMENTS_A_DAY
+            );
+            started.elapsed()
+        })
+        .collect();
+    unused.sort();
+    Interacted {
+        blocked,
+        blocked_answers,
+        limits,
+        limits_answers,
+        unused,
+        size: value.len(),
+    }
 }
 
 /// A clock that says the same time for ever.
@@ -1147,6 +1338,37 @@ fn main() -> ExitCode {
     for (name, samples) in [
         ("`statistics.listening`", listened),
         ("`statistics.top`", ranked),
+    ] {
+        let p95 = percentile(&samples, 95);
+        println!(
+            "| {name} | {:.3} | {:.3} | {:.3} | {:.0} |",
+            ms(percentile(&samples, 50)),
+            ms(p95),
+            ms(*samples.last().unwrap()),
+            ms(PRESS_FEEDBACK)
+        );
+        over |= p95 > PRESS_FEEDBACK;
+    }
+
+    let interacted = interactions(&folder.join("interactions"));
+    println!(
+        "\nAnswers of the statistics of interaction records, each day's totals a record of {:.1} kB, in a database \
+         file: `statistics.blocked` and `statistics.limits` of {LISTENING_DAYS} days, which take {} and {} answers, \
+         and `statistics.unused` of {TOP_DAYS} days of {} profiles; {}, {} and {} answers, in milliseconds.\n",
+        interacted.size as f64 / 1_000.0,
+        interacted.blocked_answers,
+        interacted.limits_answers,
+        COUNTED.len(),
+        interacted.blocked.len(),
+        interacted.limits.len(),
+        interacted.unused.len(),
+    );
+    println!("| Answer | p50 | p95 | max | Budget (p95) |");
+    println!("|---|---|---|---|---|");
+    for (name, samples) in [
+        ("`statistics.blocked`", interacted.blocked),
+        ("`statistics.limits`", interacted.limits),
+        ("`statistics.unused`", interacted.unused),
     ] {
         let p95 = percentile(&samples, 95);
         println!(
