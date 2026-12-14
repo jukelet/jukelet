@@ -16,7 +16,7 @@
 mod token;
 
 use crate::Said;
-use crate::status::{command_as, query_as};
+use crate::status::{command_for_assistant, query_as};
 use jukelet_host::mcp::{Ask, Asked, INVALID_REQUEST, PARSE_ERROR, Server, failure};
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
@@ -32,7 +32,7 @@ pub fn node(address: &str, secret: Option<token::Secret>) -> Ask {
         let bearer = secret.as_ref().map(token::Secret::bearer);
         match asked {
             Asked::Query(name, argument) => query_as(&address, bearer, name, argument),
-            Asked::Command(name, body) => command_as(&address, bearer, name, body),
+            Asked::Command(name, body) => command_for_assistant(&address, bearer, name, body),
         }
     })
 }

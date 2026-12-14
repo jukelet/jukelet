@@ -201,6 +201,10 @@ pub(super) struct Asked {
     pub(super) bearer: Option<String>,
     /// The token of the browser's cookie, which names it as one a user signed in on; sent with the sign-in only.
     pub(super) device: Option<String>,
+    /// Whether the request says it is sent for an assistant over MCP ([`crate::mcp::VIA_HEADER`]), as both of MCP's
+    /// transports send theirs: a call of it that waits for a person is held to the assistant's guards again when it
+    /// is approved. What a request says of itself here only adds a check, so it is taken as it is.
+    pub(super) assistant: bool,
     /// Whether the page that asks was loaded over HTTPS, as its `Origin` or its session says, so that a cookie is set
     /// for HTTPS only.
     pub(super) secure: bool,
@@ -366,6 +370,8 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     let stale = cookie.is_some() && needs_caller && session.is_none();
     let device = device_cookie_of(request.headers());
     let origin = origin.map(str::to_owned);
+    let assistant = (request.headers().get(crate::mcp::VIA_HEADER))
+        .is_some_and(|via| via.as_bytes().eq_ignore_ascii_case(b"mcp"));
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(Asked {
         from,
@@ -376,6 +382,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         secure,
         this_machine,
         origin,
+        assistant,
     });
     let mut response = next.run(request).await;
     // A session used a day after it was last is kept for its whole time again, in the browser as in the node; a

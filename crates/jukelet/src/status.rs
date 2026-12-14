@@ -58,21 +58,35 @@ pub(crate) fn command(node: &str, name: &str, body: &Value) -> Result<Value, Str
 /// As [`command`], with the reason of a refusal as the API names it, for a command whose refusals a program acts
 /// on.
 pub(crate) fn command_or_reason(node: &str, name: &str, body: &Value) -> Result<Value, Problem> {
-    command_as(node, None, name, body)
+    command_with(node, None, "", name, body)
 }
 
-/// As [`command_or_reason`], with the secret of a token, if one is given, as the request's bearer token.
-pub(crate) fn command_as(
+/// As [`command_or_reason`], with the secret of a token, if one is given, as the request's bearer token, sent for an
+/// assistant: the request says so in [`jukelet_host::mcp::VIA_HEADER`], so that the node holds a call that waits for a
+/// person to the guards of an assistant again when the person approves it.
+pub(crate) fn command_for_assistant(
     node: &str,
     bearer: Option<&str>,
+    name: &str,
+    body: &Value,
+) -> Result<Value, Problem> {
+    let via = format!("{}: mcp\r\n", jukelet_host::mcp::VIA_HEADER);
+    command_with(node, bearer, &via, name, body)
+}
+
+/// A command with the secret of a token, if one is given, as the request's bearer token, and the header lines `more`.
+fn command_with(
+    node: &str,
+    bearer: Option<&str>,
+    more: &str,
     name: &str,
     body: &Value,
 ) -> Result<Value, Problem> {
     let body = body.to_string();
     let authorization = authorization(bearer);
     let request = format!(
-        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\n{authorization}Content-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\n{authorization}{more}Content-Type: \
+         application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     exchange(node, name, &request)
@@ -266,4 +280,51 @@ fn describe(node: &str) -> Result<String, String> {
         }
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    /// The head of the one request a made-up node on this machine takes while `send` sends it to its address.
+    fn sent(send: impl FnOnce(&str)) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let heard = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = String::new();
+            let mut reader = BufReader::new(&stream);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let answer = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull";
+            stream.write_all(answer.as_bytes()).unwrap();
+            head
+        });
+        send(&address);
+        heard.join().unwrap()
+    }
+
+    /// A command sent for an assistant says so, so that the node holds a call of it that waits for a person to the
+    /// assistant's guards again when it is approved; any other command does not.
+    #[test]
+    fn a_command_for_an_assistant_says_so() {
+        let body = serde_json::json!({ "station": "kitchen" });
+        let head = sent(|node| {
+            command_for_assistant(node, Some("jukelet-made-up"), "station.stop-mode", &body)
+                .unwrap();
+        });
+        assert!(head.contains("jukelet-via: mcp\r\n"), "{head}");
+        let head = sent(|node| {
+            command_or_reason(node, "station.stop-mode", &body).unwrap();
+        });
+        assert!(!head.to_ascii_lowercase().contains("jukelet-via"), "{head}");
+    }
 }

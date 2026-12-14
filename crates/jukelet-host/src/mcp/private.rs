@@ -54,6 +54,11 @@ pub const ACTIVE_NOT_ASKED: &str = "Not asked: without a profile, the question i
 pub const SCREEN_OF_PRIVATE: &str = "Not answered: the surface shows the screens of its station's active profile, \
                                      which is a private profile. An assistant is not told about a private profile.";
 
+/// What an assistant is given in place of what a call that waited for a person answered, where no rule says what of a
+/// private profile that answer names.
+pub const RESULT_WITHHELD: &str =
+    "Not given: what this call answered is not given to an assistant.";
+
 /// Why nothing is given where the node did not say which profiles its stations offer.
 pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profiles its stations offer, so nothing that \
                                  can name a profile is given to an assistant.";
@@ -110,6 +115,10 @@ pub enum Rule {
     /// `station.blocked`: wrong PINs and locked switches, each for a profile, which reads `private` if no station
     /// offers it.
     Blocked,
+    /// `confirmation.list`: the calls of the assistant's token that waited for a person, with the fields it sent and,
+    /// once made, what each answered. That answer is given as its operation's own rule would give it, and withheld
+    /// where that rule withholds it or where the operation has none; an error names no private profile.
+    Confirmations,
 }
 
 /// The rule of each operation an assistant is offered.
@@ -118,12 +127,7 @@ pub const RULES: &[(&str, Rule)] = &[
         "account.notices",
         Rule::NamesNone("accounts of sources, by the configuration's keys"),
     ),
-    (
-        "confirmation.list",
-        Rule::NamesNone(
-            "the calls of the assistant's own token, with the fields it sent, which name only what it may name",
-        ),
-    ),
+    ("confirmation.list", Rule::Confirmations),
     ("behaviour.explain", Rule::AboutActive),
     (
         "config.schema",
@@ -323,6 +327,28 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
     match rule {
         // What a surface shows is given by [`screen`], which needs what its output plays.
         Rule::NamesNone(_) | Rule::Screen | Rule::Press | Rule::OnStation | Rule::OnPlayback => {}
+        Rule::Confirmations => {
+            let calls = answer
+                .get_mut("confirmations")
+                .and_then(Value::as_array_mut);
+            for call in calls.into_iter().flatten() {
+                let own = call["operation"].as_str().and_then(self::rule);
+                if let Some(result) = call.get_mut("result").filter(|result| !result.is_null()) {
+                    *result = match own {
+                        // Not one of its own kind, so that the rule cannot call itself.
+                        Some(Rule::Confirmations) | None => json!(RESULT_WITHHELD),
+                        Some(own) => {
+                            after(own, result.take(), offer).unwrap_or_else(|why| json!(why))
+                        }
+                    };
+                }
+                if let Some(message) = call.pointer_mut("/error/message")
+                    && let Some(text) = message.as_str()
+                {
+                    *message = json!(unnamed(text, offer));
+                }
+            }
+        }
         Rule::AboutProfile | Rule::AboutActive => {
             if hidden(&answer["profile"]) {
                 return Err(ACTIVE_IS_PRIVATE);
@@ -475,15 +501,20 @@ pub fn screen(mut answer: Value, playing: &[Option<Value>], offer: &Offer) -> Va
 /// The node's refusal as an assistant is given it. A refusal of a question about a station's active profile names
 /// that profile by its key, as `the profile 'key'`; where no station offers it, it reads `'private'`.
 pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
-    for key in &offer.unnamed {
-        let named = format!("'{key}'");
-        let unnamed = format!("'{PRIVATE}'");
-        if let Some(message) = &mut problem.message {
-            *message = message.replace(&named, &unnamed);
-        }
-        problem.said = problem.said.replace(&named, &unnamed);
+    if let Some(message) = &mut problem.message {
+        *message = unnamed(message, offer);
     }
+    problem.said = unnamed(&problem.said, offer);
     problem
+}
+
+/// `text` with each private profile it names, quoted, read as `private`.
+fn unnamed(text: &str, offer: &Offer) -> String {
+    let mut text = text.to_owned();
+    for key in &offer.unnamed {
+        text = text.replace(&format!("'{key}'"), &format!("'{PRIVATE}'"));
+    }
+    text
 }
 
 /// Which profiles the stations offer, from the node's overview and each station's `station.profile`; nothing where
@@ -568,6 +599,34 @@ mod tests {
                 "{operation} has a rule but is not offered"
             );
         }
+    }
+
+    /// What a call that waited answered is given as its operation's own rule gives it: withheld where that rule
+    /// withholds it, and where the operation has no rule an assistant is held to, as a token's secret; an error names
+    /// no private profile.
+    #[test]
+    fn what_a_call_that_waited_answered_is_given_as_its_own_rule_gives_it() {
+        let answer = json!({ "confirmations": [
+            { "id": "a", "operation": "token.make", "state": "done",
+              "result": { "secret": "jukelet-made-up", "token": { "name": "more" } } },
+            { "id": "b", "operation": "counters.reset", "state": "done", "result": { "profile": "dad" } },
+            { "id": "c", "operation": "counters.reset", "state": "done", "result": { "profile": "mia" } },
+            { "id": "d", "operation": "station.start-mode", "state": "done", "result": null },
+            { "id": "e", "operation": "station.start-mode", "state": "failed",
+              "error": { "kind": "validation", "message": "the profile 'dad' is busy", "reason": "busy" } },
+        ] });
+        let given = after(Rule::Confirmations, answer, &offered()).unwrap();
+        let calls = given["confirmations"].as_array().unwrap();
+        assert_eq!(calls[0]["result"], json!(RESULT_WITHHELD));
+        assert!(!given.to_string().contains("jukelet-made-up"), "{given}");
+        assert_eq!(calls[1]["result"], json!(ACTIVE_IS_PRIVATE));
+        assert_eq!(calls[2]["result"], json!({ "profile": "mia" }));
+        assert_eq!(calls[3]["result"], Value::Null);
+        assert_eq!(
+            calls[4]["error"]["message"],
+            "the profile 'private' is busy"
+        );
+        assert_eq!(calls[4]["id"], "e");
     }
 
     #[test]

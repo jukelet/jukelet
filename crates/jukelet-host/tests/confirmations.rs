@@ -546,3 +546,130 @@ fn a_new_token_of_a_revoked_one_s_name_is_not_given_what_it_asked_for() {
     let listed = query(at, &again, "confirmation.list").json();
     assert_eq!(listed["confirmations"], json!([]), "{listed}");
 }
+
+/// The household of [`WITH_A_MODE`] with a private profile, `dad`, which the station may listen as.
+fn with_a_private_profile() -> String {
+    WITH_A_MODE.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        1,
+    )
+}
+
+/// The node of [`with_a_private_profile`], whose programs of this machine are its local caller, as `jukeletd run`
+/// takes them; its user is ada, an administrator.
+fn serve_trusted() -> Server {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let household = with_a_private_profile();
+    Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let config = jukelet_host::config::parse(&household, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// A tool's call over MCP at `/mcp` with the token's secret, as an assistant of 2026-07-28 sends it; the text of its
+/// result.
+fn tool(at: SocketAddr, secret: &str, name: &str, arguments: Value) -> String {
+    let message = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": name,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": { "name": "made-up-client", "version": "1.0.0" },
+            },
+        },
+    });
+    let authorization = format!("Authorization: Bearer {secret}");
+    let named = format!("Mcp-Name: {name}");
+    let headers = [
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+        "MCP-Protocol-Version: 2026-07-28",
+        "Mcp-Method: tools/call",
+        named.as_str(),
+        authorization.as_str(),
+    ];
+    let reply = request(at, "POST", "/mcp", &headers, &message.to_string());
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let answer = reply.json();
+    let content = answer["result"]["content"].as_array().unwrap();
+    content.last().unwrap()["text"].as_str().unwrap().to_owned()
+}
+
+/// F-PRF-3: an assistant's call that waited is held to the assistant's guard of private profiles again when a person
+/// approves it. A mode start asked while the family listened is not made once the station listens as a private profile,
+/// and the confirmation says why; asked and approved while the family listens, it is made.
+#[test]
+fn an_assistant_s_call_is_not_made_for_a_private_profile_that_listens_by_its_approval() {
+    let server = serve_trusted();
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let secret = token(at, &ada, "assistant", json!(["read", "control"]));
+    let local = vec!["Content-Type: application/json".to_owned()];
+    let start = json!({ "station": "demo", "mode": "evening" });
+
+    let said = tool(at, &secret, "station_start-mode", start.clone());
+    assert!(
+        said.starts_with("Not done yet: this waits for a person"),
+        "{said}"
+    );
+    let id = said.rsplit('"').nth(1).unwrap().to_owned();
+    let switched = command(
+        at,
+        &local,
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "dad" }),
+    );
+    assert_eq!(
+        switched.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&switched.body)
+    );
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    let answer = approved.json();
+    assert_eq!(answer["state"], "failed", "{answer}");
+    assert_eq!(answer["error"]["reason"], "private-profile", "{answer}");
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("private profile")
+    );
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    let seen = confirmation(at, &bearer(&secret), &id).unwrap();
+    assert_eq!(seen["error"]["reason"], "private-profile");
+
+    let back = command(
+        at,
+        &local,
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "family" }),
+    );
+    assert_eq!(back.status, 200, "{}", String::from_utf8_lossy(&back.body));
+    let said = tool(at, &secret, "station_start-mode", start);
+    let id = said.rsplit('"').nth(1).unwrap().to_owned();
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(active_mode(at, &ada)["key"], "evening");
+}
