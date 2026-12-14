@@ -487,6 +487,12 @@ impl Node {
         (shown, total)
     }
 
+    /// Lets go of the listings kept for the API that `gone` says are stale: of a source whose plugin was made again,
+    /// whose cursors are the old plugin's, or of an account that was signed out or in.
+    pub(super) fn forget_browsing(&mut self, gone: impl Fn(&PendingNode) -> bool) {
+        self.browsing.retain(|browse| !gone(&browse.pending));
+    }
+
     /// Keeps a listing for the next query, the latest used last, giving up the least recently used past the most kept.
     fn keep_browsing(&mut self, browse: Browse) {
         self.browsing.push(browse);
