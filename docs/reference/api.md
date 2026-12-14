@@ -151,7 +151,7 @@ confirmation (`person-needed`): the user makes these signed in.
 
 A token asks for another token only with the scope `administration`, else it is refused at once
 (`administration-needed`) and nothing waits; and the token it asks for gives no more than it does itself, no other scope
-and no profile it does not have, else the approved call fails (`token-gives-more`).
+and no profile it does not have, and ends no later than it does, else the approved call fails (`token-gives-more`).
 
 ### Confirmations
 

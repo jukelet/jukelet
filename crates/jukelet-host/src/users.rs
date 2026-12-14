@@ -39,7 +39,7 @@ mod tokens;
 
 pub(crate) use tokens::TokenRecord;
 pub use tokens::{
-    Carried, Hashed, TOKENS_PER_USER, TokenTime, Wanted, secret_form, valid_token_name,
+    Asking, Carried, Hashed, TOKENS_PER_USER, TokenTime, Wanted, secret_form, valid_token_name,
 };
 
 /// The most characters a user's name has.
@@ -264,8 +264,8 @@ impl fmt::Display for Refused {
                 "the user has {TOKENS_PER_USER} tokens already: revoke one first"
             ),
             Refused::TokenGivesMore => f.write_str(
-                "a token makes only a token that gives no more than it does itself: no other scope, and no profile it \
-                 does not have; its user makes such a token signed in",
+                "a token makes only a token that gives no more than it does itself: no other scope, no profile it \
+                 does not have, and no end after its own; its user makes such a token signed in",
             ),
             Refused::TokenCannotAct(profile) => write!(
                 f,

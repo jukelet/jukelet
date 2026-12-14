@@ -575,6 +575,42 @@ fn a_token_cannot_have_a_person_grant_it_more_than_it_has() {
     assert_eq!(tokens.as_array().unwrap().len(), 2, "{tokens}");
 }
 
+/// S-24: a token does not make a token that outlives it, even once a person approves it: the new token would go on
+/// granting what the asking token gives after the asking token ended. One that ends before it is made.
+#[test]
+fn a_token_cannot_have_a_person_make_a_token_that_outlives_it() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let made = command(
+        at,
+        &ada,
+        "token.make",
+        json!({ "name": "administers", "scopes": ["read", "administration"], "days": 30 }),
+    );
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    let administers = bearer(made.json()["secret"].as_str().unwrap());
+    let approve = |days: u64, name: &str| {
+        let id = waiting(&command(
+            at,
+            &administers,
+            "token.make",
+            json!({ "name": name, "scopes": ["read"], "days": days }),
+        ));
+        command(at, &ada, "confirmation.approve", json!({ "id": id })).json()
+    };
+    let longer = approve(31, "longer");
+    assert_eq!(longer["state"], "failed", "{longer}");
+    assert_eq!(longer["error"]["reason"], "token-gives-more");
+    let shorter = approve(29, "shorter");
+    assert_eq!(shorter["state"], "done", "{shorter}");
+    let tokens = query(at, &ada, "token.list").json()["tokens"].clone();
+    let names: Vec<&str> = (tokens.as_array().unwrap().iter())
+        .map(|token| token["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["administers", "shorter"], "{tokens}");
+}
+
 /// A token made under the name of a revoked one is another token: it is not shown what the revoked one asked for, nor
 /// given the secret of a token made for it, and its calls are counted apart.
 #[test]
