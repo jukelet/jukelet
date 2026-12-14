@@ -59,6 +59,10 @@ pub const SCREEN_OF_PRIVATE: &str = "Not answered: the surface shows the screens
 pub const RESULT_WITHHELD: &str =
     "Not given: what this call answered is not given to an assistant.";
 
+/// What an assistant is told in place of the arguments of a call that waited, where its operation is no tool.
+pub const ARGUMENTS_WITHHELD: &str =
+    "Not given: what this call was sent is not given to an assistant, as its operation is no tool.";
+
 /// Why nothing is given where the node did not say which profiles its stations offer.
 pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profiles its stations offer, so nothing that \
                                  can name a profile is given to an assistant.";
@@ -117,7 +121,9 @@ pub enum Rule {
     Blocked,
     /// `confirmation.list`: the calls of the assistant's token that waited for a person, with the fields it sent and,
     /// once made, what each answered. That answer is given as its operation's own rule would give it, and withheld
-    /// where that rule withholds it or where the operation has none; an error names no private profile.
+    /// where that rule withholds it or where the operation has none; neither an error nor what the call was sent names
+    /// a private profile, and what a call that is no tool was sent is not given. The list holds the token's own calls
+    /// alone, so it names no other user or token.
     Confirmations,
 }
 
@@ -333,6 +339,14 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 .and_then(Value::as_array_mut);
             for call in calls.into_iter().flatten() {
                 let own = call["operation"].as_str().and_then(self::rule);
+                // What the call was sent may name a private profile, as one a token's call named by itself: it is
+                // read as `private` where it names one, and not given at all where the operation is no tool.
+                if let Some(arguments) = call.get_mut("arguments") {
+                    match own {
+                        Some(_) => masked(arguments, false, offer),
+                        None => *arguments = json!(ARGUMENTS_WITHHELD),
+                    }
+                }
                 if let Some(result) = call.get_mut("result").filter(|result| !result.is_null()) {
                     *result = match own {
                         // Not one of its own kind, so that the rule cannot call itself.
@@ -508,6 +522,33 @@ pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
     problem
 }
 
+/// `value` with each profile it names that no station offers read as `private`: a string under a field `profile` or
+/// `profiles`, where `profile` says it is under one, and anywhere a profile active on a station that no station offers.
+fn masked(value: &mut Value, profile: bool, offer: &Offer) {
+    match value {
+        Value::String(text) => {
+            if (profile && !offer.offered.contains(text.as_str()))
+                || offer.unnamed.contains(text.as_str())
+            {
+                *text = PRIVATE.to_owned();
+            }
+        }
+        Value::Array(each) => each
+            .iter_mut()
+            .for_each(|value| masked(value, profile, offer)),
+        Value::Object(fields) => {
+            for (name, value) in fields.iter_mut() {
+                masked(
+                    value,
+                    matches!(name.as_str(), "profile" | "profiles"),
+                    offer,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `text` with each private profile it names, quoted, read as `private`.
 fn unnamed(text: &str, offer: &Offer) -> String {
     let mut text = text.to_owned();
@@ -607,10 +648,12 @@ mod tests {
     #[test]
     fn what_a_call_that_waited_answered_is_given_as_its_own_rule_gives_it() {
         let answer = json!({ "confirmations": [
-            { "id": "a", "operation": "token.make", "state": "done",
+            { "id": "a", "operation": "token.make", "state": "done", "arguments": { "name": "more", "profiles": ["dad"] },
               "result": { "secret": "jukelet-made-up", "token": { "name": "more" } } },
-            { "id": "b", "operation": "counters.reset", "state": "done", "result": { "profile": "dad" } },
-            { "id": "c", "operation": "counters.reset", "state": "done", "result": { "profile": "mia" } },
+            { "id": "b", "operation": "counters.reset", "state": "done", "result": { "profile": "dad" },
+              "arguments": { "profile": "dad", "counter": "daily" } },
+            { "id": "c", "operation": "counters.reset", "state": "done", "result": { "profile": "mia" },
+              "arguments": { "profile": "mia", "counter": "daily" } },
             { "id": "d", "operation": "station.start-mode", "state": "done", "result": null },
             { "id": "e", "operation": "station.start-mode", "state": "failed",
               "error": { "kind": "validation", "message": "the profile 'dad' is busy", "reason": "busy" } },
@@ -627,6 +670,17 @@ mod tests {
             "the profile 'private' is busy"
         );
         assert_eq!(calls[4]["id"], "e");
+        // What a call was sent names no private profile either, and is not given for an operation that is no tool.
+        assert_eq!(calls[0]["arguments"], json!(ARGUMENTS_WITHHELD));
+        assert_eq!(
+            calls[1]["arguments"],
+            json!({ "profile": PRIVATE, "counter": "daily" })
+        );
+        assert_eq!(
+            calls[2]["arguments"],
+            json!({ "profile": "mia", "counter": "daily" })
+        );
+        assert!(!given.to_string().contains("dad"), "{given}");
     }
 
     #[test]

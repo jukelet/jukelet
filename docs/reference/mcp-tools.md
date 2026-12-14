@@ -11,7 +11,7 @@ With a token, a tool is offered only where the token may call it: its column Sco
 call it, as far as the token's user may (`any` for every scope), for a user without private profiles of its
 own, whom `control` also lets act as those. Where a tool names a profile, the node answers it only for one the
 token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` without one is offered every tool below
-but those a person confirms first.
+but those a person confirms first and `confirmation_list`, as nothing of its own waits.
 
 A tool that a person confirms first is not made when an assistant calls it: the answer says that it waits, with an
 identifier, and a signed-in person approves or denies it in the WebUI within 15 minutes ([Confirm what an
