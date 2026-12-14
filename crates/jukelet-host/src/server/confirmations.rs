@@ -431,10 +431,50 @@ async fn assistant_refuses(
 /// `confirmation.approve`: makes the call `id` as the token sent it, once `caller`, a signed-in person who may make
 /// it, approves it; answers the confirmation with what came of it, without the call's answer, which is the token's.
 pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str) -> Response {
-    let mut call = match take(api, caller, id, State::Approved) {
+    let call = match take(api, caller, id, State::Approved) {
         Ok(call) => call,
         Err(refused) => return *refused,
     };
+    // Once approved, the call is made to its end in a task of its own, which the person's request does not cancel: a
+    // request dropped midway, as by a page closed or a connection lost, would otherwise leave the call approved and
+    // neither made nor ended, kept for ever with its place taken.
+    let id = call.id.clone();
+    let (owned, person, from) = (api.clone(), caller.clone(), asked.clone());
+    let made = tokio::spawn(decide(owned, person, from, call));
+    match made.await {
+        Ok(Some(call)) => Json(call.told(caller, None)).into_response(),
+        Ok(None) => not_traced(),
+        Err(stopped) => {
+            let mut kept = api.confirmations.lock();
+            let found = kept.iter_mut().find(|call| call.id == id);
+            let call = found.filter(|call| call.state == State::Approved);
+            let Some(call) = call else {
+                return no_such(&id);
+            };
+            call.state = State::Failed;
+            call.error = Some(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the call stopped before what came of it was known: {stopped}"),
+                reason: Some("call-stopped".into()),
+            });
+            Json(call.told(caller, None)).into_response()
+        }
+    }
+}
+
+/// Makes the approved call `call` as [`approve`] says, and keeps and answers what came of it; or puts it back as
+/// waiting, and answers none, where the trail does not take its approval.
+///
+/// Its future is named, not inferred, as one sent between threads: the call it makes may be an approval again, whose
+/// future would otherwise be part of its own.
+fn decide(api: Api, caller: Caller, asked: Asked, call: Kept) -> Decided {
+    Box::pin(async move { decided(&api, &caller, &asked, call).await })
+}
+
+/// What [`decide`] answers.
+type Decided = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Kept>> + Send>>;
+
+async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> Option<Kept> {
     let what = Audited::ConfirmationApproved {
         id: call.id.clone(),
         operation: call.operation.clone(),
@@ -444,7 +484,7 @@ pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str)
         call.decided_by = None;
         call.decided = None;
         put(api, &call);
-        return not_traced();
+        return None;
     }
     // The token's caller as the token and its user are now: a token revoked or ended meanwhile makes nothing.
     let made = token_caller(api, &call.hashed)
@@ -493,7 +533,7 @@ pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str)
                     reason: Some("private-profile".into()),
                 });
                 put(api, &call);
-                return Json(call.told(caller, None)).into_response();
+                return Some(call);
             }
             let body = axum::body::Body::from(call.arguments.to_string());
             // Boxed: the route of a command is the route of an approval too, though no token reaches it.
@@ -537,7 +577,7 @@ pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str)
         }
     }
     put(api, &call);
-    Json(call.told(caller, None)).into_response()
+    Some(call)
 }
 
 /// `confirmation.deny`: says no to the call `id`, which is then never made.
@@ -585,6 +625,7 @@ async fn token_caller(api: &Api, hashed: &Hashed) -> Result<Option<Caller>, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::Future;
 
     fn call(id: &str, state: State, asked: Instant) -> Kept {
         Kept {
@@ -679,5 +720,64 @@ mod tests {
         assert!(!done.seen_by(&token, Some(&another)));
         assert!(done.told(&token, Some(&another)).result.is_none());
         assert!(!done.seen_by(&token, None));
+    }
+
+    /// An approval whose request is dropped while the call is made, as when the person's page is closed, still makes
+    /// the call to its end: it does not stay approved, neither made nor ended, for ever.
+    #[tokio::test]
+    async fn an_approval_dropped_midway_still_ends_the_call() {
+        let (node, inbox) = std::sync::mpsc::channel();
+        let (changes, _) = tokio::sync::broadcast::channel(4);
+        let api = super::super::callers::api(node, changes, super::super::access::Local::Trusted);
+        api.confirmations
+            .lock()
+            .push(call("a", State::Pending, api.access.clock.instant()));
+        let person = Caller::user(
+            "ada",
+            crate::caller::Role::Administrator,
+            None,
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap()
+        .in_session("jukelet-made-up-session");
+        let asked = Asked {
+            from: "192.0.2.20".parse().unwrap(),
+            token: None,
+            user: None,
+            bearer: None,
+            device: None,
+            assistant: false,
+            secure: false,
+            this_machine: false,
+            origin: None,
+        };
+        // The approval goes as far as the trail, and its request is then dropped.
+        let mut approval = Box::pin(approve(&api, &person, &asked, "a"));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(approval.as_mut().poll(&mut context).is_pending());
+        drop(approval);
+        let state = |api: &Api| api.confirmations.lock()[0].state;
+        assert_eq!(state(&api), State::Approved);
+        let mut written = None;
+        for _ in 0..500 {
+            if let Ok(Ask::Audit(_, Audited::ConfirmationApproved { .. }, answer)) =
+                inbox.try_recv()
+            {
+                written = Some(answer);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let written = written.expect("the approval was not written to the trail");
+        let _ = written.send(true);
+        // The token that asked is not one of the node's, so the call fails; what matters is that it ends.
+        for _ in 0..500 {
+            if state(&api) != State::Approved {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(state(&api), State::Failed);
     }
 }
