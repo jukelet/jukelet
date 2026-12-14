@@ -110,6 +110,24 @@ pub fn withhold(
     }
 }
 
+/// Whether the value `value` set at `path` of the configuration holds what [`withhold`] leaves out of what a caller is
+/// shown: what can grant access, as a password in a plugin's settings, a header of an HTTP request or an address with
+/// a password in it. The keys of profiles are not asked about.
+pub fn grants_access(path: &[String], value: &Value) -> bool {
+    let mut document = value.clone();
+    for key in path.iter().rev() {
+        let mut map = Map::new();
+        map.insert(key.clone(), document);
+        document = Value::Object(map);
+    }
+    let Value::Object(mut document) = document else {
+        return false;
+    };
+    let mut withheld = Vec::new();
+    withhold(&mut document, &BTreeSet::new(), &mut withheld);
+    !withheld.is_empty()
+}
+
 /// Members whose values name a profile, or list profiles: where the key of a profile the caller may not be told of
 /// reads `private`. A text of the same words elsewhere, as the key of a screen, is another thing's.
 const NAMES_A_PROFILE: [&str; 5] = [

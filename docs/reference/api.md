@@ -147,7 +147,9 @@ answered `202` with the kind `confirmation-pending`, a message that says a perso
 confirmation's identifier as its `reason` (see [Confirmations](#confirmations)). A query of these, as
 `config.history`, is refused (`confirmation-needed`), as nothing is kept for one. A token never makes `user.create`,
 `user.set-password` and `account.sign-in.*`, which carry a password or sign in at a service, nor answers a
-confirmation (`person-needed`): the user makes these signed in.
+confirmation, nor a `config.change` that sets what `config.get` withholds as granting access, as a password in a
+plugin's settings, a header of a request or an address with a password in it (`person-needed`): the user makes these
+signed in, and nothing of them is kept to be shown.
 
 A token asks for another token only with the scope `administration`, else it is refused at once
 (`administration-needed`) and nothing waits; and the token it asks for gives no more than it does itself, no other scope

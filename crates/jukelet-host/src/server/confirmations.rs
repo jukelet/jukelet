@@ -247,6 +247,9 @@ pub(super) async fn hold(
             return super::failure(ErrorKind::Validation, "malformed", &error.to_string());
         }
     };
+    if let Some(refused) = carries_access(name, &arguments) {
+        return respond(&refused);
+    }
     let Some(id) = identifier() else {
         return super::failure(
             ErrorKind::Unavailable,
@@ -346,6 +349,31 @@ pub(super) async fn hold(
              says what became of it"
         ),
         reason: Some(id),
+    })
+}
+
+/// Why the call `name` with `arguments` is not kept for a person: a change of the configuration that sets what can grant
+/// access, as a password in a plugin's settings or a header of an HTTP request, would be kept and shown as it was sent,
+/// in the WebUI and to whoever lists what waits, though `config.get` shows it to nobody. A person writes such a value,
+/// signed in, as the person writes a secret.
+fn carries_access(name: &str, arguments: &Value) -> Option<Error> {
+    if name != jukelet_api::config::Change::NAME {
+        return None;
+    }
+    let change: jukelet_api::config::Change = serde_json::from_value(arguments.clone()).ok()?;
+    let carries = (change.edits.iter()).any(|edit| match edit {
+        jukelet_api::config::Edit::Set { path, value } => {
+            crate::config::withheld::grants_access(path, value)
+        }
+        jukelet_api::config::Edit::Drop { .. } => false,
+    });
+    carries.then(|| Error {
+        kind: ErrorKind::Permission,
+        message: "a change that sets what can grant access, as a password, a token or a key in a plugin's settings, a \
+                  header of a request or an address with a password in it, is made by a person signed in to the WebUI, \
+                  never kept for one: it would be shown as it was sent"
+            .into(),
+        reason: Some("person-needed".into()),
     })
 }
 
