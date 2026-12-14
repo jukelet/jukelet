@@ -685,11 +685,12 @@ flowchart LR
   notice is sent. Taken as recommended, to be put to the owner. Reasons: a token is revoked, ends or loses what its
   user loses at any time, and a request to the node on the same machine costs little next to a model's turn.
 - **D567**, **A token the node refuses, or no node:** a list is an error of the request (`-32603`) that says the node
-  did not say what the token may call, with the node's words; a call is the tool's error with the node's refusal, as
-  any refusal of C1 is; a resource's read is an error of the request. An answer of `session.status` without
-  `operations`, as an older node gives, is such a case too, and says that the node did not say, not that the token may
-  call nothing (the review of C4, 2026-12-14). The token is not checked when the program starts. Taken as recommended, to be put to the owner. Reasons: an assistant often starts before the node, and C1
-  already answers a node that does not answer request by request.
+  did not say what the token may call, with the node's words; a call is the tool's error with the node's refusal, as any
+  refusal of C1 is; a resource's read is an error of the request. An answer of `session.status` without `operations`, as
+  an older node gives, is such a case too, and says that the node did not say, not that the token may call nothing (the
+  review of C4, 2026-12-14). The token is not checked when the program starts. Taken as recommended, to be put to the
+  owner. Reasons: an assistant often starts before the node, and C1 already answers a node that does not answer request
+  by request.
 - **D568**, **The guards with a token:** those of the PIN screen and of private profiles stay, although the node hides
   from a token the profiles it may not view. Taken as recommended, to be put to the owner. Reasons: a token's user may
   view private profiles, an administrator every one; an assistant is not in the room; and a PIN that the caller enters
