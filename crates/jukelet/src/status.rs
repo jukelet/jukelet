@@ -24,9 +24,30 @@ fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
 /// As [`query`], with the node's refusal as the API words it. `argument` is the query's part of the address, from
 /// its `?`, already encoded, or nothing.
 pub(crate) fn query_or_reason(node: &str, name: &str, argument: &str) -> Result<Value, Problem> {
+    query_as(node, None, name, argument)
+}
+
+/// As [`query_or_reason`], with the secret of a token, if one is given, as the request's bearer token (ADR 0023).
+/// The secret goes into the request alone, never into what is said of an answer.
+pub(crate) fn query_as(
+    node: &str,
+    bearer: Option<&str>,
+    name: &str,
+    argument: &str,
+) -> Result<Value, Problem> {
     let path = format!("/api/v1/queries/{name}{argument}");
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
+    let authorization = authorization(bearer);
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {node}\r\n{authorization}Connection: close\r\n\r\n");
     exchange(node, name, &request)
+}
+
+/// The header that carries a token's secret, with its line end, or nothing.
+fn authorization(bearer: Option<&str>) -> String {
+    match bearer {
+        Some(secret) => format!("Authorization: Bearer {secret}\r\n"),
+        None => String::new(),
+    }
 }
 
 /// One command of the application API, with its body; the answer as data, or why the node refused it.
@@ -37,9 +58,20 @@ pub(crate) fn command(node: &str, name: &str, body: &Value) -> Result<Value, Str
 /// As [`command`], with the reason of a refusal as the API names it, for a command whose refusals a program acts
 /// on.
 pub(crate) fn command_or_reason(node: &str, name: &str, body: &Value) -> Result<Value, Problem> {
+    command_as(node, None, name, body)
+}
+
+/// As [`command_or_reason`], with the secret of a token, if one is given, as the request's bearer token.
+pub(crate) fn command_as(
+    node: &str,
+    bearer: Option<&str>,
+    name: &str,
+    body: &Value,
+) -> Result<Value, Problem> {
     let body = body.to_string();
+    let authorization = authorization(bearer);
     let request = format!(
-        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\nContent-Type: application/json\r\n\
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\n{authorization}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

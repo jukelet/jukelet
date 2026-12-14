@@ -4,11 +4,13 @@
 //! named in neither nor in [`REFUSED`] makes a test fail, so that an operation added to the API reaches no assistant
 //! before someone decides whether it may (F-MCP-1, ADR 0007).
 //!
-//! Until tokens with scopes and a confirmation outside the conversation exist (ADR 0023, F-MCP-7), the program that
-//! asks the node is the machine's local caller, which may do everything. So this module, not the node, decides what
-//! an assistant may ask: what the household's state says, and of the commands those that do what a key on the
-//! device does and can be undone. These lists guide an assistant that keeps to the protocol; they stop nothing that
-//! can itself reach the node from this machine.
+//! These lists are the most an assistant is offered: what the household's state says, and of the commands those that
+//! do what a key on the device does and can be undone. Until a confirmation outside the conversation exists (F-MCP-7),
+//! nothing else is, whatever may call it. With a token (ADR 0023), the node decides within them: a tool is offered
+//! only where the node says the token may call its operation, and the node refuses the token everything else.
+//! Without one, the program asks as the machine's local caller, which may do everything, so the lists alone decide;
+//! then they guide an assistant that keeps to the protocol, and stop nothing that can itself reach the node from this
+//! machine.
 
 use jukelet_api::Kind;
 use schemars::generate::SchemaSettings;
@@ -806,9 +808,16 @@ mod tests {
              is an operation of the node's API, named as the operation with its dots as underscores, and takes the \
              operation's\n\
              fields. A tool that reads asks a query of the node; one that changes something sends a command.\n\n\
+             With a token, a tool is offered only where the token may call it: its column Scope names the scopes \
+             that let a token\n\
+             call it, as far as the token's user may (`any` for every scope). Where a tool names a profile, the \
+             node answers\n\
+             it only for one the token may view, which `read` gives, or act as, which `read` gives and `control` \
+             gives for its\n\
+             user's own private profiles. Without a token, every tool below is offered.\n\n\
              ## Tools\n\n\
-             | Tool | Kind | What it does | Fields |\n\
-             |---|---|---|---|\n",
+             | Tool | Kind | What it does | Fields | Scope |\n\
+             |---|---|---|---|---|\n",
         );
         for tool in &tools {
             let kind = match tool.kind {
@@ -820,6 +829,7 @@ mod tests {
                 kind,
                 &summary(tool),
                 &fields(tool),
+                &scopes(tool),
             ]));
         }
         page.push_str(
@@ -852,6 +862,41 @@ mod tests {
             page.push_str(&row(&[&format!("`{}`", tool.name), &sentence(reason)]));
         }
         page
+    }
+
+    /// The scopes of a token that let it call a tool, by the node's own check, for a user who may do everything: each
+    /// scope alone, or `any` where every one does.
+    fn scopes(tool: &Tool) -> String {
+        use jukelet_api::token::Scope;
+        use jukelet_host::caller::{Caller, Grants, Role};
+        use jukelet_host::permissions;
+        use std::collections::BTreeSet;
+        let (_, permission) = permissions::of(tool.operation).unwrap();
+        let scopes = [
+            (Scope::Read, "read"),
+            (Scope::Control, "control"),
+            (Scope::Administration, "administration"),
+        ];
+        let allowing: Vec<&str> = (scopes.iter())
+            .filter(|(scope, _)| {
+                let user = Caller::user(
+                    "ada",
+                    Role::Administrator,
+                    None,
+                    BTreeSet::new(),
+                    BTreeSet::new(),
+                );
+                let limit = Grants::of_token(&[*scope], None, &BTreeSet::new());
+                let caller = user.unwrap().with_token("assistant", &limit).unwrap();
+                permissions::permit(&caller, tool.operation, permission, Some(false)).is_ok()
+            })
+            .map(|(_, word)| *word)
+            .collect();
+        match allowing.len() {
+            3 => "any".into(),
+            0 => "none".into(),
+            _ => allowing.join(", "),
+        }
     }
 
     fn row(cells: &[&str]) -> String {

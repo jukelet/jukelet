@@ -41,8 +41,17 @@ impl Spoken {
 /// Starts `jukelet mcp` for the node at `node`, writes `lines` to it one a line, closes its input and reads all it
 /// writes until it ends.
 fn speak(node: &str, lines: &[String]) -> Spoken {
-    let mut program = Command::new(env!("CARGO_BIN_EXE_jukelet"))
-        .args(["mcp", "--node", node])
+    speak_with(node, None, lines)
+}
+
+/// [`speak`], with the token in the file `token` where one is named.
+fn speak_with(node: &str, token: Option<&std::path::Path>, lines: &[String]) -> Spoken {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_jukelet"));
+    command.args(["mcp", "--node", node]);
+    if let Some(token) = token {
+        command.arg("--token-file").arg(token);
+    }
+    let mut program = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -883,5 +892,233 @@ fn an_assistant_is_not_told_about_a_private_profile() {
         let text = message.to_string();
         assert!(!text.contains("\"dad\"") && !text.contains("Dad"), "{text}");
         assert!(!text.contains("Made-up Radio"), "{text}");
+    }
+}
+
+/// Asks the node at `node` over HTTP with `headers` and an optional JSON body; the answer's head and its body as JSON.
+fn http(node: &str, method: &str, path: &str, headers: &[String], body: &Value) -> (String, Value) {
+    let body = match body {
+        Value::Null => String::new(),
+        body => body.to_string(),
+    };
+    let mut stream = std::net::TcpStream::connect(node).unwrap();
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n");
+    for header in headers {
+        request.push_str(&format!("{header}\r\n"));
+    }
+    request.push_str(&format!(
+        "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    ));
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let body = serde_json::from_str(body).unwrap_or(Value::Null);
+    (head.to_owned(), body)
+}
+
+/// Signs `name` in at the node at `node` and makes a token of `scopes`, as a user does in a browser; its secret.
+fn make_token(node: &str, name: &str, token: &str, scopes: Value) -> String {
+    let (head, session) = http(
+        node,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &[],
+        &json!({ "name": name, "password": "made-up password" }),
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let cookie = (head.lines())
+        .find_map(|line| line.strip_prefix("set-cookie: "))
+        .and_then(|cookie| cookie.split(';').next())
+        .unwrap()
+        .to_owned();
+    let headers = [
+        format!("Cookie: {cookie}"),
+        format!(
+            "jukelet-anti-forgery: {}",
+            session["anti-forgery"].as_str().unwrap()
+        ),
+        format!("Origin: http://{node}"),
+    ];
+    let (head, made) = http(
+        node,
+        "POST",
+        "/api/v1/commands/token.make",
+        &headers,
+        &json!({ "name": token, "scopes": scopes }),
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}: {made}");
+    made["secret"].as_str().unwrap().to_owned()
+}
+
+/// Writes the secret into a file of its owner's alone, as a person keeps it for the program.
+fn token_file(folder: &std::path::Path, name: &str, secret: &str) -> std::path::PathBuf {
+    let path = folder.join(name);
+    std::fs::write(&path, format!("{secret}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    path
+}
+
+/// F-MCP-5, ADR 0023: with a token from its configuration, the program calls the node as the token's user, on a node
+/// that takes no program of its machine without one, and offers what the token's scopes let it call. A token that may
+/// read and control presses a key and stops what plays, and is not offered what needs the node's administration; one
+/// that may only read is offered no command, and its press is refused before the node is asked.
+#[test]
+fn an_assistant_with_a_token_is_offered_what_its_scopes_allow() {
+    let users = jukelet_host::users::Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let listen = jukelet_host::server::Listen {
+        local: jukelet_host::server::Local::SignsIn,
+        ..jukelet_host::server::Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let server = jukelet_host::server::Server::start_with(listen, move |_| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").expect("valid");
+        let mut node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        node.use_users(users);
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let folder = std::env::temp_dir().join(format!("jukelet-mcp-tokens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let controls = make_token(&node, "ada", "assistant", json!(["read", "control"]));
+    let reads = make_token(&node, "ada", "reader", json!(["read"]));
+    let call = |id: u64, name: &str, arguments: Value| {
+        modern(
+            id,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    let names = |spoken: &Spoken, id: u64| -> Vec<String> {
+        (spoken.to(id)["result"]["tools"].as_array().unwrap().iter())
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let controlling = speak_with(
+        &node,
+        Some(&token_file(&folder, "controls", &controls)),
+        &[
+            modern(1, "tools/list", json!({})),
+            call(2, "surface_press", json!({ "surface": "deck", "key": 0 })),
+            call(
+                3,
+                "playback_now-playing",
+                json!({ "output": "browser/tab" }),
+            ),
+            call(4, "playback_stop", json!({ "output": "browser/tab" })),
+            call(5, "account_notices", json!({})),
+        ],
+    );
+    let reading = speak_with(
+        &node,
+        Some(&token_file(&folder, "reads", &reads)),
+        &[
+            modern(1, "tools/list", json!({})),
+            call(2, "surface_press", json!({ "surface": "deck", "key": 0 })),
+            call(3, "node_overview", json!({})),
+        ],
+    );
+    // Without a token, this node takes the program for nobody who has signed in.
+    let without = speak(&node, &[call(1, "node_overview", json!({}))]);
+    // A file that others may read is refused, and the program ends before it speaks.
+    #[cfg(unix)]
+    let shared = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = token_file(&folder, "shared", &controls);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        speak_with(&node, Some(&path), &[modern(1, "ping", json!({}))])
+    };
+    server.stop();
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert_eq!((controlling.code, controlling.said.as_str()), (Some(0), ""));
+    let offered = names(&controlling, 1);
+    for tool in [
+        "surface_press",
+        "playback_stop",
+        "node_overview",
+        "history_list",
+    ] {
+        assert!(offered.contains(&tool.to_owned()), "{tool}: {offered:?}");
+    }
+    assert!(
+        !offered.contains(&"account_notices".to_owned()),
+        "{offered:?}"
+    );
+    assert_eq!(controlling.tool(2), ("done".into(), false));
+    let (playing, failed) = controlling.tool(3);
+    assert!(!failed, "{playing}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&playing).unwrap()["now"]["title"],
+        "Made-up Radio"
+    );
+    assert_eq!(controlling.tool(4), ("done".into(), false));
+    let refused = &controlling.to(5)["error"]["message"];
+    assert!(
+        refused
+            .as_str()
+            .unwrap()
+            .starts_with("Tool not offered: account_notices: the token"),
+        "{refused}"
+    );
+
+    assert_eq!((reading.code, reading.said.as_str()), (Some(0), ""));
+    let offered = names(&reading, 1);
+    assert!(offered.contains(&"node_overview".to_owned()), "{offered:?}");
+    for command in [
+        "surface_press",
+        "playback_stop",
+        "playback_set-volume",
+        "scene_run",
+        "favourite_set",
+    ] {
+        assert!(
+            !offered.contains(&command.to_owned()),
+            "{command}: {offered:?}"
+        );
+    }
+    let refused = &reading.to(2)["error"]["message"];
+    assert!(
+        refused
+            .as_str()
+            .unwrap()
+            .starts_with("Tool not offered: surface_press: the token"),
+        "{refused}"
+    );
+    let (overview, failed) = reading.tool(3);
+    assert!(!failed, "{overview}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&overview).unwrap()["surfaces"],
+        json!(["deck"])
+    );
+
+    let (said, failed) = without.tool(1);
+    assert!(failed && said.contains("not-signed-in"), "{said}");
+
+    #[cfg(unix)]
+    {
+        assert_ne!(shared.code, Some(0));
+        assert!(shared.messages.is_empty(), "{:?}", shared.messages);
+        assert!(shared.said.contains("chmod 600"), "{}", shared.said);
+    }
+    // The secrets are said nowhere: not to the assistant, and not on standard error.
+    for spoken in [&controlling, &reading] {
+        for secret in [&controls, &reads] {
+            assert!(!spoken.said.contains(secret.as_str()));
+            for message in &spoken.messages {
+                assert!(!message.to_string().contains(secret.as_str()));
+            }
+        }
     }
 }
