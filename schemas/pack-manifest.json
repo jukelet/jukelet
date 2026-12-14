@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "PluginRequirementDocument": {
+      "additionalProperties": false,
+      "description": "A plugin a pack needs, as written.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Slug",
+          "description": "The plugin's identifier, as `spotify`."
+        },
+        "version": {
+          "description": "The versions of the plugin the pack works with, as Cargo writes a requirement: `>=0.4`, `^1.2`. Without it,\nany.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "RequiresDocument": {
+      "additionalProperties": false,
+      "description": "What a pack needs of the node it is imported on, as written.",
+      "properties": {
+        "capabilities": {
+          "default": [],
+          "description": "What the pack needs the devices to be able to do, each once: lower-case words with dots between them, as\n`render.colour-emoji`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plugins": {
+          "description": "The plugins whose items the pack names, each once; the household plays them from its own source of the plugin.",
+          "items": {
+            "$ref": "#/$defs/PluginRequirementDocument"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Slug": {
+      "description": "One lower-case word: letters a to z, digits and hyphens, starting with a letter or a digit, as `spotify` or `classic-tales`.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The manifest of a Jukelet content pack, `pack.yaml` at the top of the pack's folder: its namespace, name and version, what it needs of the node, and what a household is meant to use of it. The node also checks that a version and the versions of a plugin are written as Cargo writes them, that a name is not empty and that what is listed is listed once.",
+  "properties": {
+    "authors": {
+      "default": [],
+      "description": "Who made the pack, by name.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "id": {
+      "$ref": "#/$defs/Slug",
+      "description": "The pack's namespace: a lower-case word, as `classic-tales`."
+    },
+    "licence": {
+      "description": "The licence of what the pack brings, as an SPDX expression: `CC0-1.0`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The pack's name, by language tag.",
+      "type": "object"
+    },
+    "provides": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/Slug"
+        },
+        "type": "array"
+      },
+      "default": {},
+      "description": "The keys of the entities a household is meant to use, by section: the screens it attaches to its profiles.",
+      "propertyNames": {
+        "enum": [
+          "screens",
+          "templates",
+          "series",
+          "collections",
+          "trees",
+          "modes",
+          "rule-templates",
+          "scenes"
+        ]
+      },
+      "type": "object"
+    },
+    "requires": {
+      "$ref": "#/$defs/RequiresDocument",
+      "description": "What the pack needs of the node it is imported on."
+    },
+    "schema": {
+      "const": 1,
+      "description": "The version of the schema the manifest is written in.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "version": {
+      "description": "The pack's version, as `1.2.0`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "version"
+  ],
+  "title": "Jukelet content pack manifest",
+  "type": "object"
+}

@@ -1,16 +1,19 @@
 //! The published JSON Schemas of the configuration are what the code generates (F-CFG-2).
 //!
-//! `schemas/config.json` is compared with the output of `jukelet_core::config::schema`, and `config-layer.json` with
-//! that of `layer_schema`. After a change to the types a configuration document is read into, regenerate them and
-//! commit them with the change, so that a review shows what changed for people who write configuration:
+//! `schemas/config.json` is compared with the output of `jukelet_core::config::schema`, `config-layer.json` with that
+//! of `layer_schema`, `pack.json` with that of `pack_schema` and `pack-manifest.json` with that of
+//! `pack_manifest_schema`. After a change to the types a configuration document or a pack's manifest is read into,
+//! regenerate them and commit them with the change, so that a review shows what changed for people who write
+//! configuration:
 //!
 //! ```sh
 //! JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
 //! ```
 
 use jukelet_core::config::layers::REMOVE;
+use jukelet_core::config::pack::PERMITTED;
 use jukelet_core::config::templates::{MADE_RULE_FIELDS, PARAMETER_FIELDS, TEMPLATE_FIELDS};
-use jukelet_core::config::{SCHEMA, layer_schema, schema};
+use jukelet_core::config::{SCHEMA, layer_schema, pack_manifest_schema, pack_schema, schema};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -18,8 +21,13 @@ use std::path::PathBuf;
 type Generator = fn() -> Value;
 
 /// The published schemas: each file of `schemas/` and what generates it.
-fn published() -> [(&'static str, Generator); 2] {
-    [("config.json", schema), ("config-layer.json", layer_schema)]
+fn published() -> [(&'static str, Generator); 4] {
+    [
+        ("config.json", schema),
+        ("config-layer.json", layer_schema),
+        ("pack.json", pack_schema),
+        ("pack-manifest.json", pack_manifest_schema),
+    ]
 }
 
 fn path(file: &str) -> PathBuf {
@@ -66,7 +74,7 @@ fn the_schema_is_of_draft_2020_12_and_a_document_says_its_version() {
     assert_eq!(schema["properties"]["schema"]["const"], SCHEMA);
 }
 
-/// Each schema is of draft 2020-12 and asks a document for its version.
+/// Each schema is of draft 2020-12 and asks a document for its version; the manifest's too.
 #[test]
 fn every_schema_asks_for_the_version() {
     for (file, generate) in published() {
@@ -117,6 +125,41 @@ fn a_document_of_a_layer_has_the_sections_of_the_whole() {
         "the entities have a form in part"
     );
     assert!(whole_text.contains("\"required\""));
+}
+
+/// A pack's document has the sections a pack may have, with keys without a namespace.
+#[test]
+fn a_pack_s_document_has_the_sections_a_pack_may_have() {
+    let pack = pack_schema();
+    let mut sections: Vec<&str> = pack["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut permitted: Vec<&str> = PERMITTED.iter().map(|(section, _)| *section).collect();
+    permitted.push("schema");
+    sections.sort_unstable();
+    permitted.sort_unstable();
+    assert_eq!(sections, permitted);
+    let text = serde_json::to_string(&pack).unwrap();
+    assert!(
+        !text.contains("\"^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$\":"),
+        "no key of a pack has a namespace"
+    );
+    assert!(
+        !text.contains(&format!("\"{REMOVE}\":")),
+        "a pack removes nothing"
+    );
+    assert_eq!(
+        pack_manifest_schema()["properties"]["provides"]["propertyNames"]["enum"],
+        json!(
+            PERMITTED
+                .iter()
+                .map(|(section, _)| *section)
+                .collect::<Vec<_>>()
+        )
+    );
 }
 
 /// Every key a document may write at its top is a section the program reads, and no other key is allowed, as the

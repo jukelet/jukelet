@@ -13,12 +13,15 @@
 //! plugins, which the node knows only when it runs.
 //! `schemas/config.json` at the root of the repository is this function's output, and a test keeps it in step.
 //!
-//! [`layer_schema`] is made from it for one document of a layer, which may say part of an entity or remove one; it is
-//! in `schemas/` too.
+//! [`layer_schema`] is made from it for one document of a layer, which may say part of an entity or remove one, and
+//! [`pack_schema`] for a content pack's documents; [`pack_manifest_schema`] is that of a pack's manifest. Each is in
+//! `schemas/` too.
 
 mod layer;
+mod pack;
 
 pub use layer::layer_schema;
+pub use pack::{pack_manifest_schema, pack_schema};
 
 use super::templates::parameter_types;
 use super::{
