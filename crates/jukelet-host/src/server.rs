@@ -323,6 +323,8 @@ struct Api {
     access: Arc<Access>,
     /// The calls made with a token that wait for a person (F-MCP-7).
     confirmations: Arc<confirmations::Confirmations>,
+    /// The listens of MCP open over HTTP, by the token they were opened with.
+    listens: mcp::Listens,
 }
 
 /// Where and how the server listens.
@@ -535,6 +537,7 @@ impl Server {
                 clock,
             )),
             confirmations: Arc::default(),
+            listens: mcp::Listens::default(),
         };
         // Who may reach the API depends on the networks of the machine's interfaces: the owner sees them in the log.
         if !address.ip().is_loopback() {
@@ -2554,6 +2557,7 @@ mod callers {
             watch: crate::watch::Watch::default(),
             access: Arc::new(Access::new(users, 4000, local, network, held())),
             confirmations: Arc::default(),
+            listens: super::mcp::Listens::default(),
         }
     }
 

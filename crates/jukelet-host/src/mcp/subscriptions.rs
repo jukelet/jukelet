@@ -28,6 +28,26 @@ pub const SUBSCRIPTION_ID: &str = "io.modelcontextprotocol/subscriptionId";
 /// The most resources a client watches at once: by `resources/subscribe` all told, and by one listen.
 pub const AT_MOST: usize = 64;
 
+/// The most listens open at once: of one token over HTTP, each a stream the node holds open and reads for, and of one
+/// client on standard input and output.
+pub const LISTENS_AT_MOST: usize = 4;
+
+/// The reason of the refusal of a listen beyond [`LISTENS_AT_MOST`].
+pub const TOO_MANY_LISTENS: &str = "too-many-listens";
+
+/// The refusal of the listen of the request `id` beyond [`LISTENS_AT_MOST`]: a JSON-RPC error of the server's own
+/// range, whose data names the reason, so that a client closes a listen before it opens another.
+pub fn too_many_listens(id: &Value) -> Value {
+    let message = format!(
+        "at most {LISTENS_AT_MOST} listens are open at once; cancel one before opening another"
+    );
+    let data = json!({ "reason": TOO_MANY_LISTENS, "at-most": LISTENS_AT_MOST });
+    crate::mcp::failure(id, TOO_MANY_LISTENS_CODE, &message, Some(data))
+}
+
+/// The JSON-RPC code of [`too_many_listens`], in the range JSON-RPC leaves to a server.
+pub const TOO_MANY_LISTENS_CODE: i64 = -32001;
+
 /// The query whose resource is watched, by its output.
 const WATCHED_QUERY: &str = "playback.now-playing";
 

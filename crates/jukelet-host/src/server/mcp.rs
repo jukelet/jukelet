@@ -174,6 +174,15 @@ pub(super) async fn post(
         assistant: true,
         ..asked
     };
+    // A listen holds a stream open and reads for it: a token keeps a few open at once, and is refused another before
+    // anything is read for it.
+    let slot = match method == "subscriptions/listen" {
+        true => match api.listens.take(asked.bearer.as_deref()) {
+            Some(slot) => Some(slot),
+            None => return answered(StatusCode::OK, subscriptions::too_many_listens(id)),
+        },
+        false => None,
+    };
     let watched = subscriptions::Shared::default();
     // A listen follows the node's changes from before the reads it begins with, so that a change between them and
     // the stream is in the stream; what the reads already show is not told again.
@@ -201,6 +210,7 @@ pub(super) async fn post(
                     id,
                     watched,
                     changes,
+                    slot,
                 },
                 answer,
             )
@@ -243,6 +253,52 @@ struct Listen {
     id: Value,
     watched: subscriptions::Shared,
     changes: tokio::sync::broadcast::Receiver<jukelet_api::stream::Message>,
+    /// The listen's place among its token's, given back when its stream ends.
+    slot: Option<Slot>,
+}
+
+/// The listens open over HTTP, by the hash of the secret of the token each was opened with.
+#[derive(Clone, Default)]
+pub(super) struct Listens(
+    std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<crate::users::Hashed, usize>>>,
+);
+
+impl Listens {
+    /// A place for one more listen of the token of `bearer`, if it has fewer than [`subscriptions::LISTENS_AT_MOST`]
+    /// open; a request without a token is refused before it gets here. A place is given back when the listen's stream
+    /// ends, which it does once the client is gone and nothing more is written to it.
+    fn take(&self, bearer: Option<&str>) -> Option<Slot> {
+        let key = crate::users::Hashed::of(bearer.unwrap_or_default());
+        let mut open = self.0.lock().ok()?;
+        let count = open.entry(key.clone()).or_default();
+        if *count >= subscriptions::LISTENS_AT_MOST {
+            return None;
+        }
+        *count += 1;
+        Some(Slot {
+            listens: self.clone(),
+            key,
+        })
+    }
+}
+
+/// One listen's place among its token's; dropped, it is free again.
+pub(super) struct Slot {
+    listens: Listens,
+    key: crate::users::Hashed,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Ok(mut open) = self.listens.0.lock()
+            && let Some(count) = open.get_mut(&self.key)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                open.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// How often a listen's stream says it is still open while nothing changes, as MCP asks of a long stream.
@@ -267,6 +323,7 @@ fn listen(
         id,
         watched,
         mut changes,
+        slot,
     } = listen;
     let looked_at = LookedAt {
         session: asked.token.clone(),
@@ -276,6 +333,8 @@ fn listen(
     let (sender, receiver) = tokio::sync::mpsc::channel::<axum::body::Bytes>(16);
     let _ = sender.try_send(event(&acknowledgement));
     tokio::spawn(async move {
+        // Held while the stream is open, and given back once this task ends, however it ends.
+        let _slot = slot;
         let mut looked_at = looked_at;
         let mut alive = tokio::time::interval(KEEP_ALIVE);
         alive.tick().await;

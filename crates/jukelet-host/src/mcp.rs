@@ -791,6 +791,15 @@ impl Server {
             );
             return failure(id, INVALID_PARAMS, &message, None);
         }
+        // A listen of the same id replaces the earlier; another beyond the most is refused before anything is read.
+        if let Some(watch) = &self.watch
+            && let Ok(watched) = watch.watched.lock()
+        {
+            let listens = watched.listens();
+            if listens.len() >= subscriptions::LISTENS_AT_MOST && !listens.contains(id) {
+                return subscriptions::too_many_listens(id);
+            }
+        }
         let mut resources = std::collections::BTreeMap::new();
         for uri in uris {
             match self.watchable(&uri) {
@@ -2352,6 +2361,51 @@ mod tests {
         assert_eq!(subscriptions::told(&watched, "speaker", &mut seen).len(), 1);
         *now.borrow_mut() = json!({ "state": "playing", "owner": "family", "title": "Fourth" });
         assert_eq!(subscriptions::told(&watched, "speaker", &mut seen).len(), 1);
+    }
+
+    /// A client keeps a few listens open at once: one more is refused with a reason it understands, a listen of the
+    /// same id replaces its earlier one, and one that ended makes room for another.
+    #[test]
+    fn a_client_keeps_a_few_listens_open() {
+        let (server, _) = serving(playing_speaker);
+        let watched = subscriptions::Shared::default();
+        let mut server = server.watching(watched.clone(), false);
+        let listen = json!({ "notifications": { "resourceSubscriptions": [SPEAKER] } });
+        for id in 1..=subscriptions::LISTENS_AT_MOST {
+            let acknowledged = server
+                .answer(&modern(id as u32, "subscriptions/listen", listen.clone()))
+                .unwrap();
+            assert_eq!(
+                acknowledged["method"],
+                subscriptions::ACKNOWLEDGED,
+                "{acknowledged}"
+            );
+        }
+        let refused = server
+            .answer(&modern(9, "subscriptions/listen", listen.clone()))
+            .unwrap();
+        assert_eq!(
+            refused["error"]["code"],
+            subscriptions::TOO_MANY_LISTENS_CODE,
+            "{refused}"
+        );
+        assert_eq!(
+            refused["error"]["data"]["reason"],
+            subscriptions::TOO_MANY_LISTENS
+        );
+        assert_eq!(
+            watched.lock().unwrap().listens().len(),
+            subscriptions::LISTENS_AT_MOST
+        );
+        let again = server
+            .answer(&modern(1, "subscriptions/listen", listen.clone()))
+            .unwrap();
+        assert_eq!(again["method"], subscriptions::ACKNOWLEDGED, "{again}");
+        watched.lock().unwrap().cancel(&json!(2));
+        let taken = server
+            .answer(&modern(9, "subscriptions/listen", listen))
+            .unwrap();
+        assert_eq!(taken["method"], subscriptions::ACKNOWLEDGED, "{taken}");
     }
 
     /// A transport that sends nothing of its own accord says that nothing is watched, and takes no subscription.
