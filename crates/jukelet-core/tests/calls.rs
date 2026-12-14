@@ -14,6 +14,7 @@ use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use serde_json::{Value as Json, json};
 
 const DECK: SurfaceId = SurfaceId(1);
+const LOFT: SurfaceId = SurfaceId(2);
 const SONG: &str = "itm_00000000000000000000000001";
 const STORY: &str = "itm_00000000000000000000000002";
 const ELSEWHERE: &str = "itm_00000000000000000000000003";
@@ -671,4 +672,99 @@ fn a_call_s_pause_waits_for_its_answer_across_a_switch_of_the_profile() {
         user: None,
     });
     assert!(!has(&refused, &Effect::Resume { output: speaker }));
+}
+
+/// The hall and the attic share the speaker, each with a deck whose keys are the song and play and pause; the attic's
+/// key plays the song, so the calls are the attic's.
+fn shared(rules: Json) -> Core {
+    let document = json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
+        "profiles": { "family": { "name": "Family", "home": "home" } },
+        "screens": { "home": { "name": "Home", "placements": {
+            "song": { "order": 1, "item": SONG },
+            "toggle": { "order": 2, "action": "playback.play-pause" }
+        } } },
+        "rules": rules
+    });
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let station = |name: &str| {
+        StationSetup::new(
+            key(name),
+            config.stations[0].profiles.clone(),
+            config.stations[0].output.clone(),
+        )
+    };
+    let mut core = Core::new(Setup {
+        stations: vec![station("hall"), station("attic")],
+        screens: config.screens.clone(),
+        items: vec![item(SONG, "song", ItemType::Track, false)],
+        behaviours: config.behaviours.clone(),
+        rules: config.rules.clone(),
+        ..Default::default()
+    });
+    for (surface, station) in [(DECK, "hall"), (LOFT, "attic")] {
+        core.step(Input::SurfaceAttached {
+            surface,
+            grid: Grid::new(3, 5).unwrap(),
+            name: station.into(),
+            station: key(station),
+        });
+    }
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let (played, _) = asked(&core.step(Input::KeyPressed {
+        surface: LOFT,
+        key: 0,
+    }))
+    .unwrap();
+    report(&mut core, played, Transport::Playing);
+    assert_eq!(
+        core.station_called_on(&key("speaker")),
+        Ok(Some(&key("attic")))
+    );
+    core
+}
+
+/// A pause the hall's key asked for and the speaker has not answered is the attic's call's to wait for too: the speaker
+/// is not asked to pause again.
+#[test]
+fn a_call_waits_for_the_answer_another_station_s_key_is_owed_on_the_output() {
+    let mut core = shared(json!({}));
+    let speaker = key("speaker");
+    let pause = Effect::Pause {
+        output: speaker.clone(),
+    };
+    assert!(has(
+        &core.step(Input::KeyPressed {
+            surface: DECK,
+            key: 1
+        }),
+        &pause
+    ));
+    let again = core.step(Input::Pause {
+        output: speaker.clone(),
+    });
+    assert!(!has(&again, &pause), "{again:?}");
+    let resume = core.step(Input::Resume {
+        output: speaker.clone(),
+        user: None,
+    });
+    assert_eq!(
+        resume,
+        call_refused(
+            Event::PlayPauseRefused {
+                surface: None,
+                output: speaker.clone(),
+            },
+            "speaker",
+        )
+    );
 }
