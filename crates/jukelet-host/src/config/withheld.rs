@@ -149,9 +149,11 @@ pub fn grants_access(path: &[String], value: &Value) -> bool {
 }
 
 /// The entries of `document`, a whole configuration, that belong to profiles `untold` alone, by their paths
-/// `[section, key]`: a rule written for one (`scope: { profile }`), and a screen that only such profiles have, as
-/// their `home` or among their `screens`. A profile without `screens` has every screen, so where one has, no screen is
-/// one profile's; and a screen of the profiles is known only where `document` has them. A profile is judged by its key
+/// `[section, key]`: a rule written for one (`scope: { profile }`), and a screen that only such profiles have. A
+/// profile has its `home` and its `screens`, or every screen where it lists none, so where a profile that is told of
+/// lists none, no screen is one profile's. An untold profile also has, however deep, the screens a placement of one of
+/// its own opens (`screen`); a told profile does not, as the core hides a placement that opens a screen the profile
+/// does not see. A screen of the profiles is known only where `document` has them. A profile is judged by its key
 /// alone: where `document` is an answer the node masked already, `untold` takes `private` for such a profile too, as
 /// [`masked`] does, while in the household's own documents `private` may be a profile's key like any other.
 pub fn owned(document: &Map<String, Value>, untold: &dyn Fn(&str) -> bool) -> Vec<Vec<String>> {
@@ -165,24 +167,56 @@ pub fn owned(document: &Map<String, Value>, untold: &dyn Fn(&str) -> bool) -> Ve
         }
     }
     if let Some(profiles) = entries("profiles") {
-        for screen in entries("screens").into_iter().flatten().map(|(key, _)| key) {
-            let has = |profile: &Value| {
-                let listed = profile.get("screens").and_then(Value::as_array);
-                profile.get("home").and_then(Value::as_str) == Some(screen.as_str())
-                    || listed.is_none()
-                    || (listed.into_iter().flatten()).any(|entry| {
-                        let named = entry
-                            .as_str()
-                            .or_else(|| entry.get("screen").and_then(Value::as_str));
-                        named == Some(screen.as_str())
-                    })
-            };
-            let users: Vec<&String> = (profiles.iter())
-                .filter(|(_, profile)| has(profile))
-                .map(|(key, _)| key)
-                .collect();
-            if !users.is_empty() && users.iter().all(|key| untold(key)) {
-                owned.push(vec!["screens".to_owned(), screen.clone()]);
+        let screens = entries("screens");
+        let all: BTreeSet<&str> = (screens.into_iter().flatten())
+            .map(|(key, _)| key.as_str())
+            .collect();
+        // What a profile sees: its home and its screens, or every screen where it lists none.
+        let sees = |profile: &Value| -> Option<BTreeSet<String>> {
+            let listed = profile.get("screens").and_then(Value::as_array)?;
+            let named = (listed.iter()).filter_map(|entry| {
+                (entry.as_str()).or_else(|| entry.get("screen").and_then(Value::as_str))
+            });
+            let home = profile.get("home").and_then(Value::as_str);
+            Some(named.chain(home).map(str::to_owned).collect())
+        };
+        // The screens the placements of `screen` open.
+        let jumps = |screen: &str| -> Vec<String> {
+            (screens.and_then(|screens| screens.get(screen)))
+                .and_then(|screen| screen.get("placements"))
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, placement)| placement.get("screen").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut told_sees: BTreeSet<String> = BTreeSet::new();
+        let mut told_all = false;
+        let mut reached: BTreeSet<String> = BTreeSet::new();
+        for (key, profile) in profiles {
+            match (untold(key), sees(profile)) {
+                (false, None) => told_all = true,
+                (false, Some(seen)) => told_sees.extend(seen),
+                (true, None) => reached.extend(all.iter().map(|key| (*key).to_owned())),
+                (true, Some(seen)) => {
+                    // A screen opened from one of its own is the untold profile's too, however deep, as the
+                    // household wrote it for it; the core hides such a placement where the profile does not see
+                    // the screen, so it reads the same.
+                    let mut open: Vec<String> = seen.into_iter().collect();
+                    while let Some(screen) = open.pop() {
+                        if reached.insert(screen.clone()) {
+                            open.extend(jumps(&screen));
+                        }
+                    }
+                }
+            }
+        }
+        if !told_all {
+            for screen in all {
+                if reached.contains(screen) && !told_sees.contains(screen) {
+                    owned.push(vec!["screens".to_owned(), screen.to_owned()]);
+                }
             }
         }
     }
@@ -196,7 +230,8 @@ pub fn masked(untold: &dyn Fn(&str) -> bool) -> impl Fn(&str) -> bool + '_ {
 }
 
 /// Leaves the entries `owned` ([`owned`]) out of `document`, keys and all, and says of each only that something of
-/// its section is withheld, by the section's path; what was withheld within one is no longer said.
+/// its section is withheld, by the section's path; what was withheld within one is no longer said. A placement shown
+/// that opens a screen left out reads `private` there, and is withheld by its path.
 pub fn leave_out(
     document: &mut Map<String, Value>,
     owned: &[Vec<String>],
@@ -214,6 +249,28 @@ pub fn leave_out(
         let neutral = vec![section.clone()];
         if !withheld.contains(&neutral) {
             withheld.push(neutral);
+        }
+    }
+    // A placement of a screen that is shown and opens one left out names it `private`, as a value that names a
+    // profile does.
+    let gone: BTreeSet<&str> = (owned.iter())
+        .filter_map(|path| match path.as_slice() {
+            [section, key] if section == "screens" => Some(key.as_str()),
+            _ => None,
+        })
+        .collect();
+    let screens = document.get_mut("screens").and_then(Value::as_object_mut);
+    for (screen, written) in screens.into_iter().flatten() {
+        let placements = written.get_mut("placements").and_then(Value::as_object_mut);
+        for (key, placement) in placements.into_iter().flatten() {
+            let Some(opened) = placement.get_mut("screen") else {
+                continue;
+            };
+            if opened.as_str().is_some_and(|opened| gone.contains(opened)) {
+                *opened = Value::String(PRIVATE.to_owned());
+                let path = ["screens", screen, "placements", key, "screen"].map(str::to_owned);
+                withheld.push(path.to_vec());
+            }
         }
     }
 }
@@ -554,6 +611,68 @@ mod tests {
         );
         let rules: Vec<&String> = shown["rules"].as_object().unwrap().keys().collect();
         assert_eq!(rules, ["everyone", "family-quiet"]);
+    }
+
+    /// A screen that a placement of an untold profile's own screen opens is that profile's too, however deep; one that
+    /// a shared screen opens is not a told profile's for that, as the core hides such a placement where the profile
+    /// does not see the screen, and the placement that opens it reads `private`.
+    #[test]
+    fn a_screen_opened_from_an_untold_profile_s_own_is_its_own() {
+        let Value::Object(document) = json!({
+            "profiles": {
+                "family": { "home": "stories", "screens": ["stories"] },
+                "dad": { "home": "dad-audiobooks", "screens": ["dad-audiobooks", "stories"] },
+            },
+            "screens": {
+                "stories": { "placements": {
+                    "radio": { "item": "itm_radio" },
+                    "audiobooks": { "screen": "dad-audiobooks" },
+                } },
+                "dad-audiobooks": { "placements": { "crime": { "screen": "dad-crime-novels" } } },
+                "dad-crime-novels": { "placements": { "deeper": { "screen": "dad-noir" } } },
+                "dad-noir": { "placements": { "back": { "screen": "stories" } } },
+                "unused": {},
+            },
+        }) else {
+            unreachable!()
+        };
+        let dad = |key: &str| key == "dad";
+        let found: Vec<String> = (owned(&document, &dad).iter())
+            .map(|path| path.join("."))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "screens.dad-audiobooks",
+                "screens.dad-crime-novels",
+                "screens.dad-noir"
+            ]
+        );
+        let mut shown = document.clone();
+        let mut paths = Vec::new();
+        leave_out(&mut shown, &owned(&document, &dad), &mut paths);
+        let screens: Vec<&String> = shown["screens"].as_object().unwrap().keys().collect();
+        assert_eq!(screens, ["stories", "unused"]);
+        assert_eq!(
+            shown["screens"]["stories"]["placements"]["audiobooks"]["screen"],
+            PRIVATE
+        );
+        assert!(
+            !shown["screens"].to_string().contains("dad"),
+            "{}",
+            shown["screens"]
+        );
+        assert!(
+            paths.contains(
+                &["screens", "stories", "placements", "audiobooks", "screen"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )
+        );
+        // A profile told of that sees every screen has each of them.
+        let mut every = document.clone();
+        every["profiles"]["family"] = json!({ "home": "stories" });
+        assert!(owned(&every, &dad).is_empty());
     }
 
     /// A document names a profile by the words of its path, not by a key that is part of a word.
