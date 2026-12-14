@@ -38,6 +38,9 @@ pub(super) struct Browse {
     /// When it was begun and last used, as the node's running time.
     began: Duration,
     used: Duration,
+    /// Since when the page asked for has waited for the trees, as the node's running time: the wait for a tree counts
+    /// from there, not from when the listing began.
+    waiting: Option<Duration>,
 }
 
 impl Node {
@@ -207,6 +210,7 @@ impl Node {
                     pending,
                     began: now,
                     used: now,
+                    waiting: None,
                 }
             }
         };
@@ -229,7 +233,8 @@ impl Node {
         }
         let complete = !browse.pending.progress.iter().any(Progress::more);
         if !complete && shown.1 < wanted {
-            if now.saturating_sub(browse.began) < LISTING_WAIT {
+            let since = *browse.waiting.get_or_insert(now);
+            if now.saturating_sub(since) < LISTING_WAIT {
                 debug_assert!(waiting);
                 self.keep_browsing(browse);
                 return Ok(TreePage {
@@ -258,6 +263,7 @@ impl Node {
             }
             shown = self.shown(&station, &profile, &node, &routes, &browse.pending);
         }
+        browse.waiting = None;
         let parts = browse.pending.shown_parts();
         if !from.is_empty() && parts.iter().all(Option::is_none) {
             // Nothing listed: the listing is not kept, and the next query asks again.
