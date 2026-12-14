@@ -489,18 +489,30 @@ fn place(
             return Ok(placed);
         }
     };
-    let mut placed = Placed::default();
-    let previous = index.checked_sub(1).map(|at| others[at].order);
-    let next = others.get(index).map(|tile| tile.order);
-    placed.order = Some(match (previous, next) {
-        (_, None) => new_order(NewPlacement::End, others.iter().map(|tile| tile.order)),
-        (None, Some(next)) => next.saturating_sub(ORDER_STEP),
-        (Some(previous), Some(next)) if next.saturating_sub(previous) >= 2 => {
-            previous + (next - previous) / 2
+    // Reckoned in i64, as the middle of two orders far apart, or the order before the first, does not fit in an i32.
+    let previous = index.checked_sub(1).map(|at| i64::from(others[at].order));
+    let next = others.get(index).map(|tile| i64::from(tile.order));
+    let step = i64::from(ORDER_STEP);
+    let found = match (previous, next) {
+        (_, None) => Some(
+            i64::from(new_order(
+                NewPlacement::End,
+                others.iter().map(|tile| tile.order),
+            ))
+            .max(previous.map_or(step, |last| last + step)),
+        ),
+        (None, Some(next)) => Some(next - step),
+        (Some(previous), Some(next)) if next - previous >= 2 => {
+            Some(previous + (next - previous) / 2)
         }
-        // No room between them: the screen's tiles are numbered anew in tens, in their order, with this one in its
-        // place.
-        (Some(_), Some(_)) => {
+        (Some(_), Some(_)) => None,
+    };
+    let mut placed = Placed::default();
+    placed.order = Some(match found.and_then(|order| i32::try_from(order).ok()) {
+        Some(order) => order,
+        // No room between them, or none in an order at all: the screen's tiles are numbered anew in tens, in their
+        // order, with this one in its place.
+        None => {
             let mut order = 0;
             for (at, tile) in others.iter().enumerate() {
                 if at == index {
@@ -1492,6 +1504,52 @@ mod tests {
         };
         let refused = first_variants("s", screen, &context).unwrap_err();
         assert_eq!(refused.reason.as_deref(), Some("no-grid"));
+    }
+
+    /// A place between two orders far apart, before the lowest or after the highest is reckoned without overflow:
+    /// where it does not fit an order, the screen's tiles are numbered anew.
+    #[test]
+    fn an_order_far_out_is_reckoned_without_overflow() {
+        let screen = json!({ "placements": {
+            "low": { "order": -2_000_000_000 }, "high": { "order": 2_000_000_000 },
+        } });
+        let screen = screen.as_object().unwrap();
+        let below = Written::new();
+        let item = |_: ItemId| None;
+        let no_slot = |_: &str, _: Grid, _: Position| false;
+        let context = Context {
+            item: &item,
+            slot_takes: &no_slot,
+            below: &below,
+            grids: &[],
+        };
+        let at = |position: TilePosition| {
+            super::place("s", screen, "new", "New", &position, &context).unwrap()
+        };
+        let between = at(TilePosition::After("low".parse().unwrap()));
+        assert_eq!((between.order, between.renumbered), (Some(0), Vec::new()));
+        let before = at(TilePosition::Before("low".parse().unwrap()));
+        assert_eq!(before.order, Some(-2_000_000_010));
+
+        let screen = json!({ "placements": {
+            "low": { "order": i32::MIN }, "high": { "order": i32::MAX },
+        } });
+        let screen = screen.as_object().unwrap();
+        let at = |position: TilePosition| {
+            super::place("s", screen, "new", "New", &position, &context).unwrap()
+        };
+        let first = at(TilePosition::Before("low".parse().unwrap()));
+        assert_eq!(first.order, Some(10));
+        assert_eq!(
+            first.renumbered,
+            [("low".to_owned(), 20), ("high".to_owned(), 30)]
+        );
+        let last = at(TilePosition::End);
+        assert_eq!(last.order, Some(30));
+        assert_eq!(
+            last.renumbered,
+            [("low".to_owned(), 10), ("high".to_owned(), 20)]
+        );
     }
 
     /// A behaviour's map set where the defaults or a pack have one is put over theirs with the marker on each key of
