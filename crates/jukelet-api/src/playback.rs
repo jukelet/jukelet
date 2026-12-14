@@ -141,8 +141,11 @@ impl Operation for Play {
 /// pause of the station on the output does; a pause always works. Succeeds and changes nothing where it is paused
 /// already. The answer comes once the output was asked; whether it paused is told in `playback.now-playing` and in the
 /// stream. Refused with `conflict` and `nothing-to-pause` where nothing plays or is paused, while what was asked for
-/// still starts, while an announcement plays over it, and while the output has not answered the last press of play
-/// and pause; with `no-such-output` and `no-station` as `playback.play` is.
+/// still starts, and while an announcement plays over it; with `no-such-output` and `no-station` as `playback.play` is.
+///
+/// A pause or a going on that the output has not answered yet, asked by a key of the station or by a call, is waited
+/// for, at most 5 seconds: the same asked again succeeds and changes nothing, and the other is refused with `conflict`
+/// and `waiting-for-output`, to be asked again once the output has answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Pause {
@@ -158,14 +161,14 @@ impl Operation for Pause {
     type Output = ();
 }
 
-/// `playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and
-/// pause of the station on the output does, checked as that key's press is for the station's active profile: a rule
-/// that denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the
-/// sign-in and an account that streams elsewhere. What the output let go of while it was paused plays again from where
-/// it was left. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where
-/// it plays already. Refused with `conflict` and `nothing-to-resume` where nothing is paused, while an announcement
-/// plays over it, and while the output has not answered the last press of play and pause; with `no-such-output` and
-/// `no-station` as `playback.play` is.
+/// `playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and pause
+/// of the station on the output does, checked as that key's press is for the station's active profile: a rule that
+/// denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the sign-in
+/// and an account that streams elsewhere. What the output let go of while it was paused plays again from where it was
+/// left. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where it plays
+/// already. Refused with `conflict` and `nothing-to-resume` where nothing is paused, and while an announcement plays
+/// over it; with `no-such-output` and `no-station` as `playback.play` is. A pause or a going on the output has not
+/// answered yet is waited for as `playback.pause` says (`waiting-for-output`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Resume {
@@ -183,10 +186,12 @@ impl Operation for Resume {
 
 /// `playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:
 /// for the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with
-/// `conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is
-/// its last entry; with `restriction` where a rule of the station's active profile denies the entry; with
-/// `no-such-output` and `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source
-/// first: the answer comes before it plays.
+/// `conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is its
+/// last entry; with `restriction` where a rule of the station's active profile denies the entry; with `no-such-output`
+/// and `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source first. Where the
+/// source answers at once, what comes of it is the call's answer. Where it answers later, the call answers at once with
+/// `waiting` true: what then plays is told in `playback.now-playing` and in the stream, and an entry refused then is
+/// refused as a press's is, in the node's log, with nobody to answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Next {
@@ -199,7 +204,7 @@ impl Operation for Next {
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
     const BY_TOKEN: ByToken = ByToken::Allowed;
-    type Output = ();
+    type Output = SkipAsked;
 }
 
 /// `playback.previous`: the entry before in the list what plays on an output came from, as the station's key of
@@ -217,7 +222,15 @@ impl Operation for Previous {
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
     const BY_TOKEN: ByToken = ByToken::Allowed;
-    type Output = ();
+    type Output = SkipAsked;
+}
+
+/// What `playback.next` and `playback.previous` did: asked the output for the entry, or, with `waiting`, asked the
+/// entry's source first, which has not answered yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SkipAsked {
+    pub waiting: bool,
 }
 
 /// The state of what is playing.

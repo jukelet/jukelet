@@ -2927,7 +2927,7 @@
       },
       "Next": {
         "additionalProperties": false,
-        "description": "`playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:\nfor the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with\n`conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is\nits last entry; with `restriction` where a rule of the station's active profile denies the entry; with\n`no-such-output` and `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source\nfirst: the answer comes before it plays.",
+        "description": "`playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:\nfor the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with\n`conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is its\nlast entry; with `restriction` where a rule of the station's active profile denies the entry; with `no-such-output`\nand `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source first. Where the\nsource answers at once, what comes of it is the call's answer. Where it answers later, the call answers at once with\n`waiting` true: what then plays is told in `playback.now-playing` and in the stream, and an entry refused then is\nrefused as a press's is, in the node's log, with nobody to answer.",
         "properties": {
           "output": {
             "type": "string"
@@ -3282,7 +3282,7 @@
       },
       "Pause": {
         "additionalProperties": false,
-        "description": "`playback.pause`: pause what plays on an output, Jukelet's or what someone else plays there, as the key of play and\npause of the station on the output does; a pause always works. Succeeds and changes nothing where it is paused\nalready. The answer comes once the output was asked; whether it paused is told in `playback.now-playing` and in the\nstream. Refused with `conflict` and `nothing-to-pause` where nothing plays or is paused, while what was asked for\nstill starts, while an announcement plays over it, and while the output has not answered the last press of play\nand pause; with `no-such-output` and `no-station` as `playback.play` is.",
+        "description": "`playback.pause`: pause what plays on an output, Jukelet's or what someone else plays there, as the key of play and\npause of the station on the output does; a pause always works. Succeeds and changes nothing where it is paused\nalready. The answer comes once the output was asked; whether it paused is told in `playback.now-playing` and in the\nstream. Refused with `conflict` and `nothing-to-pause` where nothing plays or is paused, while what was asked for\nstill starts, and while an announcement plays over it; with `no-such-output` and `no-station` as `playback.play` is.\n\nA pause or a going on that the output has not answered yet, asked by a key of the station or by a call, is waited\nfor, at most 5 seconds: the same asked again succeeds and changes nothing, and the other is refused with `conflict`\nand `waiting-for-output`, to be asked again once the output has answered.",
         "properties": {
           "output": {
             "type": "string"
@@ -3818,7 +3818,7 @@
       },
       "Resume": {
         "additionalProperties": false,
-        "description": "`playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and\npause of the station on the output does, checked as that key's press is for the station's active profile: a rule\nthat denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the\nsign-in and an account that streams elsewhere. What the output let go of while it was paused plays again from where\nit was left. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where\nit plays already. Refused with `conflict` and `nothing-to-resume` where nothing is paused, while an announcement\nplays over it, and while the output has not answered the last press of play and pause; with `no-such-output` and\n`no-station` as `playback.play` is.",
+        "description": "`playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and pause\nof the station on the output does, checked as that key's press is for the station's active profile: a rule that\ndenies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the sign-in\nand an account that streams elsewhere. What the output let go of while it was paused plays again from where it was\nleft. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where it plays\nalready. Refused with `conflict` and `nothing-to-resume` where nothing is paused, and while an announcement plays\nover it; with `no-such-output` and `no-station` as `playback.play` is. A pause or a going on the output has not\nanswered yet is waited for as `playback.pause` says (`waiting-for-output`).",
         "properties": {
           "output": {
             "type": "string"
@@ -4848,6 +4848,19 @@
         "required": [
           "source",
           "account"
+        ],
+        "type": "object"
+      },
+      "SkipAsked": {
+        "additionalProperties": false,
+        "description": "What `playback.next` and `playback.previous` did: asked the output for the entry, or, with `waiting`, asked the\nentry's source first, which has not answered yet.",
+        "properties": {
+          "waiting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "waiting"
         ],
         "type": "object"
       },
@@ -6413,7 +6426,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "null"
+                  "$ref": "#/components/schemas/SkipAsked"
                 }
               }
             },
@@ -6620,7 +6633,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "null"
+                  "$ref": "#/components/schemas/SkipAsked"
                 }
               }
             },

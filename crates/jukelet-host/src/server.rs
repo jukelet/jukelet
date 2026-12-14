@@ -66,7 +66,8 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
 use jukelet_api::playback::{
-    Next as NextEntry, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop, VolumeSet,
+    Next as NextEntry, NowPlaying, Pause, Play, Previous, Resume, SetVolume, SkipAsked, Stop,
+    VolumeSet,
 };
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
@@ -141,8 +142,8 @@ enum Call {
     Play(Play, oneshot::Sender<Result<(), Error>>),
     Pause(Pause, oneshot::Sender<Result<(), Error>>),
     Resume(Resume, oneshot::Sender<Result<(), Error>>),
-    Next(NextEntry, oneshot::Sender<Result<(), Error>>),
-    Previous(Previous, oneshot::Sender<Result<(), Error>>),
+    Next(NextEntry, oneshot::Sender<Result<SkipAsked, Error>>),
+    Previous(Previous, oneshot::Sender<Result<SkipAsked, Error>>),
     RunScene(
         jukelet_api::rules::RunScene,
         oneshot::Sender<Result<(), Error>>,

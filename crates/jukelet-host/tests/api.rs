@@ -454,9 +454,11 @@ fn a_client_plays_pauses_and_goes_on_as_the_station_s_keys_would() {
     // The radio came from no list: there is no next or previous, and what plays goes on.
     for answer in [
         home.node
-            .next_entry(&Caller::local(), &Next { output: tab() }),
+            .next_entry(&Caller::local(), &Next { output: tab() })
+            .map(|_| ()),
         home.node
-            .previous_entry(&Caller::local(), &Previous { output: tab() }),
+            .previous_entry(&Caller::local(), &Previous { output: tab() })
+            .map(|_| ()),
     ] {
         assert_eq!(
             refused(answer),

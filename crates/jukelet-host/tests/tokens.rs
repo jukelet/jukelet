@@ -837,11 +837,17 @@ rules:
             reason(
                 node.resume_playback(caller, &jukelet_api::playback::Resume { output: output() }),
             ),
-            reason(node.next_entry(caller, &jukelet_api::playback::Next { output: output() })),
-            reason(node.previous_entry(
-                caller,
-                &jukelet_api::playback::Previous { output: output() },
-            )),
+            reason(
+                node.next_entry(caller, &jukelet_api::playback::Next { output: output() })
+                    .map(|_| ()),
+            ),
+            reason(
+                node.previous_entry(
+                    caller,
+                    &jukelet_api::playback::Previous { output: output() },
+                )
+                .map(|_| ()),
+            ),
         ]
     };
     assert_eq!(calls(&mut node, &mia), ["token-cannot-act"; 5]);

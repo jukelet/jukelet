@@ -168,8 +168,13 @@ impl Node {
                 // Each acts for the station's active profile on what plays there, as a key of the station does, and is
                 // not made where a press would not be: while a private profile listens there, or its session plays on
                 // the output.
-                let shown = (self.core.station_of_output(&output.output).cloned())
-                    .is_none_or(|station| self.station_shown(&station));
+                // Every station on the output is shown, whichever of them the call would act on.
+                let stations: Vec<ConfigKey> = self
+                    .core
+                    .stations_of_output(&output.output)
+                    .cloned()
+                    .collect();
+                let shown = stations.iter().all(|station| self.station_shown(station));
                 if let Some(now) = self.playing.get(&output.output)
                     && !(shown && self.playback_shown(&output.output, now.as_ref()))
                 {
