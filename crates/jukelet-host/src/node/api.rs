@@ -1697,20 +1697,22 @@ impl Node {
     }
 
     /// The dates of a period of statistics that the household keeps the totals of and that are not after the present
-    /// date, with the first date it keeps where the period begins before it; a period of more than
-    /// [`DAYS_AT_ONCE`](history_read::DAYS_AT_ONCE) dates is refused.
-    fn statistics_period(&self, from: &str, to: &str) -> Result<(Date, Date, Option<Date>), Error> {
+    /// date, with the first date it keeps where the period begins before it; a period of more than `most` dates is
+    /// refused.
+    fn statistics_period(
+        &self,
+        from: &str,
+        to: &str,
+        most: i32,
+    ) -> Result<(Date, Date, Option<Date>), Error> {
         let period = period_of(Some(from), Some(to))?;
         let (Some(first), Some(last)) = (period.from, period.to) else {
             unreachable!("a period of two dates has both");
         };
-        if last.days() - first.days() >= history_read::DAYS_AT_ONCE {
+        if last.days() - first.days() >= most {
             return Err(Error {
                 kind: ErrorKind::Validation,
-                message: format!(
-                    "the period from {from} to {to} has more than {} dates",
-                    history_read::DAYS_AT_ONCE
-                ),
+                message: format!("the period from {from} to {to} has more than {most} dates"),
                 reason: Some("period-too-long".into()),
             });
         }
@@ -1734,13 +1736,25 @@ impl Node {
         crate::permissions::check::<Listening>(caller, None)?;
         let profile = &query.profile;
         let state = recording(self.viewed(caller, profile)?.history);
-        let (first, last, kept_from) = self.statistics_period(&query.from, &query.to)?;
-        let (found, unreadable) = match first <= last {
+        let (first, mut last, kept_from) =
+            self.statistics_period(&query.from, &query.to, history_read::DAYS_AT_ONCE)?;
+        let (found, unreadable, more_from) = match first <= last {
             true => {
-                history_read::totals::<history_read::Listened>(&*self.store, profile, first, last)
-                    .map_err(|error| statistics_unavailable(profile, &error))?
+                let read = history_read::totals::<history_read::Listened>(
+                    &*self.store,
+                    profile,
+                    first,
+                    last,
+                    history_read::LISTENING_BYTES_AT_ONCE,
+                )
+                .map_err(|error| statistics_unavailable(profile, &error))?;
+                let more_from = read.stopped_at.map(|stopped| {
+                    last = stopped;
+                    Date::from_days(stopped.days() + 1)
+                });
+                (read.found, read.unreadable, more_from)
             }
-            false => (Vec::new(), Vec::new()),
+            false => (Vec::new(), Vec::new(), None),
         };
         let mut found = found.into_iter().peekable();
         let mut days = Vec::new();
@@ -1759,7 +1773,7 @@ impl Node {
             let mut count = jukelet_core::history::Count::default();
             while let Some((on, kept)) = found.next_if(|(on, _)| *on <= date) {
                 if on == date {
-                    count = kept.all;
+                    count = kept.all();
                 }
             }
             all.plays = all.plays.saturating_add(count.plays);
@@ -1779,6 +1793,7 @@ impl Node {
             days,
             all,
             unreadable: (unreadable > 0).then_some(unreadable),
+            more_from: more_from.map(|date| date.to_string()),
         })
     }
 
@@ -1798,15 +1813,21 @@ impl Node {
         }
         let limit = limit as usize;
         let by = query.by.unwrap_or(RankBy::Plays);
-        let (first, last, kept_from) = self.statistics_period(&query.from, &query.to)?;
+        let (first, last, kept_from) =
+            self.statistics_period(&query.from, &query.to, history_read::TOP_DAYS_AT_ONCE)?;
         let (found, unreadable) = match first <= last {
-            true => history_read::totals::<jukelet_core::history::Day>(
-                &*self.store,
-                profile,
-                first,
-                last,
-            )
-            .map_err(|error| statistics_unavailable(profile, &error))?,
+            // The period bounds what is read: the answer needs every day of it.
+            true => {
+                let read = history_read::totals::<jukelet_core::history::Day>(
+                    &*self.store,
+                    profile,
+                    first,
+                    last,
+                    usize::MAX,
+                )
+                .map_err(|error| statistics_unavailable(profile, &error))?;
+                (read.found, read.unreadable)
+            }
             false => (Vec::new(), Vec::new()),
         };
         let unreadable = unreadable.len() as u64;

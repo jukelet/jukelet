@@ -9,6 +9,7 @@ use jukelet_api::error::ErrorKind;
 use jukelet_api::history::{
     Count, Counting, DayListened, List, Listening, RankBy, Recording, Status, Top,
 };
+use jukelet_core::history::{Count as Counted, Day};
 use jukelet_core::storage::{MemoryStore, Store, Write};
 use jukelet_host::caller::{Caller, Role};
 use jukelet_host::clock::{Clock, WallClock};
@@ -169,13 +170,17 @@ fn household_with_plays(name: &str) -> Home {
         value: b"not json".to_vec(),
     });
     store.apply(batch).unwrap();
+    start_on(name, HOME, store)
+}
 
+/// A node of `document` over `store`, whose clock says [`NOON`], after the ticks at which it folds and trims.
+fn start_on(name: &str, document: &str, store: MemoryStore) -> Home {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("statistics")
         .join(name);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    let config = parse(HOME, "home.yaml").expect("the document is valid");
+    let config = parse(document, "home.yaml").expect("the document is valid");
     let plugins = Simulators::default();
     let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
         .expect("the node starts");
@@ -591,4 +596,90 @@ fn a_date_the_clock_jumped_ahead_to_cuts_nothing() {
         .unwrap();
     assert_eq!(status.keeps_from, None);
     assert_eq!(status.oldest_totals.as_deref(), Some("2026-12-08"));
+}
+
+/// A day's totals that name a hundred items, artists and series each, as large as a day's record gets with the plays
+/// alone: some 20 KB.
+fn full_day() -> Day {
+    let one = Counted {
+        plays: 1,
+        heard_ms: 60_000,
+    };
+    let named = |offset: u64| -> std::collections::BTreeMap<_, _> {
+        (0..100_u64)
+            .map(|number| (item(offset + number).parse().unwrap(), one))
+            .collect()
+    };
+    Day {
+        version: 1,
+        all: Counted {
+            plays: 100,
+            heard_ms: 6_000_000,
+        },
+        items: named(0),
+        artists: named(1_000),
+        series: (0..100)
+            .map(|number| (key(&format!("a-series-of-stories-{number}")), one))
+            .collect(),
+        ..Day::default()
+    }
+}
+
+/// An answer of `statistics.listening` reads a bounded part of large totals, so that a press does not wait long for
+/// it: over a year of the largest records it gives the days up to where it stopped and where to go on, and the answers
+/// that go on from there give every day once. `statistics.top`, which needs every day of its period whole, takes a
+/// month at most.
+#[test]
+fn an_answer_reads_a_bounded_part_of_the_totals() {
+    let mut store = MemoryStore::default();
+    let value = serde_json::to_vec(&full_day()).unwrap();
+    assert!(value.len() > 15_000, "{}", value.len());
+    let last: jukelet_core::time::Date = "2026-12-14".parse().unwrap();
+    let batch = (0..366)
+        .map(|back| Write::Put {
+            collection: "history-totals/mia".into(),
+            key: jukelet_core::time::Date::from_days(last.days() - back).to_string(),
+            value: value.clone(),
+        })
+        .collect();
+    store.apply(batch).unwrap();
+    let document = HOME.replace("totals: 14d", "totals: 3y");
+    let mut home = start_on("bounded", &document, store);
+    let parent = member();
+    let mut from = "2025-12-14".to_owned();
+    let mut answers = 0;
+    let mut days = Vec::new();
+    loop {
+        answers += 1;
+        let answer = (home.node)
+            .statistics_listening(&parent, &listening("mia", &from, "2026-12-14"))
+            .unwrap();
+        assert!(answer.days.len() < 366 || answer.more_from.is_none());
+        assert_eq!(answer.all.plays, 100 * answer.days.len() as u64);
+        days.extend(answer.days.into_iter().map(|day| day.date));
+        match answer.more_from {
+            Some(more) => from = more,
+            None => break,
+        }
+    }
+    assert!(
+        answers > 1,
+        "a year of the largest records is more than one answer"
+    );
+    assert_eq!(days.len(), 366);
+    assert_eq!(days.first().map(String::as_str), Some("2025-12-14"));
+    assert_eq!(days.last().map(String::as_str), Some("2026-12-14"));
+    assert!(
+        days.windows(2).all(|pair| pair[0] < pair[1]),
+        "each day once"
+    );
+
+    let refused = (home.node)
+        .statistics_top(&parent, &top("mia", "2026-11-13", "2026-12-14"))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("period-too-long"));
+    let month = (home.node)
+        .statistics_top(&parent, &top("mia", "2026-11-14", "2026-12-14"))
+        .unwrap();
+    assert_eq!(month.all.plays, 3_100);
 }

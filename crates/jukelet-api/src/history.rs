@@ -197,7 +197,9 @@ pub struct End {
 /// on it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them
 /// and both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node
 /// keeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long
-/// period.
+/// period. One answer reads at most a megabyte of them, so that it holds the node for a short time: where the period's
+/// records are larger, as for a year of days of much variety, it gives the days up to where it stopped and says where
+/// to go on (`more-from`), which the next call asks as its `from`.
 ///
 /// What it does not count: plays recorded since the node last added to the totals, which it does every quarter of an
 /// hour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node
@@ -253,6 +255,10 @@ pub struct ListeningDays {
     /// Missing where it read every one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<u64>,
+    /// The date to ask from to read on, where this answer stopped before the period's last date; `days` and `all` are
+    /// of the dates before it. Missing where the answer gives the whole period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_from: Option<String>,
 }
 
 /// How many plays started on a household date and how long they were heard; neither where the node could not read
@@ -281,8 +287,8 @@ pub struct Count {
 
 /// `statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those
 /// items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays
-/// or by the time heard (`by`, plays without it). The period, what is not counted and who may ask are as for
-/// `statistics.listening`.
+/// or by the time heard (`by`, plays without it). The period is of at most 31 dates, as the answer reads each day's
+/// whole totals while the node waits for it; what is not counted and who may ask are as for `statistics.listening`.
 ///
 /// The totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the
 /// day met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that

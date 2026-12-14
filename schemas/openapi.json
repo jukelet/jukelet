@@ -5398,6 +5398,13 @@
               "null"
             ]
           },
+          "more-from": {
+            "description": "The date to ask from to read on, where this answer stopped before the period's last date; `days` and `all` are\nof the dates before it. Missing where the answer gives the whole period.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "profile": {
             "type": "string"
           },
@@ -5425,7 +5432,7 @@
       },
       "StatisticsListening": {
         "additionalProperties": false,
-        "description": "`statistics.listening`: how long a profile listened on each household date of a period, and how many plays started\non it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them\nand both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node\nkeeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long\nperiod.\n\nWhat it does not count: plays recorded since the node last added to the totals, which it does every quarter of an\nhour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node\nfirst read a clock, which have no date; and what the profile played while its history was not kept, as nothing is\nrecorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those\nwhose totals the household keeps (`kept-from`) are not given, nor the dates after the present one; while the node\ndoes not go by the present date, as while it waits to trust a date its clock jumped ahead to, it cuts neither.\n\nThe totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:\na profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only\na caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a\nprofile the household does not have.",
+        "description": "`statistics.listening`: how long a profile listened on each household date of a period, and how many plays started\non it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them\nand both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node\nkeeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long\nperiod. One answer reads at most a megabyte of them, so that it holds the node for a short time: where the period's\nrecords are larger, as for a year of days of much variety, it gives the days up to where it stopped and says where\nto go on (`more-from`), which the next call asks as its `from`.\n\nWhat it does not count: plays recorded since the node last added to the totals, which it does every quarter of an\nhour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node\nfirst read a clock, which have no date; and what the profile played while its history was not kept, as nothing is\nrecorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those\nwhose totals the household keeps (`kept-from`) are not given, nor the dates after the present one; while the node\ndoes not go by the present date, as while it waits to trust a date its clock jumped ahead to, it cuts neither.\n\nThe totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:\na profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only\na caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a\nprofile the household does not have.",
         "properties": {
           "from": {
             "type": "string"
@@ -5615,7 +5622,7 @@
       },
       "StatisticsTop": {
         "additionalProperties": false,
-        "description": "`statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those\nitems and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays\nor by the time heard (`by`, plays without it). The period, what is not counted and who may ask are as for\n`statistics.listening`.\n\nThe totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the\nday met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that\nnamed it, so on a day of much variety an item may count less than it was played. A play of an item without an\nartist, or that is in no series, counts to no row and to no `other` of that kind.",
+        "description": "`statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those\nitems and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays\nor by the time heard (`by`, plays without it). The period is of at most 31 dates, as the answer reads each day's\nwhole totals while the node waits for it; what is not counted and who may ask are as for `statistics.listening`.\n\nThe totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the\nday met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that\nnamed it, so on a day of much variety an item may count less than it was played. A play of an item without an\nartist, or that is in no series, counts to no row and to no `other` of that kind.",
         "properties": {
           "by": {
             "anyOf": [

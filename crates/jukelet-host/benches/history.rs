@@ -41,6 +41,10 @@
 //! - **the last day from the start, with the index**: the same period as above, which the day index now begins at the
 //!   day's first play.
 //!
+//! Then the statistics read from those totals, over days whose totals are each the largest record of a day:
+//! `statistics.listening` of a year, each answer as a chart reads the year from answer to answer, and
+//! `statistics.top` of a month, the longest period it takes.
+//!
 //! The run fails as well if the 95th percentile of a tick that folds exceeds the budget of press feedback. It reports
 //! how long `jukeletd history rebuild` takes to make the year's totals again, which runs only while no node does.
 //!
@@ -65,7 +69,7 @@
 //! ```
 
 use jukelet_api::history::Delete;
-use jukelet_api::history::{List, Listened};
+use jukelet_api::history::{List, Listened, Listening, Top};
 use jukelet_core::history::{Count, Day, Folded, Other};
 use jukelet_core::storage::{Entry as Stored, Purge, Record, Store, StoreError, Write};
 use jukelet_core::time::Date;
@@ -465,6 +469,92 @@ fn full_days(reader: &mut SqliteStore, profile: &str) {
     for chunk in days.chunks(100) {
         reader.apply(chunk.to_vec()).unwrap();
     }
+}
+
+/// How many days `statistics.listening` is asked for, each day's totals the largest record of a day, and how many
+/// `statistics.top` is.
+const LISTENING_DAYS: i32 = 366;
+const TOP_DAYS: i32 = 31;
+
+/// The statistics over the last [`LISTENING_DAYS`] days up to the year's last day, each day's totals the largest record
+/// of a day: the time of each answer of `statistics.listening` as a chart reads the period, from answer to answer, and
+/// of `statistics.top` over the last [`TOP_DAYS`], [`SAMPLES`] times each in all; how many answers the period took, and
+/// the record's size in bytes.
+fn statistics(folder: &Path) -> (Vec<Duration>, Vec<Duration>, usize, usize) {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).unwrap();
+    let mut store = SqliteStore::open(folder.join("state.db")).expect("the store opens");
+    let last: Date = date(DAYS - 1).parse().unwrap();
+    let first = Date::from_days(last.days() - LISTENING_DAYS + 1);
+    let value = serde_json::to_vec(&full_day()).unwrap();
+    let days: Vec<Write> = (first.days()..=last.days())
+        .map(|day| Write::Put {
+            collection: "history-totals/mia".into(),
+            key: Date::from_days(day).to_string(),
+            value: value.clone(),
+        })
+        .collect();
+    for chunk in days.chunks(100) {
+        store.apply(chunk.to_vec()).unwrap();
+    }
+    let config = parse(HOME, "home.yaml").expect("the document is valid");
+    let mut node = Node::start_keeping(
+        &folder.join("node"),
+        Box::new(store),
+        &config,
+        &Plugged,
+        None,
+    )
+    .expect("the node starts");
+    node.use_clock(Box::new(Stopped(WallClock {
+        unix_ms: NEW_YEAR + (DAYS - 1) * DAY_MS + DAY_MS / 2,
+        synchronised: true,
+    })));
+    for _ in 0..10 {
+        node.advance(TICK);
+    }
+    let caller = Caller::local();
+    let mut listened = Vec::new();
+    let mut answers = 0;
+    while listened.len() < SAMPLES {
+        let mut from = first.to_string();
+        answers = 0;
+        loop {
+            let listening = Listening {
+                profile: "mia".parse().unwrap(),
+                from,
+                to: last.to_string(),
+            };
+            let started = Instant::now();
+            let answer =
+                (node.statistics_listening(&caller, &listening)).expect("the node answers");
+            listened.push(started.elapsed());
+            answers += 1;
+            match answer.more_from {
+                Some(more) => from = more,
+                None => break,
+            }
+        }
+    }
+    let top = Top {
+        profile: "mia".parse().unwrap(),
+        from: Date::from_days(last.days() - TOP_DAYS + 1).to_string(),
+        to: last.to_string(),
+        limit: None,
+        by: None,
+    };
+    let ranked = (0..SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            let answer = (node.statistics_top(&caller, &top)).expect("the node answers");
+            assert_eq!(answer.items.rows.len(), 10);
+            started.elapsed()
+        })
+        .collect::<Vec<_>>();
+    listened.sort();
+    let mut ranked = ranked;
+    ranked.sort();
+    (listened, ranked, answers, value.len())
 }
 
 /// A clock that says the same time for ever.
@@ -1042,6 +1132,32 @@ fn main() -> ExitCode {
         ms(percentile(&kept.purges, 95)),
         ms(*kept.purges.last().unwrap()),
     );
+
+    let (listened, ranked, answers, size) = statistics(&folder.join("statistics"));
+    println!(
+        "\nAnswers of the statistics, each day's totals a record of {:.1} kB, in a database file: \
+         `statistics.listening` of {LISTENING_DAYS} days, which takes {answers} answers, and `statistics.top` of \
+         {TOP_DAYS}; {} and {} answers, in milliseconds.\n",
+        size as f64 / 1_000.0,
+        listened.len(),
+        ranked.len()
+    );
+    println!("| Answer | p50 | p95 | max | Budget (p95) |");
+    println!("|---|---|---|---|---|");
+    for (name, samples) in [
+        ("`statistics.listening`", listened),
+        ("`statistics.top`", ranked),
+    ] {
+        let p95 = percentile(&samples, 95);
+        println!(
+            "| {name} | {:.3} | {:.3} | {:.3} | {:.0} |",
+            ms(percentile(&samples, 50)),
+            ms(p95),
+            ms(*samples.last().unwrap()),
+            ms(PRESS_FEEDBACK)
+        );
+        over |= p95 > PRESS_FEEDBACK;
+    }
 
     println!(
         "\nWhat an hour of playing writes to the state store, noon to one, after a morning of playing as long: each \
