@@ -51,6 +51,8 @@ pub struct Context<'a> {
     /// Whether a tile of a screen, by the screen's key and its own, is one the caller is shown as `private`
     /// ([`private_tiles`]): a refusal does not name it, nor tell it from a tile there is not.
     pub private: &'a dyn Fn(&str, &str) -> bool,
+    /// Whether a profile, by its key, is one the caller may not be told of: a refusal does not name it.
+    pub hidden: &'a dyn Fn(&str) -> bool,
 }
 
 /// What `keys` lead to in `written`, if anything.
@@ -754,12 +756,99 @@ pub fn update_screen(
     })
 }
 
-/// `screen.remove`.
-pub fn remove_screen(written: &Written, command: &RemoveScreen) -> Result<Compiled, Error> {
+/// `screen.remove`. The lists that attach the screen, a profile's `screens` and a mode's, give it up in the same step
+/// as cleanup, as `tile.remove` takes a tile out of the lists that hide it; what names it alone, a profile's `home`, a
+/// mode's only screen, a tile of another screen that opens it, a rule started by a press on it, refuses the removal
+/// with `screen-in-use`, for the household to change first.
+pub fn remove_screen(
+    written: &Written,
+    command: &RemoveScreen,
+    context: &Context,
+) -> Result<Compiled, Error> {
     let key = command.screen.to_string();
     screen(written, &key)?;
+    let in_use = |why: String| {
+        refused(
+            "screen-in-use",
+            format!("the screen '{key}' cannot be removed: {why}"),
+        )
+    };
+    let section = |name: &str| written.get(name).and_then(Value::as_object);
+    for (profile, found) in section("profiles").into_iter().flatten() {
+        if found.get("home").and_then(Value::as_str) == Some(&key) {
+            return Err(in_use(match (context.hidden)(profile) {
+                true => "it is the home screen of a profile".into(),
+                false => format!("it is the home screen of the profile '{profile}'"),
+            }));
+        }
+    }
+    for (other, found) in screens(written).into_iter().flatten() {
+        let tiles = (found.as_object().and_then(placements))
+            .into_iter()
+            .flatten();
+        for (tile, placed) in tiles.filter(|_| *other != key) {
+            if placed.get("screen").and_then(Value::as_str) == Some(&key) {
+                return Err(in_use(match (context.private)(other, tile) {
+                    true => format!("a tile of the screen '{other}' opens it"),
+                    false => format!("the tile '{tile}' of the screen '{other}' opens it"),
+                }));
+            }
+        }
+    }
+    let pressed = |rules: Option<&Map<String, Value>>| -> Option<String> {
+        (rules.into_iter().flatten()).find_map(|(rule, found)| {
+            let press = found.pointer("/when/press").and_then(Value::as_str)?;
+            (press.rsplit_once('/').map(|(screen, _)| screen) == Some(key.as_str()))
+                .then(|| rule.clone())
+        })
+    };
+    if let Some(rule) = pressed(section("rules")) {
+        return Err(in_use(format!(
+            "the rule '{rule}' is started by a press on it"
+        )));
+    }
+    let mut cleanup = Vec::new();
+    for (mode, found) in section("modes").into_iter().flatten() {
+        let rules = found.get("rules").and_then(Value::as_object);
+        if let Some(rule) = pressed(rules) {
+            return Err(in_use(format!(
+                "the rule '{rule}' of the mode '{mode}' is started by a press on it"
+            )));
+        }
+        let Some(list) = found.get("screens").and_then(Value::as_array) else {
+            continue;
+        };
+        let kept: Vec<Value> = (list.iter())
+            .filter(|screen| screen.as_str() != Some(&key))
+            .cloned()
+            .collect();
+        if kept.is_empty() && !list.is_empty() {
+            // A mode without screens shows the active profile's: taking the last away would not take it out.
+            return Err(in_use(format!(
+                "it is the only screen of the mode '{mode}'"
+            )));
+        }
+        if kept.len() != list.len() {
+            cleanup.push(set(&["modes", mode, "screens"], Value::Array(kept)));
+        }
+    }
+    for (profile, found) in section("profiles").into_iter().flatten() {
+        let Some(list) = found.get("screens").and_then(Value::as_array) else {
+            continue;
+        };
+        let kept: Vec<Value> = (list.iter())
+            .filter(|entry| {
+                entry.as_str() != Some(&key)
+                    && entry.get("screen").and_then(Value::as_str) != Some(&key)
+            })
+            .cloned()
+            .collect();
+        if kept.len() != list.len() {
+            cleanup.push(set(&["profiles", profile, "screens"], Value::Array(kept)));
+        }
+    }
     Ok(Compiled {
-        cleanup: Vec::new(),
+        cleanup,
         edits: vec![remove(&["screens", &key])],
         key,
     })
@@ -1539,6 +1628,7 @@ mod tests {
             below: &below,
             grids: &grids,
             private: &|_, _| false,
+            hidden: &|_| false,
         };
         assert_eq!(
             Value::Object(first_variants("s", screen, &context).unwrap()),
@@ -1573,6 +1663,7 @@ mod tests {
             below: &below,
             grids: &[],
             private: &|_, _| false,
+            hidden: &|_| false,
         };
         let at = |position: TilePosition| {
             super::place("s", screen, "new", "New", &position, &context).unwrap()
@@ -1618,6 +1709,7 @@ mod tests {
             below: &below,
             grids: &[],
             private: &|_, _| false,
+            hidden: &|_| false,
         };
         let place = BehaviourPlace {
             profile: None,
