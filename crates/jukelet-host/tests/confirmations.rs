@@ -434,7 +434,7 @@ fn a_token_made_by_a_token_waits_and_its_secret_goes_to_the_token_alone() {
         at,
         &assistant,
         "token.make",
-        json!({ "name": "more", "scopes": ["administration"] }),
+        json!({ "name": "more", "scopes": ["administration"], "days": 1 }),
     ));
     let tokens = |headers: &[String]| query(at, headers, "token.list").json()["tokens"].clone();
     assert_eq!(tokens(&ada).as_array().unwrap().len(), 1);
@@ -624,7 +624,7 @@ fn a_new_token_of_a_revoked_one_s_name_is_not_given_what_it_asked_for() {
         at,
         &first,
         "token.make",
-        json!({ "name": "more", "scopes": ["read"] }),
+        json!({ "name": "more", "scopes": ["read"], "days": 1 }),
     ));
     let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
     assert_eq!(
