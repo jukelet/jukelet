@@ -26,8 +26,10 @@ type Answer = Result<Vec<FoundDevice>, String>;
 /// What searched for the devices of a plugin the configuration has no instance of.
 #[derive(Default)]
 pub(super) struct Searched {
-    /// What the last search that ended found, or why it failed.
-    last: Option<Answer>,
+    /// What the last search that found something found, which a later search that fails leaves listed.
+    found: Vec<FoundDevice>,
+    /// Why the last search that ended failed, if it did.
+    failed: Option<String>,
     /// When the last search began, by the node's running time.
     began: Option<Duration>,
     /// The answer of the search under way, which its thread sends as it ends.
@@ -40,13 +42,16 @@ impl Searched {
         let Some(answer) = &self.running else {
             return;
         };
-        let ended = match answer.try_recv() {
-            Ok(found) => found,
+        match answer.try_recv() {
+            Ok(Ok(found)) => {
+                self.found = found;
+                self.failed = None;
+            }
+            Ok(Err(reason)) => self.failed = Some(reason),
             Err(mpsc::TryRecvError::Empty) => return,
             // The thread ended without an answer: the search panicked.
-            Err(mpsc::TryRecvError::Disconnected) => Err("the search failed".to_owned()),
-        };
-        self.last = Some(ended);
+            Err(mpsc::TryRecvError::Disconnected) => self.failed = Some("the search failed".into()),
+        }
         self.running = None;
     }
 
@@ -64,7 +69,7 @@ impl Searched {
         self.began = Some(now);
         match begun {
             Ok(_) => self.running = Some(answer),
-            Err(error) => self.last = Some(Err(format!("the search cannot begin: {error}"))),
+            Err(error) => self.failed = Some(format!("the search cannot begin: {error}")),
         }
     }
 
@@ -87,18 +92,12 @@ impl Searched {
                 SEARCH_AT_MOST.as_secs()
             ));
         }
-        match &self.last {
-            Some(Err(reason)) => Some(reason.clone()),
-            _ => None,
-        }
+        self.failed.clone()
     }
 
-    /// What the last search found, if it found something.
+    /// What the last search that did not fail found.
     fn found(&self) -> &[FoundDevice] {
-        match &self.last {
-            Some(Ok(found)) => found,
-            _ => &[],
-        }
+        &self.found
     }
 }
 
