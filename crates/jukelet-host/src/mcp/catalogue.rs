@@ -94,7 +94,8 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ),
     (
         "statistics.unused",
-        "the tiles no profile pressed in a period, of profiles a station offers: never counting a private profile",
+        "the tiles a profile did not press in a period, asked about one profile a station offers: never a private \
+         profile's",
     ),
     ("surface.screen", "what a surface shows"),
     (

@@ -111,11 +111,11 @@ each tool needs. It reads what the node can tell: what each output plays, what e
 log, favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
 the household keeps it, with how long each profile listened a day, what it played most and how long its history is
 kept, so that it can answer "what did Mia listen to this week?", and where the household counts statistics, the presses
-rules refused, how far limits got and which tiles nobody pressed, counting no private profile. It reads the shape of the
-configuration, the JSON Schema with every option, whole or one section, to say what a setting does or how one is
-written. What it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item
-that a key of its station stands for, pauses and goes on, skips to the next or the previous of a list, stops what an
-output plays, sets an output's volume, runs the household's scenes, and marks favourites.
+rules refused, how far limits got and which tiles a profile did not press, one profile a station offers at a time. It
+reads the shape of the configuration, the JSON Schema with every option, whole or one section, to say what a setting
+does or how one is written. What it reads goes to the assistant's model, wherever that runs. It presses keys, plays
+on an output an item that a key of its station stands for, pauses and goes on, skips to the next or the previous of a
+list, stops what an output plays, sets an output's volume, runs the household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. Playing, going on,
