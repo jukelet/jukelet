@@ -2698,9 +2698,10 @@ built.
   removes.
 - A client of the API reads the same with `config.get` (2026-12-14), whole or one section: the merge as the documents
   write it, before templates make their rules, with the layer, document, line and column of each value, a revision
-  of the household's documents and the step of the history that left them so. It is shown the sections it may edit,
-  and nothing that can grant access: a header's text, a value under a member named as a password, a token, a secret
-  or a key is, and what the log leaves out of an address. [The API's reference](reference/api.md) says more.
+  of the documents of every layer and the step of the history that left the household's so. It is shown the sections
+  it may edit, and nothing that can grant access: a header's text, a value in a plugin's settings under a member named
+  as a password, a token, a secret or a key, and what the log leaves out of an address. [The API's
+  reference](reference/api.md) says more.
 - A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
   comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour: unknown field …`.
   The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on 2026-11-30), which the build

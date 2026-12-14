@@ -98,11 +98,12 @@ impl Operation for Schema {
 /// writes them. It is read from the documents as they are, which the node runs once they are valid.
 ///
 /// A caller is shown the sections it may edit, as `config.change` lets it, and none of a profile it may not be told
-/// of; elsewhere such a profile's key reads `private`. What can grant access is withheld: every text value of a
-/// header of an HTTP request, every value of a member whose name says it holds a password, a token, a secret or a
-/// key, and of every address the name and password before its host, its query and a segment of its path that looks
-/// like a token, as the node's log leaves them out. `{ secret: <name> }` names a secret and is shown. Each value that
-/// differs from what is written is listed in `withheld`, and an editor does not write it back.
+/// of, private where the node runs it so or the documents make it so; where a value names such a profile elsewhere,
+/// its key reads `private`. What can grant access is withheld: every text value of a header of an HTTP request, every
+/// value in a plugin's settings of a member whose name says it holds a password, a token, a secret or a key, and of
+/// every address the name and password before its host, its query and a segment of its path that looks like a token,
+/// as the node's log leaves them out. `{ secret: <name> }` names a secret and is shown. Each value that differs from
+/// what is written is listed in `withheld`, a list as a whole, and an editor does not write it back.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "ConfigGet")]
