@@ -622,3 +622,41 @@ fn no_key_of_playback_acts_on_a_private_profile_s_session_over_http() {
     assert!(!paused_by_token, "{trail}");
     assert_eq!(owner(), json!("dad"));
 }
+
+/// A token of `control` alone may act as no profile but its user's own private ones (ADR 0023): its key of playback on
+/// the family's session is not withheld by the bridge but refused by the node, which judges for whom the call acts, and
+/// what plays goes on.
+#[test]
+fn a_token_of_control_alone_is_refused_a_key_of_playback_by_the_node() {
+    let server = serve();
+    let at = server.address();
+    let headers = ["Content-Type: application/json"];
+    let reply = request(
+        at,
+        "POST",
+        "/api/v1/commands/surface.press",
+        &headers,
+        &json!({ "surface": "deck", "key": 1 }).to_string(),
+    );
+    assert_eq!(reply.status, 200);
+    let state = || {
+        let reply = request(
+            at,
+            "GET",
+            "/api/v1/queries/playback.now-playing?output=browser/tab",
+            &headers,
+            "",
+        );
+        reply.json()["now"]["state"].clone()
+    };
+    let playing = state();
+    let secret = token(at, "ada", json!(["control"]));
+    let pause = json!({ "name": "playback_pause", "arguments": { "output": "browser/tab" } });
+    let paused = call(at, &secret, modern(1, "tools/call", pause)).json();
+    assert_eq!(paused["result"]["isError"], true, "{paused}");
+    let said = paused["result"]["content"][1]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(said.contains("token-cannot-act"), "{paused}");
+    assert_eq!(state(), playing);
+}
