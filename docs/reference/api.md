@@ -173,7 +173,10 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
   may do, and fails as the token would where the token was revoked or its user may no longer make it. A call that an
   assistant's MCP server sent, which says so in the header `jukelet-via: mcp`, is held to the assistant's guard of
   private profiles again: where its station listens as a private profile by then, it is not made and fails
-  (`private-profile`).
+  (`private-profile`). A press is made only while its key reaches what it reached when it was kept (the same screen and
+  key, and what the press and the rules it sets off reach), else it fails (`press-changed`). A deletion of a history is
+  made whole, part after part, and its `result` says what all the parts deleted. An approved call is made to its end
+  even when the approving request is dropped.
 - One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
   most (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour. Only
   one that is over gives way to a new one; one that waits or is being made does not.
