@@ -35,10 +35,38 @@ pub(crate) fn query_as(
     name: &str,
     argument: &str,
 ) -> Result<Value, Problem> {
+    query_with(node, bearer, "", name, argument)
+}
+
+/// As [`query_as`], sent for an assistant: the request says so in [`jukelet_host::mcp::VIA_HEADER`], so that the node
+/// answers as it answers an assistant, as `config.get` without what belongs to a profile no station offers.
+pub(crate) fn query_for_assistant(
+    node: &str,
+    bearer: Option<&str>,
+    name: &str,
+    argument: &str,
+) -> Result<Value, Problem> {
+    query_with(node, bearer, &via_assistant(), name, argument)
+}
+
+/// The header line that says a request is sent for an assistant over MCP.
+pub(crate) fn via_assistant() -> String {
+    format!("{}: mcp\r\n", jukelet_host::mcp::VIA_HEADER)
+}
+
+/// A query with the secret of a token, if one is given, as the request's bearer token, and the header lines `more`.
+fn query_with(
+    node: &str,
+    bearer: Option<&str>,
+    more: &str,
+    name: &str,
+    argument: &str,
+) -> Result<Value, Problem> {
     let path = format!("/api/v1/queries/{name}{argument}");
     let authorization = authorization(bearer);
-    let request =
-        format!("GET {path} HTTP/1.1\r\nHost: {node}\r\n{authorization}Connection: close\r\n\r\n");
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {node}\r\n{authorization}{more}Connection: close\r\n\r\n"
+    );
     exchange(node, name, &request)
 }
 
@@ -70,8 +98,7 @@ pub(crate) fn command_for_assistant(
     name: &str,
     body: &Value,
 ) -> Result<Value, Problem> {
-    let via = format!("{}: mcp\r\n", jukelet_host::mcp::VIA_HEADER);
-    command_with(node, bearer, &via, name, body)
+    command_with(node, bearer, &via_assistant(), name, body)
 }
 
 /// A command with the secret of a token, if one is given, as the request's bearer token, and the header lines `more`.
@@ -324,6 +351,26 @@ mod tests {
         assert!(head.contains("jukelet-via: mcp\r\n"), "{head}");
         let head = sent(|node| {
             command_or_reason(node, "station.stop-mode", &body).unwrap();
+        });
+        assert!(!head.to_ascii_lowercase().contains("jukelet-via"), "{head}");
+    }
+
+    /// A query sent for an assistant says so, so that the node answers it as an assistant is answered; any other
+    /// query does not.
+    #[test]
+    fn a_query_for_an_assistant_says_so() {
+        let head = sent(|node| {
+            query_for_assistant(
+                node,
+                Some("jukelet-made-up"),
+                "config.get",
+                "?section=screens",
+            )
+            .unwrap();
+        });
+        assert!(head.contains("jukelet-via: mcp\r\n"), "{head}");
+        let head = sent(|node| {
+            query_as(node, Some("jukelet-made-up"), "config.get", "").unwrap();
         });
         assert!(!head.to_ascii_lowercase().contains("jukelet-via"), "{head}");
     }
