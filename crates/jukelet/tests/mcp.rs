@@ -1406,3 +1406,88 @@ fn an_assistant_is_told_when_what_plays_changes() {
     legacy_client.end();
     server.stop();
 }
+
+/// F-MCP-4, F-PRF-3: a client watching an output is told when what a read of it names changes without its playback,
+/// as when the profile whose session plays there stops being one a station offers, with the configuration the node
+/// applies; a read then says `private`.
+#[test]
+fn an_assistant_is_told_when_the_owner_of_a_session_stops_being_offered() {
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Family, home: stories }\n",
+            "  family: { name: Family, home: stories }\n  mia: { name: Mia, home: stories }\n",
+            1,
+        )
+        .replacen(
+            "    default-profile: family\n",
+            "    default-profile: family\n    selectable-profiles: [family, mia]\n",
+            1,
+        );
+    // No station offers Mia once the test says so, the next time the node wakes up.
+    let without = household.replacen("[family, mia]", "[family]", 1);
+    let narrow = Arc::new(AtomicBool::new(false));
+    let asked = narrow.clone();
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        let without = jukelet_host::config::parse(&without, "home.yaml").expect("valid");
+        let tick = move |node: &mut jukelet_host::node::Node| {
+            if asked.swap(false, Ordering::SeqCst) {
+                node.apply(&without, &Simulators).expect("applied");
+            }
+        };
+        Ok((node, Box::new(tick) as jukelet_host::server::Tick))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    // Mia plays, and the station listens as the family again while her session plays on.
+    for (name, body) in [
+        (
+            "station.switch-profile",
+            json!({ "station": "demo", "profile": "mia" }),
+        ),
+        ("surface.press", json!({ "surface": "deck", "key": 0 })),
+        (
+            "station.switch-profile",
+            json!({ "station": "demo", "profile": "family" }),
+        ),
+    ] {
+        assert!(command(&node, name, &body).contains("200"), "{name}");
+    }
+
+    let mut client = Open::start(&node);
+    let read = |client: &mut Open, id: u64| -> Value {
+        client.say(&modern(id, "resources/read", json!({ "uri": tab })));
+        let read = loop {
+            let message = client.next();
+            if message["id"] == id {
+                break message;
+            }
+        };
+        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap()
+    };
+    assert_eq!(read(&mut client, 1)["now"]["owner"], "mia");
+    let listen = json!({ "notifications": { "resourceSubscriptions": [tab] } });
+    client.say(&modern(2, "subscriptions/listen", listen));
+    assert_eq!(
+        client.next()["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    // The stream is followed once something is watched; a moment for it to be subscribed to, and for what it gives
+    // then to be read.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let early = client.within(std::time::Duration::from_millis(500));
+    assert!(early.is_empty(), "{early:?}");
+
+    narrow.store(true, Ordering::SeqCst);
+    let told = client.updated();
+    assert_eq!(told["params"]["uri"], tab, "{told}");
+    assert_eq!(read(&mut client, 3)["now"]["owner"], "private");
+    client.say(
+        &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } })
+            .to_string(),
+    );
+    client.end();
+}

@@ -250,8 +250,8 @@ const KEEP_ALIVE: Duration = Duration::from_secs(25);
 
 /// The answer to a listen whose `acknowledgement` the server made: an event stream with it first, then a notice of
 /// each change of what a read of a resource it watches shows, and a comment every [`KEEP_ALIVE`]. The node's changes
-/// are read as the API's stream reads them; each that may change what an output watched plays is followed by a read
-/// of its resources under every guard of a read, and only a resource whose read shows other than before is told,
+/// are read as the API's stream reads them; each that may change what an output watched plays, or which profiles the
+/// stations offer and so what a read of it names, is followed by a read of its resources under every guard of a read, and only a resource whose read shows other than before is told,
 /// never what changed: a change of a private profile's session that a read shows only as `private` is not told,
 /// beyond its state. The stream ends when the
 /// client closes it, as MCP's cancellation of a listen over HTTP is, and the node ends it with the listen's answer once
@@ -319,6 +319,13 @@ fn listen(
                     Ok(message) => match &message.event {
                         Event::PlaybackChanged { playing } => {
                             read(BTreeSet::from([playing.output.to_string()])).await
+                        }
+                        // Which profiles the stations offer, so whose session a read names, may have changed: with
+                        // another active profile, or with the configuration, which the node applies with this change.
+                        Event::ProfileChanged { .. } => {
+                            let outputs: BTreeSet<String> =
+                                watched.lock().map(|watched| watched.outputs()).unwrap_or_default();
+                            read(outputs).await
                         }
                         _ => continue,
                     },

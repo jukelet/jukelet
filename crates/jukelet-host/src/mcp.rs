@@ -706,6 +706,18 @@ impl Server {
             .unwrap_or_else(|problem| json!({ "refused": problem_text(&problem) }))
     }
 
+    /// The node's stations by their keys, as `node.overview` lists them, so that a transport follows which profiles
+    /// each offers, which a read of what an output plays names by; none where the node does not say.
+    pub fn stations(&mut self) -> Vec<String> {
+        let overview = (self.ask)(&Asked::Query("node.overview".into(), String::new()));
+        (overview.ok().as_ref())
+            .and_then(|overview| overview["stations"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|station| station.as_str().map(str::to_owned))
+            .collect()
+    }
+
     /// `resources/subscribe` and `resources/unsubscribe` of the revisions with `initialize`: what an output plays is
     /// watched, or no longer, and its change told with `notifications/resources/updated`.
     fn subscribe(
