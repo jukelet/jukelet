@@ -7,8 +7,9 @@
 //! of the household's:
 //!
 //! - a text value of a header of an HTTP request (`http-requests.<key>.headers.<name>`), where credentials go;
-//! - every value of a member whose name says it holds a password, a token, a secret, a credential or a private or API
-//!   key, as a plugin's `password` or `client-secret`, unless it is a map that names a secret;
+//! - every value of a member of a plugin's settings whose name says it holds a password, a token, a secret, a
+//!   credential or a private or API key, as `password` or `client-secret`, unless it is a map that names a secret.
+//!   The keys of the household's own maps, as an item `secret-garden`, are names and are not read so;
 //! - of every address in a text, what the node's log leaves out of it ([`jukelet_plugin_api::log::text`]): the name
 //!   and password before its host, its query and fragment, and a segment of its path that looks like a token;
 //! - a text that is the key of a profile the caller may not be told of, which reads `private`, as a device shows it.
@@ -69,10 +70,21 @@ pub fn withhold(
     }
 }
 
+/// Whether `path` leads to the free-form settings of a plugin's instance, or into them: the only maps whose members
+/// a plugin names, and where it may take a password as plain text.
+fn settings(path: &[String]) -> bool {
+    let path: Vec<&str> = path.iter().map(String::as_str).collect();
+    matches!(
+        path.as_slice(),
+        ["sources" | "outputs" | "integrations", _, "settings", ..]
+            | ["stations", _, "surfaces", _, "settings", ..]
+    )
+}
+
 /// What a value is within, as far as the rules need it.
 #[derive(Debug, Clone, Default)]
 struct Within {
-    /// Under a member named as what grants access.
+    /// Under a member of a plugin's settings named as what grants access.
     secret: bool,
     /// The path of the outermost list it is in: a list is one value to `config.change` and to the origins, so what
     /// is withheld in it is said of the list.
@@ -101,9 +113,10 @@ impl Walk<'_> {
             if requests == "http-requests" && headers == "headers");
         match value {
             Value::Object(map) => {
+                let in_settings = settings(&self.path);
                 for (key, value) in map.iter_mut() {
                     let below = Within {
-                        secret: within.secret || credential(key),
+                        secret: within.secret || (in_settings && credential(key)),
                         list: within.list.clone(),
                     };
                     self.path.push(key.clone());
@@ -248,6 +261,28 @@ mod tests {
             json!(["sam", PRIVATE, PRIVATE])
         );
         assert_eq!(paths, ["stations.hall.selectable-profiles"]);
+    }
+
+    /// The keys the household gives its entities are names: a credential's name is read only in a plugin's settings.
+    #[test]
+    fn a_key_of_the_household_is_a_name_and_no_credential() {
+        let document = json!({
+            "items": { "secret-garden": { "source": "radio", "path": "garden" } },
+            "http-requests": { "refresh-token": { "method": "POST", "url": "https://hub.example/refresh" } },
+            "screens": { "passwords": { "name": "Passwords", "placements": {} } },
+        });
+        let (shown, paths) = withheld(document.clone(), &[]);
+        assert_eq!(shown, document);
+        assert!(paths.is_empty(), "{paths:?}");
+        let (shown, paths) = withheld(
+            json!({ "stations": { "hall": { "surfaces": [{ "plugin": "made-up", "settings": { "token": "made-up" } }] } } }),
+            &[],
+        );
+        assert_eq!(
+            shown["stations"]["hall"]["surfaces"][0]["settings"]["token"],
+            SECRET
+        );
+        assert_eq!(paths, ["stations.hall.surfaces"]);
     }
 
     #[test]
