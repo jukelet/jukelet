@@ -262,18 +262,21 @@ as a rule written for it or a screen only it has, is listed under the key the ho
 read `private` in it. No edit made for a caller, by `config.change`, `config.undo`, `config.revert` or `config.restore`,
 changes what is withheld from it so: one that would change or take away a value shown as `private`, or the element of a
 list that holds one, is refused as such (`withheld`); the other elements of that list may be added, changed, moved and
-taken away. A `private` written back where the caller was shown it keeps the key it stands for, and an element written
-back as it was shown keeps what it stands for wherever it now stands. Where a value is written, a document whose name
-names such a profile, as words of its path within the folder of the household's documents (of its whole path for a
-document elsewhere, as a pack's, or where the folder is not known), without the extension, its runs of letters and
-digits in any case, reads `[withheld]`; the folders the household's documents lie in are not read so. A key the
-household chose that names someone, as a rule or a screen called after them, is shown as written. It leaves out what can
-grant access (a header's text, a value in a plugin's settings under a member named as a password, a token, a secret or a
-key, and what the log leaves out of an address) and lists each such value in `withheld`, a list as a whole; its
-`revision` changes with every change of the documents it is merged from, a person's edit of a file too. Asked for an
-assistant, with `jukelet-via: mcp`, it counts a profile that no station offers as one the caller may not be told of,
-also where the caller may see every profile or is shown no section of the profiles, and says so in
-`judged-for-assistant`.
+taken away. A value such a step writes anew that names a profile the caller may not be told of is refused as one that
+names no profile, word for word (`invalid-configuration`), so that what a caller may write tells it nothing of which
+such profiles there are. While the documents cannot be read as written, such a step for a caller from whom something may
+be withheld is refused (`unreadable-configuration`) without saying what they say. A `private` written back where the
+caller was shown it keeps the key it stands for, and an element written back as it was shown keeps what it stands for
+wherever it now stands. Where a value is written, a document whose name names such a profile, as words of its path
+within the folder of the household's documents (of its whole path for a document elsewhere, as a pack's, or where the
+folder is not known), without the extension, its runs of letters and digits in any case, reads `[withheld]`; the folders
+the household's documents lie in are not read so. A key the household chose that names someone, as a rule or a screen
+called after them, is shown as written. It leaves out what can grant access (a header's text, a value in a plugin's
+settings under a member named as a password, a token, a secret or a key, and what the log leaves out of an address) and
+lists each such value in `withheld`, a list as a whole; its `revision` changes with every change of the documents it is
+merged from, a person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no
+station offers as one the caller may not be told of, also where the caller may see every profile or is shown no section
+of the profiles, and says so in `judged-for-assistant`.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.

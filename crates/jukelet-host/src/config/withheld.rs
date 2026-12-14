@@ -402,6 +402,56 @@ impl Withholding {
         edits
     }
 
+    /// The values a step that takes the documents from `before` to `after` writes anew that name a profile the caller
+    /// may not be told of, by their paths, each with that profile's key: where a value is not as it was, and within a
+    /// list, an element that the list had not before, wherever it stood. A caller that writes such a key is answered as
+    /// for a key no profile has, so that what it may write tells it nothing of which hidden profiles there are.
+    pub fn written(
+        &self,
+        before: &Map<String, Value>,
+        after: &Map<String, Value>,
+    ) -> Vec<(Vec<String>, String)> {
+        let told = |key: &str| !self.hidden.contains(key);
+        let secrets = withheld_values(after, &|_| true);
+        let mut written = Vec::new();
+        for path in withheld_values(after, &told) {
+            if secrets.contains(&path) {
+                continue;
+            }
+            let Some(key) = at(after, &path).and_then(Value::as_str) else {
+                continue;
+            };
+            if !self.hidden.contains(key) {
+                continue;
+            }
+            let new = match outermost_list(after, &path) {
+                Some((list, index)) => {
+                    let element = |document: &Map<String, Value>, index: usize| {
+                        at(document, &list)
+                            .and_then(Value::as_array)
+                            .and_then(|values| values.get(index))
+                            .cloned()
+                    };
+                    let mine = element(after, index);
+                    let count = |document: &Map<String, Value>| {
+                        (at(document, &list)
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten())
+                        .filter(|value| Some(*value) == mine.as_ref())
+                        .count()
+                    };
+                    count(after) > count(before)
+                }
+                None => at(before, &path) != at(after, &path),
+            };
+            if new {
+                written.push((path, key.to_owned()));
+            }
+        }
+        written
+    }
+
     /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was: each
     /// value that reads `private`, with where it is written, and each element of a list that holds such a value,
     /// wherever it stands in its list. Refused otherwise, as a value that holds something the caller is not shown.
@@ -460,6 +510,57 @@ impl Withholding {
         }
         Ok(())
     }
+}
+
+/// The edits that put `swapped`'s key in place of each value of `written` ([`Withholding::written`]) in `after`: a
+/// value by its path, and a list as a whole, as an edit takes a list.
+pub fn swapping(
+    after: &Map<String, Value>,
+    written: &[(Vec<String>, String)],
+    swapped: &dyn Fn(&str) -> String,
+) -> Vec<Edit> {
+    let mut lists: Vec<(Vec<String>, Value)> = Vec::new();
+    let mut edits = Vec::new();
+    for (path, key) in written {
+        match outermost_list(after, path) {
+            Some((list, _)) => {
+                let at_list = match lists.iter().position(|(known, _)| *known == list) {
+                    Some(index) => index,
+                    None => {
+                        let value = at(after, &list).cloned().unwrap_or(Value::Null);
+                        lists.push((list.clone(), value));
+                        lists.len() - 1
+                    }
+                };
+                if let Some(value) = at_mut(&mut lists[at_list].1, &path[list.len()..]) {
+                    *value = Value::String(swapped(key));
+                }
+            }
+            None => edits.push(Edit::Set {
+                path: path.clone(),
+                value: Value::String(swapped(key)),
+            }),
+        }
+    }
+    edits.extend(
+        lists
+            .into_iter()
+            .map(|(path, value)| Edit::Set { path, value }),
+    );
+    edits
+}
+
+/// The value at `path` within `value`; a list's element by its index.
+fn at_mut<'a>(value: &'a mut Value, path: &[String]) -> Option<&'a mut Value> {
+    let mut value = value;
+    for key in path {
+        value = match value {
+            Value::Object(map) => map.get_mut(key)?,
+            Value::Array(values) => values.get_mut(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(value)
 }
 
 /// The refusal of a step that would change or take away a value the caller is shown as `private`, or the element of a
