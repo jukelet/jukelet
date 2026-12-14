@@ -1,0 +1,111 @@
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import Confirmations from "./Confirmations.svelte";
+
+type Answer = [number, unknown];
+
+/** A node that answers each operation with what `answers` has for it, the last answer again once the others are used. */
+function node(answers: Record<string, Answer[]>) {
+  const fetch = vi.fn(async (address: string, _request?: RequestInit) => {
+    const name = address.replace(/^\/api\/v1\/(queries|commands)\//, "").replace(/\?.*$/, "");
+    const queue = answers[name] ?? [[200, null]];
+    const [status, body] = (queue.length > 1 ? queue.shift() : queue[0])!;
+    return new Response(JSON.stringify(body), { status });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const sent = (fetch: ReturnType<typeof node>, name: string): unknown[] =>
+  fetch.mock.calls
+    .filter(([address]) => address === `/api/v1/commands/${name}`)
+    .map(([, request]) => JSON.parse(String((request as RequestInit).body)));
+
+const confirmation = (id: string, operation: string, args: unknown, state = "pending", more = {}) => ({
+  id,
+  operation,
+  arguments: args,
+  user: "ada",
+  token: "assistant",
+  asked: "2026-12-14T18:00:00Z",
+  expires: "2026-12-14T18:15:00Z",
+  state,
+  ...more,
+});
+
+const mode = confirmation("0a1b2c3d4e5f6071", "station.start-mode", { station: "kitchen", mode: "evening" });
+const reset = confirmation("8091a2b3c4d5e6f7", "counters.reset", { profile: "mia", counter: "stories" });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("what waits for a person to confirm it", () => {
+  it("says what each call would do, and approves one exactly by its identifier", async () => {
+    const fetch = node({
+      "confirmation.list": [
+        [200, { confirmations: [mode, reset] }],
+        [200, { confirmations: [{ ...mode, state: "done", "decided-by": "ada" }, reset] }],
+      ],
+      "confirmation.approve": [[200, { ...mode, state: "done", "decided-by": "ada" }]],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    expect(within(waiting).getByText("Start the mode “evening” on kitchen")).toBeTruthy();
+    expect(
+      within(waiting).getByText("Reset today's count of “stories” for mia, so the limit allows more"),
+    ).toBeTruthy();
+    expect(within(waiting).getAllByText(/Asked by ada's program “assistant”/)).toHaveLength(2);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Approve: Start the mode “evening” on kitchen" }));
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Start the mode “evening” on kitchen: approved by ada, and done.",
+    );
+    expect(sent(fetch, "confirmation.approve")).toEqual([{ id: "0a1b2c3d4e5f6071" }]);
+    expect(sent(fetch, "confirmation.deny")).toEqual([]);
+    const lately = await screen.findByRole("list", { name: "Lately" });
+    expect(within(lately).getByText(/Approved by ada, and done/)).toBeTruthy();
+  });
+
+  it("denies one, and says why the node refused an answer", async () => {
+    const fetch = node({
+      "confirmation.list": [[200, { confirmations: [reset] }]],
+      "confirmation.deny": [
+        [409, { kind: "conflict", message: "the confirmation no longer waits", reason: "not-pending" }],
+      ],
+    });
+    render(Confirmations);
+    await fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Deny: Reset today's count of “stories” for mia, so the limit allows more",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("the confirmation no longer waits");
+    expect(sent(fetch, "confirmation.deny")).toEqual([{ id: "8091a2b3c4d5e6f7" }]);
+    expect(sent(fetch, "confirmation.approve")).toEqual([]);
+  });
+
+  it("says when nothing waits, and what became of those that ended", async () => {
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("1111111111111111", "station.stop-mode", { station: "kitchen" }, "expired"),
+              confirmation("2222222222222222", "token.make", { name: "more", scopes: ["read"] }, "failed", {
+                "decided-by": "ada",
+                error: { kind: "permission", message: "the token was revoked", reason: "token-not-valid" },
+              }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
+    const lately = screen.getByRole("list", { name: "Lately" });
+    expect(within(lately).getByText("End the mode on kitchen")).toBeTruthy();
+    expect(within(lately).getByText(/Nobody answered in time, so it was not done/)).toBeTruthy();
+    expect(within(lately).getByText(/Approved by ada, but not done: the token was revoked/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull();
+  });
+});

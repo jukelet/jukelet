@@ -44,12 +44,13 @@ describe("what the page shows to whom", () => {
 });
 
 describe("the views of an administrator", () => {
-  it("offers the accounts and the people to an administrator, and neither to a member", async () => {
+  it("offers the accounts and the people to an administrator, and neither to a member; what to confirm to both", async () => {
     nodeWith(administrator, { "node.overview": overview });
     const { unmount } = render(App);
     const views = await screen.findByRole("navigation", { name: "Views" });
     expect(Array.from(views.querySelectorAll("a")).map((link) => link.textContent?.trim())).toEqual([
       "Jukebox",
+      "To confirm",
       "Accounts",
       "People",
     ]);
@@ -60,6 +61,7 @@ describe("the views of an administrator", () => {
     const theirs = await screen.findByRole("navigation", { name: "Views" });
     expect(Array.from(theirs.querySelectorAll("a")).map((link) => link.textContent?.trim())).toEqual([
       "Jukebox",
+      "To confirm",
       "Your password",
     ]);
   });

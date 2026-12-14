@@ -1,0 +1,265 @@
+<script lang="ts">
+  // What an assistant or another program with a token asked for, and that waits for a person: each in the household's
+  // words, with exactly what was sent, to approve or deny. Nothing of it is done until someone approves it here; what
+  // nobody answers ends by itself. The list is read again every few seconds, so that a new request shows up while the
+  // page is open, and below it are those answered or ended lately.
+  import { onMount } from "svelte";
+  import * as api from "./api";
+
+  /** How often the list is read again, in milliseconds. */
+  const EVERY = 5000;
+
+  let all: api.Confirmation[] = $state([]);
+  let read = $state(false);
+  let problem: string | undefined = $state();
+  let said: string | undefined = $state();
+  // The confirmation being answered, so that its buttons are not pressed twice.
+  let answering: string | undefined = $state();
+
+  const pending = $derived(all.filter((each) => each.state === "pending"));
+  const answered = $derived(all.filter((each) => each.state !== "pending").reverse());
+
+  const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+  function refresh(): void {
+    api.confirmations().then(
+      (found) => {
+        all = found;
+        read = true;
+      },
+      (error: unknown) => (problem = message(error)),
+    );
+  }
+
+  onMount(() => {
+    refresh();
+    const timer = setInterval(refresh, EVERY);
+    return () => clearInterval(timer);
+  });
+
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+
+  /** What a call would do, in the household's words. */
+  function described(confirmation: api.Confirmation): string {
+    const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
+    const field = (name: string): string => text(given[name]) ?? "?";
+    switch (confirmation.operation) {
+      case "station.start-mode": {
+        const until = text(given.until);
+        const lasting = text(given.for);
+        const end = until ? ` until ${until}` : lasting ? ` for ${lasting}` : "";
+        return `Start the mode “${field("mode")}” on ${field("station")}${end}`;
+      }
+      case "station.stop-mode":
+        return `End the mode on ${field("station")}`;
+      case "counters.reset":
+        return `Reset today's count of “${field("counter")}” for ${field("profile")}, so the limit allows more`;
+      case "surface.press":
+        return `Press key ${field("key")} of ${field("surface")}, which starts or ends a mode`;
+      case "scene.run":
+        return `Run the scene “${field("scene")}” on ${field("station")}`;
+      case "history.delete":
+        return `Delete what ${field("profile")} listened to`;
+      case "token.make":
+        return `Make a new token “${field("name")}” for ${confirmation.user}`;
+      case "token.revoke":
+        return `Revoke the token “${field("name")}”`;
+      case "user.remove":
+        return `Remove ${field("name")}, who will no longer sign in`;
+      case "user.set-role":
+        return `Make ${field("name")} ${field("role")}`;
+      case "account.sign-out":
+        return `Sign the account “${field("account")}” of ${field("source")} out`;
+      case "plugin.restart":
+        return `Start ${field("name")} anew`;
+      case "node.clear-state-replaced":
+        return "Forget that the jukebox replaced its damaged memory";
+      case "config.change":
+      case "config.undo":
+      case "config.revert":
+      case "config.restore":
+        return "Change the household's settings: rules, limits, modes, scenes or profiles";
+      case "config.history-delete":
+        return "Delete the history of the household's settings";
+      default:
+        return `Make “${confirmation.operation}”`;
+    }
+  }
+
+  const who = (confirmation: api.Confirmation): string =>
+    `Asked by ${confirmation.user}'s program “${confirmation.token}”`;
+
+  const time = (at: string): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  const outcome = (confirmation: api.Confirmation): string => {
+    const by = confirmation["decided-by"] ? ` by ${confirmation["decided-by"]}` : "";
+    switch (confirmation.state) {
+      case "done":
+        return `Approved${by}, and done`;
+      case "approved":
+        return `Approved${by}, being done`;
+      case "failed":
+        return `Approved${by}, but not done: ${confirmation.error?.message ?? "the jukebox refused it"}`;
+      case "denied":
+        return `Denied${by}`;
+      case "expired":
+        return "Nobody answered in time, so it was not done";
+      default:
+        return "Waits";
+    }
+  };
+
+  function answer(confirmation: api.Confirmation, yes: boolean): void {
+    answering = confirmation.id;
+    problem = said = undefined;
+    const what = described(confirmation);
+    (yes ? api.approve(confirmation.id) : api.deny(confirmation.id)).then(
+      (now) => {
+        answering = undefined;
+        said = `${what}: ${outcome(now).toLowerCase()}.`;
+        refresh();
+      },
+      (error: unknown) => {
+        answering = undefined;
+        problem = message(error);
+        refresh();
+      },
+    );
+  }
+</script>
+
+<section aria-labelledby="confirm-title">
+  <h2 id="confirm-title">To confirm</h2>
+  <p class="muted">
+    An assistant or another program asks here for what a person decides: starting or ending a mode, lifting a limit,
+    changing who may do what. Nothing is done until you approve it, and what nobody answers within 15 minutes is
+    dropped.
+  </p>
+
+  {#if problem}
+    <p class="problem" role="alert">{problem}</p>
+  {/if}
+  {#if said}
+    <p class="said" role="status">{said}</p>
+  {/if}
+
+  {#if read && pending.length === 0}
+    <p class="panel muted">Nothing waits for you.</p>
+  {:else if pending.length > 0}
+    <ul class="panel" aria-label="Waiting">
+      {#each pending as confirmation (confirmation.id)}
+        <li>
+          <p class="what">{described(confirmation)}</p>
+          <p class="muted small">{who(confirmation)}, waits until {time(confirmation.expires)}</p>
+          <details>
+            <summary class="small">Exactly what was asked</summary>
+            <pre>{confirmation.operation} {JSON.stringify(confirmation.arguments, null, 2)}</pre>
+          </details>
+          <div class="answers">
+            <button
+              type="button"
+              disabled={answering === confirmation.id}
+              onclick={() => answer(confirmation, true)}
+              aria-label={`Approve: ${described(confirmation)}`}>Approve</button
+            >
+            <button
+              type="button"
+              disabled={answering === confirmation.id}
+              onclick={() => answer(confirmation, false)}
+              aria-label={`Deny: ${described(confirmation)}`}>Deny</button
+            >
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if answered.length > 0}
+    <h3>Lately</h3>
+    <ul class="panel" aria-label="Lately">
+      {#each answered as confirmation (confirmation.id)}
+        <li>
+          <p class="what">{described(confirmation)}</p>
+          <p class="muted small">{who(confirmation)}. {outcome(confirmation)}.</p>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+<style>
+  h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.25rem;
+  }
+
+  h3 {
+    margin: 1.25rem 0 0;
+    font-size: 1.05rem;
+  }
+
+  .panel {
+    margin: 1rem 0 0;
+    padding: 1rem;
+    background: var(--surface);
+    border-radius: 0.6rem;
+  }
+
+  ul {
+    list-style: none;
+  }
+
+  li + li {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--background);
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .what {
+    font-weight: 600;
+  }
+
+  details {
+    margin: 0.4rem 0 0;
+  }
+
+  pre {
+    margin: 0.4rem 0 0;
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .answers {
+    display: flex;
+    gap: 0.75rem;
+    margin: 0.6rem 0 0;
+  }
+
+  button {
+    font: inherit;
+    padding: 0.3rem 0.9rem;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .small {
+    font-size: 0.85rem;
+  }
+
+  .problem {
+    margin: 0.75rem 0 0;
+    font-weight: 600;
+  }
+
+  .said {
+    margin: 0.75rem 0 0;
+  }
+</style>
