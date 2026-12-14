@@ -1074,7 +1074,7 @@
             "type": "array"
           },
           "revision": {
-            "description": "What the documents of every layer are now, as a digest of their names and texts: it changes with every change\nof what `configuration` is merged from, a person's edit of a file, a pack put in place and a release's defaults\ntoo, so a client that kept it knows whether what it shows is stale.",
+            "description": "What the documents of every layer are now, as a digest of their names and texts under a key of the node's\nown: it changes with every change of what `configuration` is merged from, a person's edit of a file, a pack put\nin place and a release's defaults too, so a client that kept it knows whether what it shows is stale. It\nchanges too with a part the caller is not shown, and when the node starts again; it tells nothing of the\ndocuments' text.",
             "type": "string"
           },
           "step": {
