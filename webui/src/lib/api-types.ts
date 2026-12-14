@@ -4197,8 +4197,9 @@ export interface components {
          *     it: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller
          *     may view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A
          *     placement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not
-         *     hidden for it, and none of those profiles pressed it on a date given; a placement that only a profile not counted
-         *     sees is not listed. A placement added during the period, and one of a profile whose statistics were switched on
+         *     hidden for it, and none of those profiles pressed it on a date given. A placement that a profile not counted sees is
+         *     not listed, as nothing says whether that profile pressed it: the answer counts those a profile counted sees too
+         *     (`seen-not-counted`), so that a dashboard can say why they are missing. A placement added during the period, and one of a profile whose statistics were switched on
          *     during it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet
          *     counted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day
          *     names, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a
@@ -4242,6 +4243,12 @@ export interface components {
             profile?: string | null;
             /** @description The profiles whose presses are counted, in the order of their keys. */
             profiles: string[];
+            /**
+             * Format: uint64
+             * @description How many placements that a profile counted sees are not listed because a profile named in `not-counted` sees
+             *     them too; missing where there are none.
+             */
+            "seen-not-counted"?: number | null;
             /**
              * Format: uint64
              * @description How many days of the profiles counted the node could not read the totals of; missing where it read every one.

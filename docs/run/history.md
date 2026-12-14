@@ -102,9 +102,9 @@ in periods as for the listening: `statistics.blocked` gives the presses rules re
 the locked switching; `statistics.limits` how far each counter got on each day, with its limit, of which today has
 none yet. `statistics.unused` lists the tiles that no profile pressed in up to 31 days. It counts one profile, or every
 profile the caller may see whose statistics are counted, and names them, and the profiles it may see whose statistics
-are not counted apart: a tile only those see is not listed. A tile a profile hides, or on a screen not attached to it,
-counts as unseen by that profile. The panel's editor can then remove a tile; `screen.users` says which profiles use its
-screen. Each answer says whether the profile's statistics are counted now; what it did while they were off was not
+are not counted apart: a tile any of those see is not listed, as they may press it every day, and the answer counts
+such tiles. A tile a profile hides, or on a screen not attached to it, counts as unseen by that profile. The panel's
+editor can then remove a tile; `screen.users` says which profiles use its screen. Each answer says whether the profile's statistics are counted now; what it did while they were off was not
 counted, so a tile added during the period, or a profile whose statistics were switched on during it, can look unused.
 
 ## How long it is kept
