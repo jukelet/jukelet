@@ -1988,8 +1988,8 @@ export interface components {
             /** Format: uint64 */
             column?: number | null;
             /**
-             * @description The document: a file's path on the node; `[withheld]` where the path has the key of a profile the caller may
-             *     not be told of in it, and then without `line` and `column`.
+             * @description The document: a file's path on the node; `[withheld]` where the words of the path, between `/`, `.`, `-` and
+             *     `_`, name a profile the caller may not be told of, and then without `line` and `column`.
              */
             document: string;
             /** @description The layer: `defaults`, `packs` or `files`. */
