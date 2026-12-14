@@ -475,6 +475,14 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             if names_unoffered {
                 answer["patch"] = json!("");
                 answer["patch-withheld"] = json!(true);
+                // Which of the edits name such a profile, by a tile that names it, is the node's to know: all of
+                // them are withheld, and counted, as the node withholds those it knows of.
+                let shown = (answer.get("edits").and_then(Value::as_array)).map_or(0, Vec::len);
+                let withheld = (answer.get("edits-withheld").and_then(Value::as_u64)).unwrap_or(0);
+                answer["edits"] = json!([]);
+                if shown > 0 || withheld > 0 {
+                    answer["edits-withheld"] = json!(withheld + shown as u64);
+                }
                 if let Some(object) = answer.as_object_mut() {
                     object.remove("profiles");
                 }
@@ -899,6 +907,15 @@ mod tests {
         assert_eq!(
             after(Rule::Edits, offered_only.clone(), &offered()),
             Ok(offered_only)
+        );
+        // The edits go with the patch, counted with those the node withheld: a renumbering names a tile by its key.
+        let renumbered = json!({ "key": "radio", "made": true,
+            "edits": [{ "set": { "path": ["screens", "home", "placements", "papa", "order"], "value": 20 } }],
+            "edits-withheld": 1, "patch": "", "patch-withheld": true, "profiles": ["dad"] });
+        assert_eq!(
+            after(Rule::Edits, renumbered, &offered()).unwrap(),
+            json!({ "key": "radio", "made": true, "edits": [], "edits-withheld": 2, "patch": "",
+                "patch-withheld": true })
         );
     }
 

@@ -2723,8 +2723,18 @@ export interface components {
          *     `tile.*` and `behaviour.set` and `behaviour.clear`.
          */
         Edited: {
-            /** @description The edits of the household's documents the command is made of, as `config.change` takes them. */
+            /**
+             * @description The edits of the household's documents the command is made of, as `config.change` takes them, but for those
+             *     that name a profile the caller may not be told of, or a tile that names one, which `screen.get` shows as
+             *     `private`: those are left out, and counted in `edits-withheld`.
+             */
             edits: components["schemas"]["Edit"][];
+            /**
+             * Format: uint32
+             * @description How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told
+             *     of or a tile that names one. The change is made all the same.
+             */
+            "edits-withheld"?: number;
             /**
              * @description The key of what the command made or changed: the screen's, the tile's or the behaviour's. A tile's key made
              *     from its label is said here.
