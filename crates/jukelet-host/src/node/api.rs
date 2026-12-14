@@ -1069,10 +1069,13 @@ impl Node {
             .unwrap_or_default();
         let running_private = self.private_for(caller);
         let private = |profile: &str| running_private(profile) || written_private.contains(profile);
-        let profiles: Vec<String> = (current.configuration.get("profiles"))
+        // The profiles the documents have, and those the node runs: one a file no longer has may still be named by a
+        // rule there.
+        let mut profiles: BTreeSet<String> = (current.configuration.get("profiles"))
             .and_then(serde_json::Value::as_object)
             .map(|profiles| profiles.keys().cloned().collect())
             .unwrap_or_default();
+        profiles.extend(self.config().profiles.keys().map(ToString::to_string));
         let hidden: BTreeSet<String> = (profiles.iter())
             // A key that is no profile's key, as in documents not valid yet, is told only to a caller that sees every
             // profile.
