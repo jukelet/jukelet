@@ -1242,15 +1242,17 @@ pub fn set_behaviour(
     behaviour: &str,
     place: &BehaviourPlace,
     value: &Value,
+    context: &Context,
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
+    // A map is put over what the defaults or a pack say there with the marker on each key of theirs it lacks, so that
+    // nothing of theirs is merged into it (D594).
+    let keys: Vec<&str> = path.iter().map(String::as_str).collect();
+    let value = replacing(under(context.below, &keys), value.clone());
     Ok(Compiled {
         cleanup: Vec::new(),
         key: behaviour.to_owned(),
-        edits: vec![Edit::Set {
-            path,
-            value: value.clone(),
-        }],
+        edits: vec![Edit::Set { path, value }],
     })
 }
 
@@ -1490,6 +1492,46 @@ mod tests {
         };
         let refused = first_variants("s", screen, &context).unwrap_err();
         assert_eq!(refused.reason.as_deref(), Some("no-grid"));
+    }
+
+    /// A behaviour's map set where the defaults or a pack have one is put over theirs with the marker on each key of
+    /// theirs it lacks, so that nothing of theirs is merged into it (D594).
+    #[test]
+    fn a_behaviour_set_replaces_what_is_below_it() {
+        let below = json!({ "screens": { "music": { "behaviours": {
+            "x.press": { "action": "profile.switch", "with": { "profile": "leo" } } } } } });
+        let below = below.as_object().unwrap().clone();
+        let item = |_: ItemId| None;
+        let no_slot = |_: &str, _: Grid, _: Position| false;
+        let context = Context {
+            item: &item,
+            slot_takes: &no_slot,
+            below: &below,
+            grids: &[],
+        };
+        let place = BehaviourPlace {
+            profile: None,
+            item_type: None,
+            screen: Some("music".parse().unwrap()),
+            tile: None,
+            item: None,
+        };
+        let compiled = set_behaviour(
+            "x.press",
+            &place,
+            &json!({ "action": "nav.back" }),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(
+            compiled.edits,
+            [Edit::Set {
+                path: ["screens", "music", "behaviours", "x.press"]
+                    .map(String::from)
+                    .to_vec(),
+                value: json!({ "action": "nav.back", "with": { REMOVE: true } }),
+            }]
+        );
     }
 
     fn place(

@@ -376,8 +376,13 @@ impl Node {
         caller: &Caller,
         command: &SetBehaviour,
     ) -> Result<Edited, Error> {
-        self.edit::<SetBehaviour>(caller, command, asked!(command), |_, _| {
-            commands::set_behaviour(&command.behaviour, &command.place(), &command.value)
+        self.edit::<SetBehaviour>(caller, command, asked!(command), |_, context| {
+            commands::set_behaviour(
+                &command.behaviour,
+                &command.place(),
+                &command.value,
+                context,
+            )
         })
     }
 
@@ -459,7 +464,7 @@ fn compile_named(
         ShowTile::NAME => commands::show_tile(written, &read(arguments)?),
         SetBehaviour::NAME => {
             let set: SetBehaviour = read(arguments)?;
-            commands::set_behaviour(&set.behaviour, &set.place(), &set.value)
+            commands::set_behaviour(&set.behaviour, &set.place(), &set.value, context)
         }
         ClearBehaviour::NAME => {
             let clear: ClearBehaviour = read(arguments)?;
