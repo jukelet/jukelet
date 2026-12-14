@@ -269,8 +269,11 @@ impl Counters {
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in old {
+                // Only a date before this one ended: the counts of a later one, as after a clock that went back, are
+                // dropped and go to no statistics (ADR 0033).
                 if let Some(kept) = self.kept.get(&key)
                     && kept.count > 0
+                    && kept.date < date.days()
                 {
                     self.ended.push(Ended {
                         profile: key.0.clone(),
