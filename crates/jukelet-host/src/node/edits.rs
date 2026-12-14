@@ -126,6 +126,7 @@ impl Node {
     fn edit<O: Operation>(
         &mut self,
         caller: &Caller,
+        command: &impl serde::Serialize,
         asked: Asked,
         compile: impl FnOnce(&Written, &Context) -> Result<Compiled, Error>,
     ) -> Result<Edited, Error> {
@@ -136,6 +137,19 @@ impl Node {
             checked => checked?,
         }
         let written = self.written()?;
+        // A profile the command names that the caller may not be told of is one there is not, before anything else
+        // of the command is asked: what it would do with it, and what the caller may do with it, would tell of it.
+        let (profiles, hidden) = self.profiles_for(caller, &written.merged);
+        let mut named = BTreeSet::new();
+        profiles_named(
+            &serde_json::to_value(command).unwrap_or_default(),
+            &mut named,
+        );
+        if let Some(profile) =
+            (named.iter()).find(|profile| hidden.contains(*profile) || !profiles.contains(*profile))
+        {
+            return Err(commands::no_such_profile(profile));
+        }
         let item = |item: ItemId| self.known_item(item);
         let slot_takes =
             |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
@@ -171,7 +185,6 @@ impl Node {
         // what it removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the
         // caller may not see.
         crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
-        let (profiles, hidden) = self.profiles_for(caller, &written.merged);
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
@@ -269,7 +282,7 @@ impl Node {
         caller: &Caller,
         command: &CreateScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<CreateScreen>(caller, asked!(command), |written, context| {
+        self.edit::<CreateScreen>(caller, command, asked!(command), |written, context| {
             commands::create_screen(written, command, context)
         })
     }
@@ -280,7 +293,7 @@ impl Node {
         caller: &Caller,
         command: &UpdateScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<UpdateScreen>(caller, asked!(command), |written, context| {
+        self.edit::<UpdateScreen>(caller, command, asked!(command), |written, context| {
             commands::update_screen(written, command, context)
         })
     }
@@ -291,63 +304,63 @@ impl Node {
         caller: &Caller,
         command: &RemoveScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<RemoveScreen>(caller, asked!(command), |written, _| {
+        self.edit::<RemoveScreen>(caller, command, asked!(command), |written, _| {
             commands::remove_screen(written, command)
         })
     }
 
     /// `tile.add`.
     pub fn tile_add(&mut self, caller: &Caller, command: &AddTile) -> Result<Edited, Error> {
-        self.edit::<AddTile>(caller, asked!(command), |written, context| {
+        self.edit::<AddTile>(caller, command, asked!(command), |written, context| {
             commands::add_tile(written, command, context)
         })
     }
 
     /// `tile.update`.
     pub fn tile_update(&mut self, caller: &Caller, command: &UpdateTile) -> Result<Edited, Error> {
-        self.edit::<UpdateTile>(caller, asked!(command), |written, context| {
+        self.edit::<UpdateTile>(caller, command, asked!(command), |written, context| {
             commands::update_tile(written, command, context)
         })
     }
 
     /// `tile.move`.
     pub fn tile_move(&mut self, caller: &Caller, command: &MoveTile) -> Result<Edited, Error> {
-        self.edit::<MoveTile>(caller, asked!(command), |written, context| {
+        self.edit::<MoveTile>(caller, command, asked!(command), |written, context| {
             commands::move_tile(written, command, context)
         })
     }
 
     /// `tile.remove`.
     pub fn tile_remove(&mut self, caller: &Caller, command: &RemoveTile) -> Result<Edited, Error> {
-        self.edit::<RemoveTile>(caller, asked!(command), |written, _| {
+        self.edit::<RemoveTile>(caller, command, asked!(command), |written, _| {
             commands::remove_tile(written, command)
         })
     }
 
     /// `tile.bind`.
     pub fn tile_bind(&mut self, caller: &Caller, command: &BindTile) -> Result<Edited, Error> {
-        self.edit::<BindTile>(caller, asked!(command), |written, _| {
+        self.edit::<BindTile>(caller, command, asked!(command), |written, _| {
             commands::bind_tile(written, command)
         })
     }
 
     /// `tile.unbind`.
     pub fn tile_unbind(&mut self, caller: &Caller, command: &UnbindTile) -> Result<Edited, Error> {
-        self.edit::<UnbindTile>(caller, asked!(command), |written, _| {
+        self.edit::<UnbindTile>(caller, command, asked!(command), |written, _| {
             commands::unbind_tile(written, command)
         })
     }
 
     /// `tile.hide-for`.
     pub fn tile_hide_for(&mut self, caller: &Caller, command: &HideTile) -> Result<Edited, Error> {
-        self.edit::<HideTile>(caller, asked!(command), |written, _| {
+        self.edit::<HideTile>(caller, command, asked!(command), |written, _| {
             commands::hide_tile(written, command)
         })
     }
 
     /// `tile.show-for`.
     pub fn tile_show_for(&mut self, caller: &Caller, command: &ShowTile) -> Result<Edited, Error> {
-        self.edit::<ShowTile>(caller, asked!(command), |written, _| {
+        self.edit::<ShowTile>(caller, command, asked!(command), |written, _| {
             commands::show_tile(written, command)
         })
     }
@@ -358,7 +371,7 @@ impl Node {
         caller: &Caller,
         command: &SetBehaviour,
     ) -> Result<Edited, Error> {
-        self.edit::<SetBehaviour>(caller, asked!(command), |_, _| {
+        self.edit::<SetBehaviour>(caller, command, asked!(command), |_, _| {
             commands::set_behaviour(&command.behaviour, &command.place(), &command.value)
         })
     }
@@ -369,7 +382,7 @@ impl Node {
         caller: &Caller,
         command: &ClearBehaviour,
     ) -> Result<Edited, Error> {
-        self.edit::<ClearBehaviour>(caller, asked!(command), |written, _| {
+        self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, _| {
             commands::clear_behaviour(written, &command.behaviour, &command.place())
         })
     }

@@ -1066,18 +1066,21 @@ pub fn unbind_tile(written: &Written, command: &UnbindTile) -> Result<Compiled, 
     })
 }
 
+/// The refusal of a profile there is not, and of one the caller may not be told of, which is refused the same.
+pub fn no_such_profile(profile: &str) -> Error {
+    refused(
+        "no-such-profile",
+        format!("there is no profile '{profile}'"),
+    )
+}
+
 /// A profile's list of screens as written, or, for a profile without one, the list of every screen of the library,
 /// which it has now.
 fn profile_screens(written: &Written, profile: &str) -> Result<(Vec<Value>, bool), Error> {
     let found = (written.get("profiles").and_then(Value::as_object))
         .and_then(|profiles| profiles.get(profile))
         .and_then(Value::as_object)
-        .ok_or_else(|| {
-            refused(
-                "no-such-profile",
-                format!("there is no profile '{profile}'"),
-            )
-        })?;
+        .ok_or_else(|| no_such_profile(profile))?;
     match found.get("screens").and_then(Value::as_array) {
         Some(list) => Ok((list.clone(), true)),
         None => Ok((
