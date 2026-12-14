@@ -1558,6 +1558,7 @@ dependencies = [
  "jukelet-sdk",
  "rpassword",
  "rusqlite",
+ "serde-saphyr",
  "serde_json",
  "unicode-normalization",
  "ureq",

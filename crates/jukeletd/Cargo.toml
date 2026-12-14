@@ -41,4 +41,6 @@ ureq = { workspace = true }
 [dev-dependencies]
 jukelet-core = { workspace = true }
 jukelet-sdk = { workspace = true }
+# The shipped documents read as the host reads a file of configuration, for the test of the schema a node answers.
+serde-saphyr = { workspace = true }
 rusqlite = { workspace = true }

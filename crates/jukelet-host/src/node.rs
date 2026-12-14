@@ -127,6 +127,12 @@ pub type Settings = serde_json::Map<String, serde_json::Value>;
 /// The linked plugins a program was built with. The node asks for an instance of each plugin its
 /// configuration names; an `Err` says why there is none, in words for the person who wrote the configuration.
 pub trait Plugins {
+    /// The JSON Schema of the settings of each plugin the program has, which the node puts into its answer to
+    /// `config.schema` ([`crate::config::schema::typed`]). A program whose plugins declare none has none, as this
+    /// default says.
+    fn declared_settings(&self) -> Vec<crate::config::schema::Declared> {
+        Vec::new()
+    }
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String>;
     /// The source of the instance `key` of the configuration. A plugin whose service has accounts is told here
     /// which the household names and under which key the instance keeps their sign-ins; any other is made by
@@ -1253,6 +1259,9 @@ pub struct Node {
     replaced_rules: jukelet_core::rules::Rules,
     /// What changes the configuration through the API, if the program gave the node one.
     configuration: Option<Box<dyn Configuration>>,
+    /// The JSON Schema of the configuration that `config.schema` answers: the core's, with the settings of the
+    /// plugins the program has typed.
+    schema: serde_json::Value,
     /// The change of the configuration a caller asked for, while the configuration makes it: written to the audit
     /// trail when the node is first asked to apply it (see [`Node::apply`]).
     tracing: Option<audit::Tracing>,
@@ -1649,6 +1658,7 @@ impl Node {
             queue,
             config: config.clone(),
             configuration: None,
+            schema: crate::config::schema::typed(&plugins.declared_settings()),
             tracing: None,
             sources,
             outputs,

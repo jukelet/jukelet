@@ -1503,15 +1503,15 @@ impl Node {
     }
 
     /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section, with the
-    /// program's version. It is the program's, the same whatever the household's configuration says, and also without
-    /// files of the configuration.
+    /// program's version and the settings of its plugins typed. It is the program's, the same whatever the household's
+    /// configuration says, and also without files of the configuration.
     pub fn config_schema(
         &self,
         caller: &Caller,
         query: &ConfigSchema,
     ) -> Result<serde_json::Value, Error> {
         crate::permissions::check::<ConfigSchema>(caller, None)?;
-        schema::answer(query.section.as_deref()).map_err(|refused| Error {
+        schema::answer_of(&self.schema, query.section.as_deref()).map_err(|refused| Error {
             kind: ErrorKind::Validation,
             message: refused.to_string(),
             reason: Some("no-such-section".into()),

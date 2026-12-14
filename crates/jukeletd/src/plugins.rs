@@ -6,6 +6,7 @@ use jukelet_api::error::Error as Refused;
 use jukelet_api::node::DeviceKind;
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::config::editor::Editor;
+use jukelet_host::config::schema::Declared;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
@@ -879,6 +880,11 @@ impl Plugins for Linked {
         findable()
     }
 
+    /// The schema each linked plugin declares for its settings, the file of its crate.
+    fn declared_settings(&self) -> Vec<Declared> {
+        declared_settings()
+    }
+
     /// The source of an instance ([`Linked::source_maker`]), made in place.
     fn source_of(
         &self,
@@ -1150,6 +1156,62 @@ fn connect_settings(settings: &Settings) -> Result<String, String> {
         .parse::<ConfigKey>()
         .map_err(|_| format!("'source': '{source}' is no key"))?;
     Ok(source)
+}
+
+/// The plugins this program links, by the name a configuration calls them, each with the text of the JSON Schema it
+/// declares for its settings.
+fn settings_schemas() -> Vec<(&'static str, &'static str)> {
+    use jukelet_plugin_simulators::settings as simulators;
+    #[cfg_attr(not(feature = "spotify"), expect(unused_mut))]
+    let mut schemas = vec![
+        ("local-files", jukelet_plugin_local_files::SETTINGS_SCHEMA),
+        ("radio", jukelet_plugin_radio::SETTINGS_SCHEMA),
+        ("podcasts", jukelet_plugin_podcasts::SETTINGS_SCHEMA),
+        ("local-output", jukelet_plugin_local_output::SETTINGS_SCHEMA),
+        (
+            "simulated-output",
+            simulators::SIMULATED_OUTPUT_SETTINGS_SCHEMA,
+        ),
+        ("sonos", jukelet_plugin_sonos::SETTINGS_SCHEMA),
+        (
+            "virtual-surface",
+            simulators::VIRTUAL_SURFACE_SETTINGS_SCHEMA,
+        ),
+        ("streamdeck", jukelet_plugin_streamdeck::SETTINGS_SCHEMA),
+        ("mqtt", jukelet_plugin_mqtt::SETTINGS_SCHEMA),
+        (
+            "simulated-integration",
+            simulators::SIMULATED_INTEGRATION_SETTINGS_SCHEMA,
+        ),
+    ];
+    #[cfg(feature = "spotify")]
+    schemas.extend([
+        (
+            "spotify",
+            jukelet_plugin_spotify::settings::SOURCE_SETTINGS_SCHEMA,
+        ),
+        (
+            "spotify-connect",
+            jukelet_plugin_spotify::settings::CONNECT_SETTINGS_SCHEMA,
+        ),
+    ]);
+    schemas
+}
+
+/// The schemas the linked plugins declare for their settings, read once.
+fn declared_settings() -> Vec<Declared> {
+    static DECLARED: std::sync::OnceLock<Vec<Declared>> = std::sync::OnceLock::new();
+    (DECLARED.get_or_init(|| {
+        (settings_schemas().into_iter())
+            .map(|(plugin, text)| Declared {
+                plugin: plugin.into(),
+                // Each file is generated as JSON, and the plugin's test holds it to what it generates.
+                schema: serde_json::from_str(text)
+                    .expect("a plugin's schema of its settings is JSON"),
+            })
+            .collect()
+    }))
+    .clone()
 }
 
 /// The device of the simulated output, which is all it has.
@@ -1819,6 +1881,242 @@ screens:
         let radio = instance(serde_json::json!({ "plugin": "radio" }));
         plugins.forget_accounts_but_of([(&key, &radio)].into_iter());
         assert_eq!(keys(&plugins), Vec::<String>::new());
+    }
+
+    /// The schema a node of this program answers: the settings of each linked plugin typed under an instance that
+    /// names it, and free-form under another.
+    fn answered() -> serde_json::Value {
+        jukelet_host::config::schema::typed(&Linked::default().declared_settings())
+    }
+
+    /// A document with one instance of each kind: a source, an output, a station's surface and an integration.
+    fn document(kind: &str, plugin: &str, settings: serde_json::Value) -> serde_json::Value {
+        let instance = serde_json::json!({ "plugin": plugin, "settings": settings });
+        match kind {
+            "source" => serde_json::json!({ "schema": 1, "sources": { "a": instance } }),
+            "output" => serde_json::json!({ "schema": 1, "outputs": { "a": instance } }),
+            "surface" => serde_json::json!({
+                "schema": 1,
+                "stations": { "a": { "surfaces": [instance], "output": "a/b", "default-profile": "c" } },
+            }),
+            _ => serde_json::json!({ "schema": 1, "integrations": { "a": instance } }),
+        }
+    }
+
+    /// What the program does with an instance's settings when it makes the instance: refuses them, or makes it.
+    /// Only settings that are refused are made here, as a plugin whose settings are taken looks for its devices; they
+    /// are refused before.
+    fn refused(kind: &str, plugin: &str, settings: &serde_json::Value) -> Result<(), String> {
+        let plugins = Linked::default();
+        let slug: Slug = plugin.parse().unwrap();
+        let serde_json::Value::Object(settings) = settings.clone() else {
+            panic!("settings are a map");
+        };
+        let host = || Box::new(jukelet_sdk::Recorder::new());
+        let made = match kind {
+            "source" => {
+                let written = serde_json::json!({ "plugin": plugin, "settings": settings });
+                let key: ConfigKey = "a".parse().unwrap();
+                let requests = jukelet_host::http::Requests::default();
+                plugins
+                    .source_of(&key, &instance(written), &requests)
+                    .map(drop)
+            }
+            "output" => plugins.output(&slug, &settings, host()).map(drop),
+            "surface" => plugins.surface(&slug, &settings, host()).map(drop),
+            _ => {
+                let asking = Box::new(jukelet_sdk::integration::Asking::new());
+                plugins.integration(&slug, &settings, asking).map(drop)
+            }
+        };
+        match made {
+            Ok(()) => Err(format!("the program made {plugin} of {settings:?}")),
+            Err(reason) => {
+                assert!(!reason.contains("no such"), "{plugin}: {reason}");
+                Ok(())
+            }
+        }
+    }
+
+    /// Every linked plugin's settings are typed in the schema a node answers: settings the plugin takes follow it,
+    /// and a setting misspelt, which the program refuses when it makes the instance, it refuses too. The core's
+    /// schema, which the file holds and `jukelet config schema` prints, takes the misspelt setting.
+    #[test]
+    fn the_schema_a_node_answers_refuses_a_setting_exactly_when_the_plugin_does() {
+        #[cfg_attr(not(feature = "spotify"), expect(unused_mut))]
+        let mut cases = vec![
+            (
+                "source",
+                "local-files",
+                serde_json::json!({ "roots": ["/srv/music"] }),
+                "root",
+            ),
+            (
+                "source",
+                "radio",
+                serde_json::json!({ "directory": false }),
+                "directroy",
+            ),
+            (
+                "source",
+                "podcasts",
+                serde_json::json!({ "feeds": [] }),
+                "every-hour",
+            ),
+            (
+                "output",
+                "local-output",
+                serde_json::json!({ "volume": 25 }),
+                "volum",
+            ),
+            (
+                "output",
+                "simulated-output",
+                serde_json::json!({ "speed": 2 }),
+                "sped",
+            ),
+            (
+                "output",
+                "sonos",
+                serde_json::json!({ "hosts": ["192.0.2.20"] }),
+                "host",
+            ),
+            (
+                "surface",
+                "virtual-surface",
+                serde_json::json!({ "rows": 2, "columns": 3, "size": 96 }),
+                "colour",
+            ),
+            ("surface", "streamdeck", serde_json::json!({}), "brightness"),
+            (
+                "integration",
+                "mqtt",
+                serde_json::json!({ "broker": "mqtt://broker.example" }),
+                "brokers",
+            ),
+            (
+                "integration",
+                "simulated-integration",
+                serde_json::json!({}),
+                "speed",
+            ),
+        ];
+        #[cfg(feature = "spotify")]
+        cases.extend([
+            (
+                "source",
+                "spotify",
+                serde_json::json!({ "client-id": "0123456789abcdef" }),
+                "client-secret",
+            ),
+            (
+                "output",
+                "spotify-connect",
+                serde_json::json!({ "source": "music" }),
+                "sources",
+            ),
+        ]);
+        let declared: Vec<String> = (settings_schemas().into_iter())
+            .map(|(plugin, _)| plugin.to_owned())
+            .collect();
+        let mut tried: Vec<String> = cases
+            .iter()
+            .map(|(_, plugin, ..)| (*plugin).to_owned())
+            .collect();
+        tried.sort();
+        let mut every = declared.clone();
+        every.sort();
+        assert_eq!(tried, every, "a case for every linked plugin");
+
+        let typed = jukelet_sdk::settings::Judge::new(&answered());
+        let core = jukelet_sdk::settings::Judge::new(jukelet_host::config::schema::whole());
+        for (kind, plugin, taken, misspelt) in cases {
+            assert_eq!(
+                typed.judge(&document(kind, plugin, taken.clone())),
+                Ok(()),
+                "{plugin}"
+            );
+            let mut wrong = taken.clone();
+            wrong[misspelt] = serde_json::json!(1);
+            refused(kind, plugin, &wrong).unwrap();
+            assert!(
+                typed.judge(&document(kind, plugin, wrong.clone())).is_err(),
+                "{plugin}: {wrong}"
+            );
+            assert_eq!(
+                core.judge(&document(kind, plugin, wrong)),
+                Ok(()),
+                "{plugin}"
+            );
+        }
+
+        // A plugin the program does not have is the node's to refuse; its settings stay free-form.
+        let unknown = document("source", "cassettes", serde_json::json!({ "anything": 1 }));
+        assert_eq!(typed.judge(&unknown), Ok(()));
+        // Settings a plugin needs are refused when they are not written, as the program refuses them.
+        let bare =
+            serde_json::json!({ "schema": 1, "integrations": { "a": { "plugin": "mqtt" } } });
+        assert!(typed.judge(&bare).is_err());
+        let bare = serde_json::json!({ "schema": 1, "outputs": { "a": { "plugin": "sonos" } } });
+        assert_eq!(typed.judge(&bare), Ok(()));
+    }
+
+    /// The documents the repository ships follow the schema a node answers, but one the migration tool writes for a
+    /// household to finish, whose source `spotify` has no settings yet, which the program refuses too.
+    #[test]
+    fn the_shipped_documents_follow_the_schema_a_node_answers() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let judge = jukelet_sdk::settings::Judge::new(&answered());
+        for (path, follows) in [
+            ("crates/jukelet-host/src/config/defaults.yaml", true),
+            ("crates/jukeletd/src/demo.yaml", true),
+            (
+                "tools/poc-migration/tests/fixtures/expected/household.yaml",
+                true,
+            ),
+            (
+                "tools/poc-migration/tests/fixtures/expected-spotify/household.yaml",
+                cfg!(not(feature = "spotify")),
+            ),
+        ] {
+            let text = std::fs::read_to_string(root.join(path)).unwrap();
+            let options = serde_saphyr::options! { strict_booleans: true };
+            let document: serde_json::Value =
+                serde_saphyr::from_str_with_options(&text, options).unwrap();
+            let judged = judge.judge(&document);
+            match follows {
+                true => assert_eq!(judged, Ok(()), "{path}"),
+                false => {
+                    let said = judged.unwrap_err();
+                    assert!(said.contains("settings"), "{path}: {said}");
+                }
+            }
+        }
+    }
+
+    /// The schema a node answers is the core's with each linked plugin's settings as a definition of its own, and its
+    /// sections refer to nothing outside them.
+    #[test]
+    fn the_settings_of_each_plugin_are_a_definition_of_the_answer() {
+        let answered = answered();
+        for (plugin, text) in settings_schemas() {
+            let declared: serde_json::Value = serde_json::from_str(text).unwrap();
+            let defined = &answered["$defs"][format!("settings.{plugin}")];
+            assert_eq!(defined["title"], declared["title"], "{plugin}");
+        }
+        let password = &answered["$defs"]["settings.mqtt"]["properties"]["password"];
+        assert_eq!(password["writeOnly"], serde_json::json!(true));
+        // The MCP bridge answers at most 100 kB.
+        let size = serde_json::to_string(&answered).unwrap().len();
+        assert!(size < 100_000, "{size}");
+        for section in ["sources", "outputs", "stations", "integrations"] {
+            let schema = jukelet_host::config::schema::section_of(&answered, section).unwrap();
+            jukelet_sdk::settings::Judge::new(&schema);
+            assert!(
+                schema["$defs"].get("SettingsOfPlugins").is_some(),
+                "{section}"
+            );
+        }
     }
 
     /// The settings of the Sonos output are read without making the plugin, which would look for speakers on the
