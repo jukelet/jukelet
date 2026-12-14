@@ -376,8 +376,15 @@ impl Node {
     /// The station that plays on `output`, for a call of playback that acts there as a key of that station would: an
     /// output that is not attached is refused with `no-such-output`, one on which no station plays with `no-station`,
     /// and a token that may not act as the station's active profile with `token-cannot-act`, as its press there is
-    /// (ADR 0023).
-    fn station_called(&self, caller: &Caller, output: &ConfigKey) -> Result<ConfigKey, Error> {
+    /// (ADR 0023). A call that acts on the session the output plays (`on_session`: pause, going on, next and previous)
+    /// acts for its owner, who may no longer be the station's active profile, so a token that may not act as the owner
+    /// is refused it as well. What someone else plays on the output has no owner to act for.
+    fn station_called(
+        &self,
+        caller: &Caller,
+        output: &ConfigKey,
+        on_session: bool,
+    ) -> Result<ConfigKey, Error> {
         if !self.playing.contains_key(output) {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
@@ -403,6 +410,20 @@ impl Node {
         let active = (self.core.active_profile(&station)).map(|profile| profile.key.clone());
         if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
             return Err(crate::permissions::token_cannot_press(&station));
+        }
+        let owner = (self.core.session(output))
+            .filter(|_| on_session)
+            .map(|session| session.owner);
+        if owner.is_some_and(|owner| !crate::permissions::may_play_as(caller, &owner)) {
+            // Not named: it may be a profile the token may not know of.
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: format!(
+                    "the token may not act as the profile whose session plays on the output '{output}', for which \
+                     the call would act"
+                ),
+                reason: Some("token-cannot-act".into()),
+            });
         }
         Ok(station)
     }
@@ -466,7 +487,7 @@ impl Node {
     /// key stands for. A user of the remote is named in the session the play starts.
     pub fn play_item(&mut self, caller: &Caller, play: &Play) -> Result<(), Error> {
         crate::permissions::check::<Play>(caller, None)?;
-        self.station_called(caller, &play.output)?;
+        self.station_called(caller, &play.output, false)?;
         let input = Input::Play {
             output: play.output.clone(),
             item: play.item,
@@ -482,7 +503,7 @@ impl Node {
     /// `playback.pause`: pauses what plays on an output as the key of play and pause of the station on it does.
     pub fn pause_playback(&mut self, caller: &Caller, pause: &Pause) -> Result<(), Error> {
         crate::permissions::check::<Pause>(caller, None)?;
-        self.station_called(caller, &pause.output)?;
+        self.station_called(caller, &pause.output, true)?;
         let input = Input::Pause {
             output: pause.output.clone(),
         };
@@ -500,7 +521,7 @@ impl Node {
     /// does, checked as that key's press is.
     pub fn resume_playback(&mut self, caller: &Caller, resume: &Resume) -> Result<(), Error> {
         crate::permissions::check::<Resume>(caller, None)?;
-        self.station_called(caller, &resume.output)?;
+        self.station_called(caller, &resume.output, true)?;
         let input = Input::Resume {
             output: resume.output.clone(),
             user: caller.user_name().map(str::to_owned),
@@ -538,7 +559,7 @@ impl Node {
         output: &ConfigKey,
         forward: bool,
     ) -> Result<SkipAsked, Error> {
-        self.station_called(caller, output)?;
+        self.station_called(caller, output, true)?;
         let input = Input::Skip {
             output: output.clone(),
             forward,
