@@ -1412,6 +1412,52 @@ fn a_step_that_plays_for_a_hidden_profile_is_kept_as_the_others_change() {
     assert_eq!(written(), before);
 }
 
+/// What is withheld from a caller stays withheld after a step made for it: letting a profile it is told of see a
+/// hidden profile's screen, by taking away that profile's list of screens or adding the screen to it, is refused, and
+/// nothing is written; a change of the list that shows nothing hidden is made.
+#[test]
+fn a_step_does_not_show_what_was_withheld() {
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-stays");
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let files = || {
+        (["home.yaml", "ola.yaml"].map(|name| std::fs::read_to_string(folder.join(name)).unwrap()))
+            .join("\n")
+    };
+    let before = files();
+    let screens = ["profiles", "family", "screens"];
+    for edit in [
+        Edit::Drop {
+            path: screens.map(String::from).to_vec(),
+        },
+        set(&screens, json!(["stories", "ola-audiobooks"])),
+    ] {
+        let error = node
+            .change_configuration(&member, &change(core::slice::from_ref(&edit)))
+            .unwrap_err();
+        assert_eq!(
+            error.reason.as_deref(),
+            Some("withheld"),
+            "{edit:?}: {error:?}"
+        );
+        assert_eq!(files(), before, "{edit:?}");
+    }
+    // A screen of the family's own, added to its list, shows nothing hidden.
+    let bedtime = json!({ "name": "Bedtime", "placements": {} });
+    node.change_configuration(&member, &change(&[set(&["screens", "bedtime"], bedtime)]))
+        .unwrap();
+    node.change_configuration(
+        &member,
+        &change(&[set(&screens, json!(["stories", "bedtime"]))]),
+    )
+    .unwrap();
+    let layers = Layers::read(&folder).unwrap();
+    let written = layers.effective().unwrap().document()["profiles"]["family"]["screens"].clone();
+    assert_eq!(written, json!(["stories", "bedtime"]));
+}
+
 /// That `error` refuses a step as at a key in use, as one that would change what is withheld from its caller is.
 fn assert_taken(error: &jukelet_api::error::Error) {
     assert_eq!(
