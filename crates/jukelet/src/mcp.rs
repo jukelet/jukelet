@@ -123,6 +123,10 @@ pub fn node(address: &str, secret: Option<token::Secret>) -> Ask {
     })
 }
 
+/// Why nothing is offered with a token where the node's `session.status` does not name what the token may call.
+const NOT_SAID: &str = "the node did not say which operations the token may call, as a node older than this program \
+                        does not; update the node, or start this program without a token";
+
 /// Why a tool is not offered with a token that the node does not let call its operation.
 const NOT_BY_TOKEN: &str = "the token this program calls the node with may not call it: its scopes, or its user's \
                             role, leave it out";
@@ -169,9 +173,12 @@ impl Server {
             return Ok(self.tools.clone());
         }
         let status = (self.ask)(&Asked::Query("session.status".into(), String::new()))?;
-        let operations: Vec<&str> = (status["operations"].as_array().into_iter().flatten())
-            .filter_map(Value::as_str)
-            .collect();
+        // A node older than this program does not say it; nothing is then offered, and the assistant is told why
+        // rather than that the token may call nothing.
+        let Some(operations) = status["operations"].as_array() else {
+            return Err(Problem::from(NOT_SAID.to_owned()));
+        };
+        let operations: Vec<&str> = operations.iter().filter_map(Value::as_str).collect();
         Ok((self.tools.iter())
             .filter(|tool| operations.contains(&tool.operation))
             .cloned()
@@ -1509,6 +1516,28 @@ mod tests {
         assert_eq!(
             asked.borrow().last(),
             Some(&Asked::Query("node.overview".into(), String::new()))
+        );
+    }
+
+    /// A node that does not say what the token may call, as an older one, offers nothing, and says so, not that the
+    /// token may call nothing.
+    #[test]
+    fn with_a_token_a_node_that_does_not_say_what_it_may_call_offers_nothing() {
+        let (mut server, _) = serving(|_| {
+            Ok(json!({ "caller": "user", "user": "ada", "role": "member", "setup-needed": false }))
+        });
+        server.scoped = true;
+        let listed = server.answer(&modern(1, "tools/list", json!({}))).unwrap();
+        assert_eq!(listed["error"]["code"], INTERNAL_ERROR);
+        let said = listed["error"]["message"].as_str().unwrap();
+        assert!(said.contains(NOT_SAID), "{said}");
+        let call = server
+            .answer(&modern(2, "tools/call", json!({ "name": "node_overview" })))
+            .unwrap();
+        assert_eq!(call["result"]["isError"], true);
+        assert!(
+            call.to_string().contains("older than this program"),
+            "{call}"
         );
     }
 
