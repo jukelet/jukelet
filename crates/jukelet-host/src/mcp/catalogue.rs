@@ -65,6 +65,11 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ),
     ("rules.explain", "what the household's rules allow now"),
     ("rules.log", "what the household's rules did"),
+    (
+        "screen.get",
+        "a screen's tiles and their keys, which the commands that change tiles name them by",
+    ),
+    ("screen.list", "the screens of the library, by their names"),
     ("screen.users", "which profiles use a screen"),
     (
         "series.entries",
@@ -119,8 +124,31 @@ pub fn programs_own(operation: &str) -> bool {
     PROGRAMS_OWN.contains(&operation)
 }
 
+/// Why a command that changes the configuration one thing at a time may be called: what an assistant changes this
+/// way is one step of the configuration's history, which `config.undo` takes back, checked as a person's change.
+const ONE_STEP: &str = "it changes one thing of the household's screens or behaviours, checked as a whole as a \
+                        person's change is, with `dry_run` to see it first, as one step that `config_undo` takes back";
+
 /// The commands an assistant may call, each with why it may.
 pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
+    (
+        "config.undo",
+        "it takes back the caller's own last step of the configuration, of its session where it names one, and is \
+         refused where a later step changed the same lines",
+    ),
+    ("screen.create", ONE_STEP),
+    ("screen.update", ONE_STEP),
+    ("screen.remove", ONE_STEP),
+    ("tile.add", ONE_STEP),
+    ("tile.update", ONE_STEP),
+    ("tile.move", ONE_STEP),
+    ("tile.remove", ONE_STEP),
+    ("tile.bind", ONE_STEP),
+    ("tile.unbind", ONE_STEP),
+    ("tile.hide-for", ONE_STEP),
+    ("tile.show-for", ONE_STEP),
+    ("behaviour.set", ONE_STEP),
+    ("behaviour.clear", ONE_STEP),
     (
         "surface.press",
         "rules and limits refuse a press as they refuse a key on the device, and no key of a screen that asks for a \
@@ -284,6 +312,106 @@ pub const EFFECTS: &[(&str, Effect)] = &[
             idempotent: true,
         },
     ),
+    // The commands of the configuration change one thing each, as one step of its history that `config_undo` takes
+    // back: none cannot be undone, a removal included.
+    (
+        "config.undo",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "screen.create",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "screen.update",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "screen.remove",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.add",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "tile.update",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.move",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.remove",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.bind",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.unbind",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.hide-for",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "tile.show-for",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "behaviour.set",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "behaviour.clear",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
 ];
 
 /// What a command does to the household, if [`EFFECTS`] says.
@@ -293,28 +421,8 @@ pub fn effect(operation: &str) -> Option<Effect> {
         .map(|(_, effect)| *effect)
 }
 
-/// Why an operation that changes or reads the configuration one thing at a time is not offered yet: its tool is to
-/// be described for an assistant first.
-const NOT_YET: &str =
-    "a command of the configuration is offered once its tool is described for an assistant";
-
 /// The operations an assistant is not offered, each with the reason it is told when it asks for one.
 pub const REFUSED: &[(&str, &str)] = &[
-    ("screen.create", NOT_YET),
-    ("screen.update", NOT_YET),
-    ("screen.remove", NOT_YET),
-    ("tile.add", NOT_YET),
-    ("tile.update", NOT_YET),
-    ("tile.move", NOT_YET),
-    ("tile.remove", NOT_YET),
-    ("tile.bind", NOT_YET),
-    ("tile.unbind", NOT_YET),
-    ("tile.hide-for", NOT_YET),
-    ("tile.show-for", NOT_YET),
-    ("behaviour.set", NOT_YET),
-    ("behaviour.clear", NOT_YET),
-    ("screen.list", NOT_YET),
-    ("screen.get", NOT_YET),
     (
         "account.sign-in.begin",
         "a person signs an account in, with `jukelet accounts sign-in`",
@@ -342,17 +450,12 @@ pub const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "config.change",
-        "a change of the configuration waits for proposals with a preview and a confirmation outside the \
-         conversation",
+        "an assistant changes the configuration with the commands that each change one thing, as `tile_add` and \
+         `behaviour_set`, not by writing its documents",
     ),
     (
         "config.history",
         "its steps hold values of the configuration as they are written, which can hold an address with a password",
-    ),
-    (
-        "config.undo",
-        "taking a change of the configuration back changes it, which waits for proposals with a preview and a \
-         confirmation outside the conversation",
     ),
     (
         "config.revert",
@@ -922,6 +1025,9 @@ mod tests {
         assert_eq!(
             commands,
             [
+                "behaviour.clear",
+                "behaviour.set",
+                "config.undo",
                 "counters.reset",
                 "favourite.set",
                 "playback.next",
@@ -932,9 +1038,20 @@ mod tests {
                 "playback.set-volume",
                 "playback.stop",
                 "scene.run",
+                "screen.create",
+                "screen.remove",
+                "screen.update",
                 "station.start-mode",
                 "station.stop-mode",
-                "surface.press"
+                "surface.press",
+                "tile.add",
+                "tile.bind",
+                "tile.hide-for",
+                "tile.move",
+                "tile.remove",
+                "tile.show-for",
+                "tile.unbind",
+                "tile.update",
             ]
         );
         for tool in &tools {

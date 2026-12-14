@@ -1808,7 +1808,9 @@ mod tests {
         assert_eq!(refused["error"]["code"], INVALID_PARAMS);
         let said = refused["error"]["message"].as_str().unwrap();
         assert!(
-            said.starts_with("Tool not offered: config_change: a change of the configuration"),
+            said.starts_with(
+                "Tool not offered: config_change: an assistant changes the configuration"
+            ),
             "{said}"
         );
         let reset = json!({ "name": "counters_reset", "arguments": { "counter": "stories", "profile": "mia" } });
