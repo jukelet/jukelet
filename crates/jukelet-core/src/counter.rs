@@ -58,10 +58,29 @@ struct Kept {
     /// For a counter of time, the milliseconds heard (D132).
     #[serde(default, skip_serializing_if = "is_zero")]
     heard_ms: u64,
+    /// Whether the profile's history of the date was deleted: its count then goes to no statistics, also when it grows
+    /// after the deletion, so that the deletion is not undone by the count of the date.
+    #[serde(default, skip_serializing_if = "is_false")]
+    withheld: bool,
+}
+
+impl Kept {
+    fn new(date: Date) -> Self {
+        Self {
+            date: date.days(),
+            count: 0,
+            heard_ms: 0,
+            withheld: false,
+        }
+    }
 }
 
 fn is_zero(ms: &u64) -> bool {
     *ms == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A minute, in milliseconds.
@@ -203,6 +222,30 @@ impl Counters {
         core::mem::take(&mut self.ended)
     }
 
+    /// The history of `profile` was deleted, of the dates from `from` to `to` (both in it, either open) or all of it:
+    /// the counts of those dates go to no statistics when their dates end. Returns the writes that keep it so.
+    pub(crate) fn erased(
+        &mut self,
+        profile: &ConfigKey,
+        from: Option<Date>,
+        to: Option<Date>,
+    ) -> Vec<Write> {
+        let mut writes = Vec::new();
+        for (key, kept) in self.kept.iter_mut() {
+            let date = Date::from_days(kept.date);
+            if key.0 != *profile
+                || kept.withheld
+                || from.is_some_and(|from| date < from)
+                || to.is_some_and(|to| date > to)
+            {
+                continue;
+            }
+            kept.withheld = true;
+            writes.push(put(key, *kept));
+        }
+        writes
+    }
+
     /// Whether the household has a counter of this name.
     pub(crate) fn has(&self, name: &Slug) -> bool {
         self.counters.iter().any(|counter| counter.name == *name)
@@ -274,6 +317,7 @@ impl Counters {
                 if let Some(kept) = self.kept.get(&key)
                     && kept.count > 0
                     && kept.date < date.days()
+                    && !kept.withheld
                 {
                     self.ended.push(Ended {
                         profile: key.0.clone(),
@@ -299,17 +343,9 @@ impl Counters {
                 }
                 for name in &listening.timing {
                     let key = (listening.owner.clone(), name.clone());
-                    let kept = self.kept.entry(key.clone()).or_insert(Kept {
-                        date: date.days(),
-                        count: 0,
-                        heard_ms: 0,
-                    });
+                    let kept = self.kept.entry(key.clone()).or_insert(Kept::new(date));
                     if kept.date != date.days() {
-                        *kept = Kept {
-                            date: date.days(),
-                            count: 0,
-                            heard_ms: 0,
-                        };
+                        *kept = Kept::new(date);
                     }
                     kept.heard_ms = kept.heard_ms.saturating_add(heard_ms);
                     let minutes = u32::try_from(kept.heard_ms / MINUTE_MS).unwrap_or(u32::MAX);
@@ -399,17 +435,9 @@ impl Counters {
             listening.waiting = later;
             for name in now {
                 let key = (listening.owner.clone(), name);
-                let kept = self.kept.entry(key.clone()).or_insert(Kept {
-                    date: date.days(),
-                    count: 0,
-                    heard_ms: 0,
-                });
+                let kept = self.kept.entry(key.clone()).or_insert(Kept::new(date));
                 if kept.date != date.days() {
-                    *kept = Kept {
-                        date: date.days(),
-                        count: 0,
-                        heard_ms: 0,
-                    };
+                    *kept = Kept::new(date);
                 }
                 kept.count = kept.count.saturating_add(1);
                 writes.push(put(&key, *kept));
