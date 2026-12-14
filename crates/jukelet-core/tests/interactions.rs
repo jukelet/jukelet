@@ -591,6 +591,33 @@ fn is_counted(did: &Did) -> bool {
     matches!(did, Did::Counted { .. })
 }
 
+/// A deletion of a profile's history takes the count of the dates it deletes: it is not recorded when the date
+/// ends, which would bring the date's totals back. A deletion of other dates leaves it.
+#[test]
+fn a_deleted_date_records_no_count() {
+    let erased = |from: Option<&str>| Input::HistoryErased {
+        profile: key("mia"),
+        from: from.map(date),
+        to: from.map(date),
+        gone: false,
+    };
+    for (deleted, recorded) in [(None, 0), (Some("2026-12-03"), 0), (Some("2026-12-02"), 1)] {
+        let mut core = start(&statistics(), Vec::new(), NOON);
+        wolf_counted(&mut core);
+        let outputs = core.step(erased(deleted));
+        assert_eq!(
+            !batch(&outputs).is_empty(),
+            recorded == 0,
+            "the count is kept as withheld: {deleted:?}"
+        );
+        let outputs = clock(&mut core, NOON + DAY);
+        let counted = (appended(&outputs).iter())
+            .filter(|did| is_counted(did))
+            .count();
+        assert_eq!(counted, recorded, "{deleted:?}");
+    }
+}
+
 /// A clock put back to an earlier date drops the counts of the later one without recording them: that date has not
 /// ended, and its count would stay in its totals as the largest.
 #[test]

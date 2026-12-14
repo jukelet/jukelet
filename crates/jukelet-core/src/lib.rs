@@ -8216,6 +8216,10 @@ impl Core {
                 gone,
             } => {
                 self.history.erased(&profile, from, to, gone);
+                // The counts of the dates deleted go to no statistics when their dates end, so that the deletion is
+                // not undone by them.
+                let withheld = self.counters.erased(&profile, from, to);
+                self.pending.extend(withheld);
                 Vec::new()
             }
             Input::PinChecked {
