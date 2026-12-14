@@ -695,6 +695,7 @@ impl Editor {
                 }),
             ),
             step,
+            judged_for_assistant: false,
         })
     }
 

@@ -985,6 +985,8 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
             .keys()
             .collect();
         assert_eq!(screens, ["stories"], "{uri}: {text}");
+        // The node says it judged the documents for an assistant, so the bridge does not judge their paths again.
+        assert_eq!(given["judged-for-assistant"], true, "{uri}: {text}");
         assert!(
             (given["withheld"].as_array().into_iter().flatten())
                 .any(|path| *path == json!(["screens"])),
@@ -999,6 +1001,7 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
         plain["configuration"]["screens"]["grandma-audiobooks"].is_object(),
         "{plain}"
     );
+    assert!(plain.get("judged-for-assistant").is_none(), "{plain}");
 }
 
 /// The protocol as `jukelet mcp` serves it without a token, asking the node at `at` over HTTP as the machine's local

@@ -490,10 +490,15 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     withheld::withhold_untold(document, &told, &mut withheld_paths);
     if answer.get("origins").is_some() {
         let mut origins = origins_of(answer);
-        // The bridge does not know the folder of the household's documents, so it judges their whole paths, also where
-        // the node judged their paths within it already, asked for an assistant: a node that did not judge them is
-        // answered the same.
-        withheld::withhold_documents(&mut origins, &gone, &untold_keys, &withheld_paths, None);
+        // The bridge does not know the folder of the household's documents. Where the node judged their paths within
+        // it, as for an assistant, their names are not judged again: a folder the documents lie in, as `/home/dad/`,
+        // would otherwise withhold every one. Where it did not, as an older node does not, their whole paths are.
+        let judged = answer["judged-for-assistant"] == true;
+        let untold_names = match judged {
+            true => BTreeSet::new(),
+            false => untold_keys.clone(),
+        };
+        withheld::withhold_documents(&mut origins, &gone, &untold_names, &withheld_paths, None);
         answer["origins"] = json!(origins);
     }
     if let Some(fields) = answer.as_object_mut() {
@@ -1209,5 +1214,34 @@ mod tests {
             crate::config::withheld::WITHHELD_DOCUMENT
         );
         assert!(origins[1].get("line").is_none(), "{answer}");
+    }
+
+    /// Where the node judged the documents for an assistant, within the folder of the household's documents, the bridge
+    /// does not judge their whole paths again: a folder they lie in, named as a profile is, withholds none of them.
+    #[test]
+    fn a_document_the_node_judged_is_not_judged_again() {
+        let answer = |judged: bool| {
+            let mut answer = json!({
+                "configuration": {
+                    "profiles": {
+                        "family": { "name": "Family", "home": "stories", "screens": ["stories"] },
+                    },
+                    "screens": { "stories": { "name": "Stories", "placements": {} } },
+                },
+                "origins": [{
+                    "path": ["screens", "stories"],
+                    "layer": "files",
+                    "document": "/home/dad/jukelet/home.yaml",
+                    "line": 3,
+                }],
+            });
+            if judged {
+                answer["judged-for-assistant"] = json!(true);
+            }
+            configuration(&mut answer, &offered(), None);
+            answer["origins"][0]["document"].clone()
+        };
+        assert_eq!(answer(true), "/home/dad/jukelet/home.yaml");
+        assert_eq!(answer(false), crate::config::withheld::WITHHELD_DOCUMENT);
     }
 }

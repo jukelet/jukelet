@@ -1495,6 +1495,7 @@ impl Node {
             &[],
             folder.as_deref(),
         );
+        current.judged_for_assistant = assistant;
         Ok(current)
     }
 
