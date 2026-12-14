@@ -169,14 +169,17 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
 - `confirmation.approve` and `confirmation.deny` answer a pending one by its `id`. Only a signed-in person answers one
   (`person-needed`): never a token, not one of the same user, nor a program of the node's machine that did not sign in.
   The person sees it (`no-such-confirmation` otherwise) and may call the operation itself, else the confirmation is
-  refused as the operation would be and waits on. An approved call is made as the token now, within what the person
-  may do, and fails as the token would where the token was revoked or its user may no longer make it. A call that an
+  refused as the operation would be and waits on. An approved call is made as the token now, within what the person may
+  do, and fails as the token would where the token was revoked or its user may no longer make it. A call that an
   assistant's MCP server sent, which says so in the header `jukelet-via: mcp`, is held to the assistant's guard of
   private profiles again: where its station listens as a private profile by then, it is not made and fails
-  (`private-profile`). A press is made only while its key reaches what it reached when it was kept (the same screen and
-  key, and what the press and the rules it sets off reach), else it fails (`press-changed`). A deletion of a history is
-  made whole, part after part, and its `result` says what all the parts deleted. An approved call is made to its end
-  even when the approving request is dropped.
+  (`private-profile`). A call whose effect hangs on what can change while it waits is made only while it would do what
+  it did when it was kept, else it fails (`changed`): a press while its key reaches the same (the same screen and key,
+  and what the press and the rules it sets off reach), a scene while its steps, what they reach and the requests they
+  send are the same, a start or an end of a mode while the mode and the rules are the same and, for an end, the same
+  mode is active, and an undo while it takes back the same step. A deletion of a history is made whole, part after part,
+  and its `result` says what all the parts deleted. An approved call is made to its end even when the approving request
+  is dropped.
 - One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
   most and all tokens of one user 16 (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an
   answered one for an hour. Only one that is over gives way to a new one; one that waits or is being made does not.

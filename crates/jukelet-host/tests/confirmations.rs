@@ -380,11 +380,11 @@ fn an_approved_press_is_made_only_while_its_key_reaches_the_same() {
         "{}",
         String::from_utf8_lossy(&approved.body)
     );
-    assert_eq!(approved.json()["error"]["reason"], "press-changed");
+    assert_eq!(approved.json()["error"]["reason"], "changed");
     assert_eq!(active_mode(at, &ada), Value::Null);
     let told = confirmation(at, &assistant, &id).unwrap();
     assert_eq!(told["state"], "failed");
-    assert_eq!(told["error"]["reason"], "press-changed");
+    assert_eq!(told["error"]["reason"], "changed");
 }
 
 /// S-24: a call nobody answers ends after a quarter of an hour, and is then not made.
@@ -893,4 +893,114 @@ fn one_user_s_tokens_do_not_keep_another_s_calls_from_waiting() {
     let bob = signed_in(at, "bob");
     let assistant = bearer(&token(at, &bob, "assistant", json!(["read", "control"])));
     waiting(&command(at, &assistant, "station.start-mode", start));
+}
+
+/// A household kept in a folder, so that a person changes its configuration through the API: a scene that sends a
+/// request no key sends, which a token's run of waits for a person.
+const WITH_A_SCENE: &str = r#"schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output, settings: { volume: true } }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      calm: { order: 10, item: { source: catalogue, path: sam/1 }, label: Calm }
+http-requests:
+  heating: { method: POST, url: "http://127.0.0.1:9/down" }
+  alarm: { method: POST, url: "http://127.0.0.1:9/alarm" }
+scenes:
+  warm:
+    steps:
+      - { do: volume.set, with: { percent: 40 } }
+      - { do: http.request, with: { request: heating } }
+"#;
+
+/// The node of [`WITH_A_SCENE`], kept in the folder `name`, with ada, an administrator.
+fn serve_with_a_scene(name: &str) -> Server {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("confirmations")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), WITH_A_SCENE).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let listen = Listen {
+        local: Local::SignsIn,
+        clock: AccessClock::system(),
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    Server::start_with(listen, move |_media| {
+        let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let layers = jukelet_host::config::Layers::read(&folder).map_err(said)?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&layers.config().map_err(said)?, &plugins, None)?;
+        let mut editor = jukelet_host::config::editor::Editor::new(&folder);
+        editor.start(true).map_err(|error| vec![error.message])?;
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// A token's scene that waits for a person runs, once approved, only while it does what it did when it was kept: a
+/// person who approves a scene approves its steps as they were. Approved as kept, it runs; approved after the scene was
+/// changed to send another request, it fails (`changed`), and none of its steps runs.
+#[test]
+fn an_approved_scene_runs_only_while_it_does_the_same() {
+    let server = serve_with_a_scene("scene-unchanged");
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let run = json!({ "station": "demo", "scene": "warm" });
+    let id = waiting(&command(at, &assistant, "scene.run", run.clone()));
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id })).json();
+    assert_eq!(approved["state"], "done", "{approved}");
+    drop(server);
+
+    let server = serve_with_a_scene("scene-changed");
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let volume =
+        |at| query(at, &ada, "playback.now-playing?output=browser/tab").json()["volume"].clone();
+    let before = volume(at);
+    assert!(before.is_number(), "the output says its volume: {before}");
+    let id = waiting(&command(at, &assistant, "scene.run", run));
+    let steps = json!([
+        { "do": "volume.set", "with": { "percent": 40 } },
+        { "do": "http.request", "with": { "request": "heating" } },
+        { "do": "http.request", "with": { "request": "alarm" } },
+    ]);
+    let changed = command(
+        at,
+        &ada,
+        "config.change",
+        json!({ "edits": [{ "set": { "path": ["scenes", "warm", "steps"], "value": steps } }] }),
+    );
+    assert_eq!(
+        changed.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&changed.body)
+    );
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id })).json();
+    assert_eq!(approved["state"], "failed", "{approved}");
+    assert_eq!(approved["error"]["reason"], "changed");
+    assert_eq!(
+        confirmation(at, &assistant, &id).unwrap()["error"]["reason"],
+        "changed"
+    );
+    assert_eq!(volume(at), before, "no step of the scene ran");
 }

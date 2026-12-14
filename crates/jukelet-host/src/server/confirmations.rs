@@ -32,7 +32,7 @@ use jukelet_api::confirmation::{
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::history::{Delete, Deleted};
-use jukelet_api::surface::Press;
+
 use serde_json::Value;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -71,8 +71,9 @@ struct Kept {
     error: Option<Error>,
     /// Whether an assistant called it over MCP: then it is held to the assistant's guards again when it is approved.
     assistant: bool,
-    /// For a press, what its key reached when it was kept: the press is made only while the key reaches the same.
-    press: Option<String>,
+    /// What the call would have done when it was kept, where that hangs on what can change ([`crate::node::Node::target`]):
+    /// it is made only while it would do the same.
+    target: Option<String>,
 }
 
 impl Kept {
@@ -297,19 +298,14 @@ pub(super) async fn hold(
     if let Err(full) = room(&mut api.confirmations.lock()) {
         return respond(&full);
     }
-    // What a press reaches is kept with it, for the person confirms what the key does now, not what it does later.
-    let press = match name == Press::NAME {
-        true => match serde_json::from_value::<Press>(arguments.clone()) {
-            Ok(press) => {
-                super::answer(api, caller.clone(), |reply| Call::PressTarget(press, reply))
-                    .await
-                    .ok()
-                    .flatten()
-            }
-            Err(_) => None,
-        },
-        false => None,
-    };
+    // What the call would do, where that hangs on what can change while it waits, is kept with it: the person
+    // confirms what it does now, not what it would do later.
+    let target = super::answer(api, caller.clone(), |reply| {
+        Call::Target(name.to_owned(), arguments.clone(), reply)
+    })
+    .await
+    .ok()
+    .flatten();
     // Written before the call is kept: a call the trail cannot have waits for no one.
     let what = Audited::ConfirmationAsked {
         id: id.clone(),
@@ -333,7 +329,7 @@ pub(super) async fn hold(
         result: None,
         error: None,
         assistant: asked.assistant,
-        press,
+        target,
     };
     {
         let mut kept = api.confirmations.lock();
@@ -524,7 +520,7 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
         .await
         .and_then(|token| match token {
             Some(token) => (token.confirmed_by(caller))
-                .map(|token| token.confirming_press(call.press.clone()))
+                .map(|token| token.confirming(call.target.clone()))
                 .map_err(|cannot| Error {
                 kind: ErrorKind::Permission,
                 message: format!(
@@ -725,7 +721,7 @@ mod tests {
             result: None,
             error: None,
             assistant: false,
-            press: None,
+            target: None,
         }
     }
 
