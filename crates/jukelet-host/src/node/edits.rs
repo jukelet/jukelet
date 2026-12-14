@@ -116,6 +116,7 @@ impl Node {
             below: &written.below,
             grids: &grids,
             private: &|_, _| false,
+            hidden: &|_| false,
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
         let mut edits = compiled.edits;
@@ -168,6 +169,7 @@ impl Node {
             below: &written.below,
             grids: &grids,
             private: &is_private,
+            hidden: &|profile| hidden.contains(profile),
         };
         let Compiled {
             key,
@@ -333,8 +335,8 @@ impl Node {
         caller: &Caller,
         command: &RemoveScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<RemoveScreen>(caller, command, asked!(command), |written, _| {
-            commands::remove_screen(written, command)
+        self.edit::<RemoveScreen>(caller, command, asked!(command), |written, context| {
+            commands::remove_screen(written, command, context)
         })
     }
 
@@ -478,7 +480,7 @@ fn compile_named(
     Some(match name {
         CreateScreen::NAME => commands::create_screen(written, &read(arguments)?, context),
         UpdateScreen::NAME => commands::update_screen(written, &read(arguments)?, context),
-        RemoveScreen::NAME => commands::remove_screen(written, &read(arguments)?),
+        RemoveScreen::NAME => commands::remove_screen(written, &read(arguments)?, context),
         AddTile::NAME => commands::add_tile(written, &read(arguments)?, context),
         UpdateTile::NAME => commands::update_tile(written, &read(arguments)?, context),
         MoveTile::NAME => commands::move_tile(written, &read(arguments)?, context),

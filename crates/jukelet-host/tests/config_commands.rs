@@ -643,11 +643,10 @@ fn a_change_the_configuration_would_not_take_is_refused_with_its_path() {
             },
         )
         .unwrap_err();
-    assert_eq!(refused.reason.as_deref(), Some("invalid-configuration"));
-    assert!(
-        refused.message.contains("profiles.family.home"),
-        "{}",
-        refused.message
+    assert_eq!(refused.reason.as_deref(), Some("screen-in-use"));
+    assert_eq!(
+        refused.message,
+        "the screen 'music' cannot be removed: it is the home screen of the profile 'family'"
     );
     let refused = node
         .tile_add(&local, &add("nowhere", None, Some("X")))
@@ -710,7 +709,11 @@ fn a_screen_is_made_changed_and_removed() {
         description: None,
     };
     let refused = node.screen_remove(&local, &remove).unwrap_err();
-    assert_eq!(refused.reason.as_deref(), Some("invalid-configuration"));
+    assert_eq!(refused.reason.as_deref(), Some("screen-in-use"));
+    assert_eq!(
+        refused.message,
+        "the screen 'bajki-na-dobranoc' cannot be removed: the tile 'bajki-na-dobranoc' of the screen 'music' opens it"
+    );
     node.tile_remove(
         &local,
         &RemoveTile {
@@ -1835,4 +1838,88 @@ fn a_password_in_an_address_is_not_shown() {
         )
         .unwrap();
     assert!(relabelled.patch.contains("Tunes"), "{relabelled:?}");
+}
+
+/// A screen that profiles and a mode list is removed with it taken out of their lists, a private profile's too, in
+/// the same step, and the step is taken back by the member's token as the removal of a tile is; a screen that is a
+/// profile's home is refused, without naming a profile the caller may not be told of.
+#[test]
+fn a_listed_screen_is_removed_and_undone_and_a_home_screen_is_refused() {
+    let written = WRITTEN
+        .replace(
+            "  leo:\n    name: Leo\n    home: music\n    screens: [music, grid]\n",
+            "  leo:\n    name: Leo\n    home: music\n    screens: [music, grid, { screen: extra, hidden-placements: [x] }]\n  dad:\n    name: Dad\n    home: den\n    visibility: private\n    screens: [den, extra]\n",
+        )
+        .replace(
+            "screens:\n  music:\n",
+            "modes:\n  night: { name: Night, screens: [extra, music] }\nscreens:\n  extra:\n    name: Extra\n    placements:\n      x: { order: 10, label: X, action: say.time }\n  den:\n    name: Den\n    placements:\n      y: { order: 10, label: Y, action: say.time }\n  music:\n",
+        );
+    assert!(written.contains("dad:") && written.contains("night:"));
+    let folder = folder("screen-listed");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let token = member
+        .clone()
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let remove = |screen: &str| RemoveScreen {
+        screen: key(screen),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+
+    // The home screen of a private profile: refused, the profile unnamed.
+    let dry_run = RemoveScreen {
+        dry_run: true,
+        ..remove("den")
+    };
+    let refused = node.screen_remove(&token, &dry_run).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("screen-in-use"));
+    assert_eq!(
+        refused.message,
+        "the screen 'den' cannot be removed: it is the home screen of a profile"
+    );
+    assert_eq!(home(&folder), written);
+
+    let arguments = json!({ "screen": "extra" });
+    let target = node.target(&token, "screen.remove", &arguments);
+    let confirmed = (token.clone().confirmed_by(&member).unwrap()).confirming(target);
+    let removed = node.screen_remove(&confirmed, &remove("extra")).unwrap();
+    let after = home(&folder);
+    assert!(!after.contains("extra"), "{after}");
+    assert!(after.contains(r#"screens: ["music","grid"]"#), "{after}");
+    assert!(after.contains(r#"screens: ["den"]"#), "{after}");
+    assert!(
+        after.contains(r#"night: { name: Night, screens: ["music"] }"#),
+        "{after}"
+    );
+    // The private profile's list is changed, and not told of.
+    assert!(
+        !removed.patch.contains("dad") && !removed.patch.contains("den"),
+        "{removed:?}"
+    );
+
+    node.config_undo(&token, &Undo { session: None }).unwrap();
+    assert_eq!(home(&folder), written);
 }
