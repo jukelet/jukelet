@@ -202,7 +202,7 @@ impl Node {
         crate::permissions::edits_confirmed(caller, &checked)?;
         if caller.token().is_some()
             && !caller.confirmed()
-            && let Some(action) = guarded_action(&edits)
+            && let Some(action) = guarded_action(&edits, &written.merged)
         {
             return Err(crate::permissions::confirmation_needed(&format!(
                 "a key that does '{action}'"
@@ -456,29 +456,137 @@ fn compile_named(
 /// and sending an HTTP request, which reaches past the node.
 const GUARDED_ACTIONS: [&str; 4] = ["profile.switch", "mode.start", "mode.stop", "http.request"];
 
-/// The first of [`GUARDED_ACTIONS`] that the edits write as a step of a gesture (`do`) or as what a tile does
-/// (`action`), at any depth.
-fn guarded_action(edits: &[Edit]) -> Option<&'static str> {
-    fn walk(value: &Value) -> Option<&'static str> {
-        match value {
-            Value::Object(map) => {
-                let named = (["do", "action"].iter())
-                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
-                    .find_map(|action| {
-                        GUARDED_ACTIONS
-                            .into_iter()
-                            .find(|guarded| *guarded == action)
-                    });
-                named.or_else(|| map.values().find_map(walk))
+/// The first of [`GUARDED_ACTIONS`] that the edits make a key do, which it does not do now: for each tile the edits
+/// reach, what it does as `merged` writes it is set beside what it would do with the edits made, its own action and
+/// every step of its gestures, each with its `with`; a step of a guarded action that is new or changed counts, however
+/// the edits write it, as a whole tile, a map of fields or one field (`action` alone, or a `with` of an action the tile
+/// does already). Edits outside the screens' tiles are walked for such a step written whole.
+fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
+    let mut tiles: Vec<&[String]> = Vec::new();
+    for edit in edits {
+        let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+        match path.as_slice() {
+            [screens, _, placements, _, ..]
+                if screens == "screens" && placements == "placements" =>
+            {
+                if !tiles.contains(&&path[..4]) {
+                    tiles.push(&path[..4]);
+                }
             }
-            Value::Array(values) => values.iter().find_map(walk),
-            _ => None,
+            _ => {
+                if let Edit::Set { value, .. } = edit {
+                    let mut steps = Vec::new();
+                    steps_of(value, "", &mut steps);
+                    if let Some(action) = steps.iter().find_map(|(_, action, _)| guarded(action)) {
+                        return Some(action);
+                    }
+                }
+            }
         }
     }
-    (edits.iter()).find_map(|edit| match edit {
-        Edit::Set { value, .. } => walk(value),
-        Edit::Drop { .. } => None,
-    })
+    for tile in tiles {
+        let now = reached(tile, merged).cloned();
+        let mut then = now.clone().unwrap_or(Value::Null);
+        for edit in edits {
+            let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+            let Some(rest) = path.strip_prefix(tile) else {
+                continue;
+            };
+            match edit {
+                Edit::Set { value, .. } => put(&mut then, rest, value),
+                Edit::Drop { .. } => take(&mut then, rest),
+            }
+        }
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        if let Some(now) = &now {
+            steps_of(now, "", &mut before);
+        }
+        steps_of(&then, "", &mut after);
+        let new = (after.iter()).filter(|step| !before.contains(step));
+        if let Some(action) = new.into_iter().find_map(|(_, action, _)| guarded(action)) {
+            return Some(action);
+        }
+    }
+    None
+}
+
+/// The guarded action `action` is, if it is one.
+fn guarded(action: &str) -> Option<&'static str> {
+    GUARDED_ACTIONS
+        .into_iter()
+        .find(|guarded| *guarded == action)
+}
+
+/// The actions a value of the configuration does, at any depth: a map's `action` or `do`, each with the map's `with`
+/// and where it is.
+fn steps_of(value: &Value, at: &str, steps: &mut Vec<(String, String, Option<Value>)>) {
+    match value {
+        Value::Object(map) => {
+            for word in ["action", "do"] {
+                if let Some(action) = map.get(word).and_then(Value::as_str) {
+                    steps.push((at.to_owned(), action.to_owned(), map.get("with").cloned()));
+                }
+            }
+            for (key, value) in map {
+                steps_of(value, &format!("{at}/{key}"), steps);
+            }
+        }
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                steps_of(value, &format!("{at}/{index}"), steps);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `value` put at `path` within `into`, as the household's documents take an edit: a map over a map key by key, a key
+/// whose value is the removal marker taken away.
+fn put(into: &mut Value, path: &[String], value: &Value) {
+    let Some((first, rest)) = path.split_first() else {
+        match (into.as_object_mut(), value.as_object()) {
+            (Some(into), Some(value)) if !is_marker(value) => {
+                for (key, value) in value {
+                    match value.as_object().is_some_and(is_marker) {
+                        true => {
+                            into.remove(key);
+                        }
+                        false => put(into.entry(key.clone()).or_insert(Value::Null), &[], value),
+                    }
+                }
+            }
+            _ => *into = value.clone(),
+        }
+        return;
+    };
+    if !into.is_object() {
+        *into = Value::Object(serde_json::Map::new());
+    }
+    if let Some(map) = into.as_object_mut() {
+        put(map.entry(first.clone()).or_insert(Value::Null), rest, value);
+    }
+}
+
+/// `into` without what is at `path`.
+fn take(into: &mut Value, path: &[String]) {
+    match path {
+        [] => *into = Value::Null,
+        [last] => {
+            if let Some(map) = into.as_object_mut() {
+                map.remove(last);
+            }
+        }
+        [first, rest @ ..] => {
+            if let Some(inner) = into.get_mut(first) {
+                take(inner, rest);
+            }
+        }
+    }
+}
+
+/// Whether a map is the removal marker, `{ "$remove": true }`.
+fn is_marker(map: &serde_json::Map<String, Value>) -> bool {
+    map.len() == 1 && map.get(jukelet_core::config::layers::REMOVE) == Some(&Value::Bool(true))
 }
 
 /// Whether an edit names a profile `hidden` says the caller may not be told of, by its path or its value.
