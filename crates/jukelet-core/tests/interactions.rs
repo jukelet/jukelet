@@ -92,6 +92,11 @@ fn statistics() -> Config {
 
 /// A node of `config` at `now`, restored with `kept` as the store's counts.
 fn start(config: &Config, kept: Vec<Record>, now: u64) -> Core {
+    started(config, kept, now, true)
+}
+
+/// A node of `config` whose clock reads `now` as it starts, synchronised or not, with `kept` as the store's counts.
+fn started(config: &Config, kept: Vec<Record>, now: u64, synchronised: bool) -> Core {
     let mut core = Core::new(Setup {
         stations: vec![StationSetup::new(
             key("hall"),
@@ -113,7 +118,14 @@ fn start(config: &Config, kept: Vec<Record>, now: u64) -> Core {
             records,
         });
     }
-    clock(&mut core, now);
+    core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms: 1_000,
+            unix_ms: now,
+            synchronised,
+            offset_s: 3600,
+        },
+    });
     core.step(Input::OutputAttached {
         output: key("speaker/one"),
         accepts: Accepts {
@@ -557,4 +569,47 @@ fn a_day_names_a_bounded_number_of_placements() {
     let day = &days[&date("2026-12-03")];
     assert_eq!(day.presses[&key("home")].len(), PLACEMENTS_A_DAY);
     assert_eq!(day.other.presses, 1);
+}
+
+/// The interaction records of Mia's profile appended in `outputs`, buffered or in the step's batch, by what they say.
+fn appended(outputs: &[Output]) -> Vec<Did> {
+    let buffered = buffered(outputs).into_iter();
+    let batched = (batch(outputs).into_iter()).filter_map(|write| match write {
+        Write::Append { journal, entry } => Some((
+            journal,
+            serde_json::from_slice::<Interaction>(&entry).unwrap(),
+        )),
+        _ => None,
+    });
+    (buffered.chain(batched))
+        .filter(|(journal, _)| journal == "interactions/mia")
+        .map(|(_, record)| record.what)
+        .collect()
+}
+
+fn is_counted(did: &Did) -> bool {
+    matches!(did, Did::Counted { .. })
+}
+
+/// A clock put back to an earlier date drops the counts of the later one without recording them: that date has not
+/// ended, and its count would stay in its totals as the largest.
+#[test]
+fn a_clock_put_back_records_no_count() {
+    // A clock that is not synchronised as the node starts, a day ahead, and then is.
+    let mut core = started(&statistics(), Vec::new(), NOON + DAY, false);
+    wolf_counted(&mut core);
+    let outputs = core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms: 10_000,
+            unix_ms: NOON,
+            synchronised: true,
+            offset_s: 3600,
+        },
+    });
+    assert_eq!(
+        core.now().map(|now| now.date),
+        Some(date("2026-12-03")),
+        "the date went back"
+    );
+    assert!(!(appended(&outputs).iter()).any(is_counted));
 }
