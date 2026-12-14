@@ -32,6 +32,7 @@ pub mod integration;
 pub mod log;
 pub mod naming;
 pub mod output;
+pub mod settings;
 pub mod sign_in;
 pub mod source;
 pub mod surface;

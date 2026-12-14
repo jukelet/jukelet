@@ -13,6 +13,10 @@ workspace = true
 
 [dependencies]
 jukelet-api = { workspace = true }
+# The settings of an instance, read into a plugin's own type with the setting at fault named.
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_path_to_error = { workspace = true }
 
 [dev-dependencies]
 syn = { workspace = true }
