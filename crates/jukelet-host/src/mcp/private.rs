@@ -431,40 +431,30 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
     Ok(answer)
 }
 
-/// [`Rule::Configuration`]: `answer` of `config.get` without the profiles no station offers.
+/// [`Rule::Configuration`]: `answer` of `config.get` without the profiles no station offers. What may be named is
+/// the profiles offered, not what the answer happens to hold, so a section without `profiles` names no other one.
 fn configuration(answer: &mut Value, offer: &Offer) {
+    let told = |key: &str| offer.offered.contains(key);
+    let of_untold = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && !told(profile));
+    let mut withheld: Vec<Vec<String>> = (answer["withheld"].as_array().into_iter().flatten())
+        .filter_map(|path| serde_json::from_value(path.clone()).ok())
+        .collect();
+    withheld.retain(|path| !of_untold(path));
     let Some(document) = answer
         .get_mut("configuration")
         .and_then(Value::as_object_mut)
     else {
         return;
     };
-    // The keys the node names: those it runs, and those the configuration has, which may not run yet.
-    let mut hidden: BTreeSet<String> = offer.unnamed.clone();
     if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_object_mut) {
-        hidden.extend(
-            (profiles.keys())
-                .filter(|key| !offer.offered.contains(*key))
-                .cloned(),
-        );
-        profiles.retain(|key, _| offer.offered.contains(key));
+        profiles.retain(|key, _| told(key));
     }
-    let mut withheld: Vec<Vec<String>> = (answer["withheld"].as_array().into_iter().flatten())
-        .filter_map(|path| serde_json::from_value(path.clone()).ok())
-        .collect();
-    let of_hidden = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile));
-    withheld.retain(|path| !of_hidden(path));
-    if let Some(document) = answer
-        .get_mut("configuration")
-        .and_then(Value::as_object_mut)
-    {
-        crate::config::withheld::withhold(document, &hidden, &mut withheld);
-    }
+    crate::config::withheld::withhold_untold(document, &told, &mut withheld);
     if let Some(origins) = answer.get_mut("origins").and_then(Value::as_array_mut) {
         origins.retain(|origin| {
             let path: Vec<String> =
                 serde_json::from_value(origin["path"].clone()).unwrap_or_default();
-            !of_hidden(&path)
+            !of_untold(&path)
         });
     }
     if let Some(fields) = answer.as_object_mut() {

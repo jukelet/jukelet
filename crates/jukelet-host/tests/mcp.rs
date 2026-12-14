@@ -1027,6 +1027,25 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
             );
         }
     }
+    // A section without the profiles beside it names Dad as `private` all the same.
+    for (id, section) in [(4, "rules"), (5, "stations")] {
+        let uri = format!("jukelet://queries/config.get?section={section}");
+        let answer = assistant
+            .answer(&message(id, "resources/read", json!({ "uri": uri })))
+            .unwrap();
+        let text = answer["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answer}"));
+        assert!(
+            !text.contains("dad") && !text.contains("Dad"),
+            "{section}: {text}"
+        );
+        if section == "rules" {
+            let given: Value = serde_json::from_str(text).unwrap();
+            let rule = &given["configuration"]["rules"]["quiet-evenings"];
+            assert_eq!(rule["scope"]["profile"], "private", "{text}");
+        }
+    }
 }
 
 /// `POST /mcp` of a listen, whose answer is an event stream that stays open: the connection, to be read as it comes.
