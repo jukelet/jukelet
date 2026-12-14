@@ -35,6 +35,10 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
         "history.list",
         "what a profile listened to, for a profile a station offers: never a private profile's",
     ),
+    (
+        "history.status",
+        "what the node keeps of a profile's history, for a profile a station offers: never a private profile's",
+    ),
     ("node.compatibility", "which outputs play which items"),
     (
         "node.overview",
@@ -62,6 +66,14 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ),
     ("station.mode", "which mode is active on a station"),
     ("station.profile", "which profile is active on a station"),
+    (
+        "statistics.listening",
+        "how long a profile listened each day, for a profile a station offers: never a private profile's",
+    ),
+    (
+        "statistics.top",
+        "what a profile played most, for a profile a station offers: never a private profile's",
+    ),
     ("surface.screen", "what a surface shows"),
     (
         "tree.list",

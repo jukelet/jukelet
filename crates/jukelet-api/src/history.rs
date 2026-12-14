@@ -1,5 +1,5 @@
-//! The history of what each profile listened to (ADR 0017, F-STAT-2, F-STAT-4, F-STAT-7): read through the API, never
-//! shown on a device.
+//! The history of what each profile listened to and the statistics made of it (ADR 0017, F-STAT-2 to F-STAT-4,
+//! F-STAT-7): read through the API, never shown on a device.
 
 use crate::rules::Confidence;
 use crate::{ByToken, Kind, Operation, Permission};
@@ -191,4 +191,280 @@ pub struct End {
     pub at: Option<String>,
     pub heard_ms: u64,
     pub finished: bool,
+}
+
+/// `statistics.listening`: how long a profile listened on each household date of a period, and how many plays started
+/// on it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them
+/// and both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node
+/// keeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long
+/// period.
+///
+/// What it does not count: plays recorded since the node last added to the totals, which it does every quarter of an
+/// hour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node
+/// first read a clock, which have no date; and what the profile played while its history was not kept, as nothing is
+/// recorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those
+/// whose totals the household keeps (`kept-from`) are not given, nor the dates after the present one.
+///
+/// The totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:
+/// a profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only
+/// a caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a
+/// profile the household does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsListening")]
+pub struct Listening {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    pub from: String,
+    pub to: String,
+}
+
+impl Operation for Listening {
+    const NAME: &'static str = "statistics.listening";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ListeningDays;
+}
+
+/// How long a profile listened, day by day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsListened")]
+pub struct ListeningDays {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    /// Whether the node records the profile's history now, of which the totals are made.
+    pub state: Recording,
+    /// The first date of the period whose totals the household still keeps, where the period begins before it: the
+    /// totals of the dates before it have been erased, or are erased at the node's next trim. Missing where the period
+    /// begins within what the household keeps, and where the node does not know the present date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_from: Option<String>,
+    /// Each date of the period, oldest first, from the first one kept to the last one that is not after the present
+    /// date; a date with no plays counts none.
+    pub days: Vec<DayListened>,
+    /// The sum of the days given.
+    pub all: Count,
+    /// How many dates' totals the node could not read; they are missing from `days` and from `all`. Missing where it
+    /// read every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u64>,
+}
+
+/// How many plays started on a household date and how long they were heard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsDay")]
+pub struct DayListened {
+    pub date: String,
+    pub plays: u64,
+    pub heard_ms: u64,
+}
+
+/// Plays and how long they were heard, in milliseconds, pauses and announcements left out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsCount")]
+pub struct Count {
+    pub plays: u64,
+    pub heard_ms: u64,
+}
+
+/// `statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those
+/// items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays
+/// or by the time heard (`by`, plays without it). The period, what is not counted and who may ask are as for
+/// `statistics.listening`.
+///
+/// The totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the
+/// day met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that
+/// named it, so on a day of much variety an item may count less than it was played. A play of an item without an
+/// artist, or that is in no series, counts to no row and to no `other` of that kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsTop")]
+pub struct Top {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<RankBy>,
+}
+
+impl Operation for Top {
+    const NAME: &'static str = "statistics.top";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = Ranked;
+}
+
+/// What a ranking puts first: the most plays, or the most time heard; the other, and then the key, decides a tie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(rename = "StatisticsRankBy")]
+pub enum RankBy {
+    Plays,
+    Heard,
+}
+
+/// What a profile played most.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsRanked")]
+pub struct Ranked {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    /// Whether the node records the profile's history now, of which the totals are made.
+    pub state: Recording,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_from: Option<String>,
+    /// Every play of the period.
+    pub all: Count,
+    pub items: RankedItems,
+    pub artists: RankedItems,
+    pub series: RankedSeries,
+    /// As in `statistics.listening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u64>,
+}
+
+/// The items, or the artists, played most: the rows ranked; `rest`, what the rows past the limit counted; and
+/// `other`, what the days counted without naming it. The rows, `rest` and `other` together count every play of the
+/// kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsRankedItems")]
+pub struct RankedItems {
+    pub rows: Vec<RankedItem>,
+    pub rest: Count,
+    pub other: Count,
+}
+
+/// An item, or an artist, with its title where the node knows it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsRankedItem")]
+pub struct RankedItem {
+    #[schemars(with = "String")]
+    pub item: ItemId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub plays: u64,
+    pub heard_ms: u64,
+}
+
+/// The series played most, as [`RankedItems`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsRankedSeries")]
+pub struct RankedSeries {
+    pub rows: Vec<RankedOneSeries>,
+    pub rest: Count,
+    pub other: Count,
+}
+
+/// A series, by its key, with its name where the configuration still has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "StatisticsRankedOneSeries")]
+pub struct RankedOneSeries {
+    #[schemars(with = "String")]
+    pub series: ConfigKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub plays: u64,
+    pub heard_ms: u64,
+}
+
+/// `history.status`: what the node keeps of a profile's history and statistics (F-STAT-1, F-STAT-5, F-STAT-6): whether
+/// it records them now, the household's switches and periods, the oldest household date of the plays it still keeps
+/// and of their totals, and the first dates the household keeps as of the present date, before which the node erases
+/// what it holds at its next trim. Who may ask is as for `history.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryStatus")]
+pub struct Status {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+}
+
+impl Operation for Status {
+    const NAME: &'static str = "history.status";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = Kept;
+}
+
+/// What the node keeps of a profile's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryKept")]
+pub struct Kept {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    /// Whether the node records what the profile listens to now.
+    pub history: Recording,
+    /// Whether the node counts what the profile does now (presses, refused presses, locks and the counts of limits).
+    pub statistics: Counting,
+    /// The household's switches: history and statistics are kept for no profile while they are off.
+    pub household: Switches,
+    /// How long the household keeps plays (`detail`) and their totals (`totals`), as the configuration writes a
+    /// period: `90d`, `3y`, or `none` for plays kept only until the totals are made of them.
+    pub retention: Retention,
+    /// The household date of the oldest play the history keeps; missing where it keeps none with a date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_play: Option<String>,
+    /// The oldest household date with totals; missing where there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_totals: Option<String>,
+    /// The first household dates of plays and of totals that the household keeps as of the present date; missing
+    /// while the node does not know that date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeps_from: Option<KeepsFrom>,
+}
+
+/// Whether the node counts a profile's statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(rename = "StatisticsCounting")]
+pub enum Counting {
+    /// What the profile does is counted.
+    Counted,
+    /// Nothing is counted for the profile: the household's statistics are off, or its history, or the profile's.
+    NotCounted,
+}
+
+/// The household's switches of history and statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistorySwitches")]
+pub struct Switches {
+    pub history: bool,
+    pub statistics: bool,
+}
+
+/// The household's periods of retention.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryRetention")]
+pub struct Retention {
+    pub detail: String,
+    pub totals: String,
+}
+
+/// The first household dates the household keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryKeepsFrom")]
+pub struct KeepsFrom {
+    pub today: String,
+    pub detail: String,
+    pub totals: String,
 }

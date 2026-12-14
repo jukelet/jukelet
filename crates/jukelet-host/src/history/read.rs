@@ -7,12 +7,18 @@
 //! thread, where a press waits for it, it reads a bounded number of entries for starts and for ends, however long the
 //! history is and wherever the period asked for begins in it; a period that begins on a date begins to read where the
 //! day index ([`super::fold`]) says its plays can begin.
+//!
+//! The statistics of a period are read from the totals the fold keeps, a record a profile and household date, not
+//! from the plays: a period of a year reads at most a record a day.
 
+use jukelet_api::history::RankBy;
 use jukelet_api::history::{End, Origin, Play};
-use jukelet_core::history::{self as recorded, Entry, What};
+use jukelet_core::history::{self as recorded, Count, Day, Entry, TOTALS_VERSION, What};
 use jukelet_core::storage::{Store, StoreError};
 use jukelet_core::time::Date;
-use jukelet_domain::id::{ConfigKey, RecordId};
+use jukelet_domain::id::{ConfigKey, ItemId, RecordId};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 
 /// How many plays one answer gives at most.
@@ -252,5 +258,247 @@ fn confidence(confidence: jukelet_core::time::Confidence) -> jukelet_api::rules:
     match confidence {
         jukelet_core::time::Confidence::Trusted => jukelet_api::rules::Confidence::Trusted,
         jukelet_core::time::Confidence::Uncertain => jukelet_api::rules::Confidence::Uncertain,
+    }
+}
+
+/// How many household dates a period of statistics has at most: a year, a leap year's too.
+pub(crate) const DAYS_AT_ONCE: i32 = 366;
+
+/// How many records of totals are read from the store at once: a day's is up to some 20 KB.
+const TOTALS_READ_AT_ONCE: usize = 16;
+
+/// A record of a day's totals as far as a chart of listening needs it: the rest of the record is passed over.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct Listened {
+    version: u32,
+    #[serde(flatten)]
+    pub(crate) all: Count,
+}
+
+/// What a record of totals says of its form.
+pub(crate) trait Versioned {
+    fn version(&self) -> u32;
+}
+
+impl Versioned for Listened {
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+impl Versioned for Day {
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+/// The totals of `profile` on the dates from `first` to `last` that have them, oldest first, read as `T`, and how many
+/// of their records could not be read or are of a form this node does not know.
+pub(crate) fn totals<T: DeserializeOwned + Versioned>(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    first: Date,
+    last: Date,
+) -> Result<(Vec<(Date, T)>, u64), StoreError> {
+    let collection = super::fold::totals(profile);
+    let mut found = Vec::new();
+    let mut unreadable = 0;
+    let mut next = first.to_string();
+    loop {
+        let piece = store.scan(&collection, &next, TOTALS_READ_AT_ONCE)?;
+        let full = piece.len() == TOTALS_READ_AT_ONCE;
+        for record in piece {
+            next = format!("{}\0", record.key);
+            // The keys are dates as ISO 8601 writes them, which sort as the dates do.
+            let Ok(date) = record.key.parse::<Date>() else {
+                continue;
+            };
+            if date > last {
+                return Ok((found, unreadable));
+            }
+            match serde_json::from_slice::<T>(&record.value) {
+                Ok(day) if day.version() <= TOTALS_VERSION => found.push((date, day)),
+                _ => unreadable += 1,
+            }
+        }
+        if !full {
+            return Ok((found, unreadable));
+        }
+    }
+}
+
+/// What the totals of a period count, summed over its days.
+#[derive(Debug, Default)]
+pub(crate) struct Summed {
+    pub(crate) all: Count,
+    pub(crate) items: BTreeMap<ItemId, Count>,
+    pub(crate) artists: BTreeMap<ItemId, Count>,
+    pub(crate) series: BTreeMap<ConfigKey, Count>,
+    pub(crate) other_items: Count,
+    pub(crate) other_artists: Count,
+    pub(crate) other_series: Count,
+}
+
+/// Adds `more` to `count`.
+fn add(count: &mut Count, more: Count) {
+    count.plays = count.plays.saturating_add(more.plays);
+    count.heard_ms = count.heard_ms.saturating_add(more.heard_ms);
+}
+
+impl Summed {
+    /// The sum of the totals of `days`.
+    pub(crate) fn of<'a>(days: impl IntoIterator<Item = &'a Day>) -> Self {
+        let mut summed = Self::default();
+        for day in days {
+            add(&mut summed.all, day.all);
+            for (item, count) in &day.items {
+                add(summed.items.entry(*item).or_default(), *count);
+            }
+            for (artist, count) in &day.artists {
+                add(summed.artists.entry(*artist).or_default(), *count);
+            }
+            for (series, count) in &day.series {
+                add(summed.series.entry(series.clone()).or_default(), *count);
+            }
+            add(&mut summed.other_items, day.other.items);
+            add(&mut summed.other_artists, day.other.artists);
+            add(&mut summed.other_series, day.other.series);
+        }
+        summed
+    }
+}
+
+/// The `limit` rows of `counts` that rank first `by` plays or time heard, the other of the two and then the key
+/// deciding a tie, and the sum of the rows past them.
+pub(crate) fn rank<K: Ord>(
+    counts: BTreeMap<K, Count>,
+    limit: usize,
+    by: RankBy,
+) -> (Vec<(K, Count)>, Count) {
+    let mut rows: Vec<(K, Count)> = counts.into_iter().collect();
+    let order = |count: &Count| match by {
+        RankBy::Plays => (count.plays, count.heard_ms),
+        RankBy::Heard => (count.heard_ms, count.plays),
+    };
+    // A stable sort keeps the order of the keys among rows that tie.
+    rows.sort_by_key(|(_, count)| std::cmp::Reverse(order(count)));
+    let mut rest = Count::default();
+    for (_, count) in rows.iter().skip(limit) {
+        add(&mut rest, *count);
+    }
+    rows.truncate(limit);
+    (rows, rest)
+}
+
+/// The household date of the oldest play that `profile`'s history keeps: that of the first start with a date among
+/// its first [`ENTRIES_AT_ONCE`] entries, which a trim leaves at the journal's beginning; none where they hold none.
+pub(crate) fn oldest_play(
+    store: &dyn Store,
+    profile: &ConfigKey,
+) -> Result<Option<Date>, StoreError> {
+    let journal = recorded::journal(profile);
+    let mut from = 1;
+    let mut read = 0;
+    while read < ENTRIES_AT_ONCE {
+        let entries = store.read(&journal, from, READ_AT_ONCE as usize)?;
+        for stored in &entries {
+            from = stored.position.saturating_add(1);
+            if let Ok(Entry {
+                what: What::Started {
+                    date: Some(date), ..
+                },
+                ..
+            }) = serde_json::from_slice::<Entry>(&stored.entry)
+                && let Ok(date) = date.parse()
+            {
+                return Ok(Some(date));
+            }
+        }
+        if (entries.len() as u64) < READ_AT_ONCE {
+            return Ok(None);
+        }
+        read += READ_AT_ONCE;
+    }
+    Ok(None)
+}
+
+/// The oldest household date with totals of `profile`.
+pub(crate) fn oldest_totals(
+    store: &dyn Store,
+    profile: &ConfigKey,
+) -> Result<Option<Date>, StoreError> {
+    let collection = super::fold::totals(profile);
+    let mut next = String::new();
+    loop {
+        let piece = store.scan(&collection, &next, TOTALS_READ_AT_ONCE)?;
+        let full = piece.len() == TOTALS_READ_AT_ONCE;
+        for record in piece {
+            if let Ok(date) = record.key.parse() {
+                return Ok(Some(date));
+            }
+            next = format!("{}\0", record.key);
+        }
+        if !full {
+            return Ok(None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jukelet_core::history::Other;
+
+    fn count(plays: u64, heard_ms: u64) -> Count {
+        Count { plays, heard_ms }
+    }
+
+    fn item(number: u64) -> ItemId {
+        format!("itm_{number:0>26}").parse().unwrap()
+    }
+
+    /// The days' `other` is summed apart from the rows, so that the rows, what is past the limit and `other` count
+    /// every play of the kind.
+    #[test]
+    fn a_ranking_keeps_what_the_days_did_not_name_apart() {
+        let one = Day {
+            all: count(4, 40),
+            items: [(item(1), count(1, 10)), (item(2), count(2, 20))].into(),
+            other: Other {
+                items: count(1, 10),
+                ..Other::default()
+            },
+            ..Day::default()
+        };
+        let two = Day {
+            all: count(2, 25),
+            items: [(item(2), count(1, 5)), (item(3), count(1, 20))].into(),
+            ..Day::default()
+        };
+        let summed = Summed::of([&one, &two]);
+        assert_eq!(summed.all, count(6, 65));
+        assert_eq!(summed.other_items, count(1, 10));
+        let (rows, rest) = rank(summed.items, 1, RankBy::Plays);
+        assert_eq!(rows, [(item(2), count(3, 25))]);
+        assert_eq!(rest, count(2, 30));
+    }
+
+    /// A tie of the one decides by the other, and then by the key.
+    #[test]
+    fn a_tie_decides_by_the_other_count_and_then_the_key() {
+        let counts = [
+            (item(3), count(2, 10)),
+            (item(1), count(2, 10)),
+            (item(2), count(2, 30)),
+            (item(4), count(1, 90)),
+        ]
+        .into();
+        let (rows, _) = rank(counts, 10, RankBy::Plays);
+        let order: Vec<ItemId> = rows.iter().map(|(item, _)| *item).collect();
+        assert_eq!(order, [item(2), item(1), item(3), item(4)]);
+        let counts = [(item(1), count(5, 10)), (item(2), count(1, 90))].into();
+        let (rows, _) = rank(counts, 10, RankBy::Heard);
+        assert_eq!(rows[0].0, item(2));
     }
 }

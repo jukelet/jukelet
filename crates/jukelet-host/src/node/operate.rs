@@ -348,6 +348,15 @@ impl Node {
             (Kind::Query, history::List::NAME) => {
                 self.history_list(caller, &read(input)?).map(json)
             }
+            (Kind::Query, history::Status::NAME) => {
+                self.history_status(caller, &read(input)?).map(json)
+            }
+            (Kind::Query, history::Listening::NAME) => {
+                self.statistics_listening(caller, &read(input)?).map(json)
+            }
+            (Kind::Query, history::Top::NAME) => {
+                self.statistics_top(caller, &read(input)?).map(json)
+            }
             (Kind::Query, Notices::NAME) => {
                 read::<Notices>(input)?;
                 self.account_notices(caller).map(json)

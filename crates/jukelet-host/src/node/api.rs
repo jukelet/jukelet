@@ -30,7 +30,10 @@ use jukelet_api::config::{
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::history::{
-    Delete as HistoryDelete, Deleted, List as HistoryList, Listened, Recording,
+    Count as StatisticsCount, Counting, DayListened, Delete as HistoryDelete, Deleted, KeepsFrom,
+    Kept, List as HistoryList, Listened, Listening, ListeningDays, RankBy, Ranked, RankedItem,
+    RankedItems, RankedOneSeries, RankedSeries, Recording, Retention, Status as HistoryStatus,
+    Switches, Top,
 };
 use jukelet_api::node::{
     AccountDetails, Cell, ClearStateReplaced, Compatible, Described, NotPlayableBecause,
@@ -56,6 +59,8 @@ use jukelet_api::stream;
 use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::rules::{Limit, Reach};
+use jukelet_core::storage::StoreError;
+use jukelet_core::time::Date;
 use jukelet_core::{Event, Input, NotForAKey, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
@@ -1650,14 +1655,7 @@ impl Node {
     ) -> Result<Listened, Error> {
         crate::permissions::check::<HistoryList>(caller, None)?;
         let profile = &query.profile;
-        let recorded = (self.core.profile(profile))
-            .filter(|_| caller.grants().see_profiles.allows(profile))
-            .map(|known| known.history)
-            .ok_or_else(|| Error {
-                kind: ErrorKind::Validation,
-                message: format!("the household has no profile '{profile}'"),
-                reason: Some("no-such-profile".into()),
-            })?;
+        let recorded = self.viewed(caller, profile)?.history;
         let period = period_of(query.from.as_deref(), query.to.as_deref())?;
         let read = history_read::plays(&*self.store, profile, period, query.after, utc).map_err(
             |error| Error {
@@ -1673,15 +1671,227 @@ impl Node {
                 ));
             }
         }
-        let state = match recorded {
-            true => Recording::Recorded,
-            false => Recording::NotRecorded,
-        };
+        let state = recording(recorded);
         Ok(Listened {
             state,
             plays: read.plays,
             more_after: read.more_after,
             undated: (read.undated > 0).then_some(read.undated),
+        })
+    }
+
+    /// The profile a query of history or statistics names, where the caller may view its history; one it may not view
+    /// is refused as one the household does not have, so that the answer does not tell whether it exists (F-STAT-7).
+    fn viewed(
+        &self,
+        caller: &Caller,
+        profile: &ConfigKey,
+    ) -> Result<&jukelet_core::profile::Profile, Error> {
+        (self.core.profile(profile))
+            .filter(|_| caller.grants().see_profiles.allows(profile))
+            .ok_or_else(|| Error {
+                kind: ErrorKind::Validation,
+                message: format!("the household has no profile '{profile}'"),
+                reason: Some("no-such-profile".into()),
+            })
+    }
+
+    /// The dates of a period of statistics that the household keeps the totals of and that are not after the present
+    /// date, with the first date it keeps where the period begins before it; a period of more than
+    /// [`DAYS_AT_ONCE`](history_read::DAYS_AT_ONCE) dates is refused.
+    fn statistics_period(&self, from: &str, to: &str) -> Result<(Date, Date, Option<Date>), Error> {
+        let period = period_of(Some(from), Some(to))?;
+        let (Some(first), Some(last)) = (period.from, period.to) else {
+            unreachable!("a period of two dates has both");
+        };
+        if last.days() - first.days() >= history_read::DAYS_AT_ONCE {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!(
+                    "the period from {from} to {to} has more than {} dates",
+                    history_read::DAYS_AT_ONCE
+                ),
+                reason: Some("period-too-long".into()),
+            });
+        }
+        let today = self.core.now().map(|now| now.date);
+        let kept = today.map(|today| self.config.history.totals.first_kept(today));
+        let trimmed = kept.filter(|kept| first < *kept);
+        Ok((
+            trimmed.unwrap_or(first),
+            today.map_or(last, |today| last.min(today)),
+            trimmed,
+        ))
+    }
+
+    /// `statistics.listening`: how long a profile listened on each date of a period, from the totals of its history
+    /// (F-STAT-3, ADR 0017), for whoever may view its history.
+    pub fn statistics_listening(
+        &mut self,
+        caller: &Caller,
+        query: &Listening,
+    ) -> Result<ListeningDays, Error> {
+        crate::permissions::check::<Listening>(caller, None)?;
+        let profile = &query.profile;
+        let state = recording(self.viewed(caller, profile)?.history);
+        let (first, last, kept_from) = self.statistics_period(&query.from, &query.to)?;
+        let (found, unreadable) = match first <= last {
+            true => {
+                history_read::totals::<history_read::Listened>(&*self.store, profile, first, last)
+                    .map_err(|error| statistics_unavailable(profile, &error))?
+            }
+            false => (Vec::new(), 0),
+        };
+        let mut found = found.into_iter().peekable();
+        let mut days = Vec::new();
+        let mut all = StatisticsCount::default();
+        for day in first.days()..=last.days() {
+            let date = Date::from_days(day);
+            let mut count = jukelet_core::history::Count::default();
+            while let Some((on, kept)) = found.next_if(|(on, _)| *on <= date) {
+                if on == date {
+                    count = kept.all;
+                }
+            }
+            all.plays = all.plays.saturating_add(count.plays);
+            all.heard_ms = all.heard_ms.saturating_add(count.heard_ms);
+            days.push(DayListened {
+                date: date.to_string(),
+                plays: count.plays,
+                heard_ms: count.heard_ms,
+            });
+        }
+        Ok(ListeningDays {
+            profile: profile.clone(),
+            state,
+            kept_from: kept_from.map(|date| date.to_string()),
+            days,
+            all,
+            unreadable: (unreadable > 0).then_some(unreadable),
+        })
+    }
+
+    /// `statistics.top`: the items, artists and series a profile played most in a period, from the totals of its
+    /// history (F-STAT-3, ADR 0017), for whoever may view its history.
+    pub fn statistics_top(&mut self, caller: &Caller, query: &Top) -> Result<Ranked, Error> {
+        crate::permissions::check::<Top>(caller, None)?;
+        let profile = &query.profile;
+        let state = recording(self.viewed(caller, profile)?.history);
+        let limit = query.limit.unwrap_or(10);
+        if !(1..=100).contains(&limit) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("'limit' is from 1 to 100, not {limit}"),
+                reason: Some("malformed".into()),
+            });
+        }
+        let limit = limit as usize;
+        let by = query.by.unwrap_or(RankBy::Plays);
+        let (first, last, kept_from) = self.statistics_period(&query.from, &query.to)?;
+        let (found, unreadable) = match first <= last {
+            true => history_read::totals::<jukelet_core::history::Day>(
+                &*self.store,
+                profile,
+                first,
+                last,
+            )
+            .map_err(|error| statistics_unavailable(profile, &error))?,
+            false => (Vec::new(), 0),
+        };
+        let summed = history_read::Summed::of(found.iter().map(|(_, day)| day));
+        let count = |count: jukelet_core::history::Count| StatisticsCount {
+            plays: count.plays,
+            heard_ms: count.heard_ms,
+        };
+        let titled = |ranked: Vec<(jukelet_domain::id::ItemId, jukelet_core::history::Count)>| {
+            (ranked.into_iter())
+                .map(|(item, counted)| RankedItem {
+                    item,
+                    title: self.core.title(item).map(str::to_owned),
+                    plays: counted.plays,
+                    heard_ms: counted.heard_ms,
+                })
+                .collect()
+        };
+        let (items, items_rest) = history_read::rank(summed.items, limit, by);
+        let (artists, artists_rest) = history_read::rank(summed.artists, limit, by);
+        let (series, series_rest) = history_read::rank(summed.series, limit, by);
+        Ok(Ranked {
+            profile: profile.clone(),
+            state,
+            kept_from: kept_from.map(|date| date.to_string()),
+            all: count(summed.all),
+            items: RankedItems {
+                rows: titled(items),
+                rest: count(items_rest),
+                other: count(summed.other_items),
+            },
+            artists: RankedItems {
+                rows: titled(artists),
+                rest: count(artists_rest),
+                other: count(summed.other_artists),
+            },
+            series: RankedSeries {
+                rows: (series.into_iter())
+                    .map(|(series, counted)| RankedOneSeries {
+                        name: (self.core.series_setup(&series)).map(|setup| setup.name.clone()),
+                        series,
+                        plays: counted.plays,
+                        heard_ms: counted.heard_ms,
+                    })
+                    .collect(),
+                rest: count(series_rest),
+                other: count(summed.other_series),
+            },
+            unreadable: (unreadable > 0).then_some(unreadable),
+        })
+    }
+
+    /// `history.status`: what the node keeps of a profile's history and statistics, for whoever may view its history
+    /// (F-STAT-1, F-STAT-5, F-STAT-6).
+    pub fn history_status(
+        &mut self,
+        caller: &Caller,
+        query: &HistoryStatus,
+    ) -> Result<Kept, Error> {
+        crate::permissions::check::<HistoryStatus>(caller, None)?;
+        let profile = &query.profile;
+        let known = self.viewed(caller, profile)?;
+        let (history, statistics) = (known.history, known.statistics);
+        let unavailable = |error: StoreError| statistics_unavailable(profile, &error);
+        let oldest_play = history_read::oldest_play(&*self.store, profile).map_err(unavailable)?;
+        let oldest_totals =
+            history_read::oldest_totals(&*self.store, profile).map_err(unavailable)?;
+        let settings = &self.config.history;
+        let period = |period: jukelet_core::config::Period| match period {
+            jukelet_core::config::Period::Days(days) => format!("{days}d"),
+            jukelet_core::config::Period::Years(years) => format!("{years}y"),
+        };
+        let keeps_from = self.core.now().map(|now| KeepsFrom {
+            today: now.date.to_string(),
+            detail: (settings.detail)
+                .map_or(now.date, |detail| detail.first_kept(now.date))
+                .to_string(),
+            totals: settings.totals.first_kept(now.date).to_string(),
+        });
+        Ok(Kept {
+            profile: profile.clone(),
+            history: recording(history),
+            statistics: match statistics {
+                true => Counting::Counted,
+                false => Counting::NotCounted,
+            },
+            household: Switches {
+                history: settings.history,
+                statistics: settings.statistics,
+            },
+            retention: Retention {
+                detail: settings.detail.map_or_else(|| "none".to_owned(), period),
+                totals: period(settings.totals),
+            },
+            oldest_play: oldest_play.map(|date| date.to_string()),
+            oldest_totals: oldest_totals.map(|date| date.to_string()),
+            keeps_from,
         })
     }
 
@@ -3681,6 +3891,23 @@ fn no_series(series: &ConfigKey) -> Error {
         kind: ErrorKind::Validation,
         message: format!("there is no series '{series}'"),
         reason: Some("no-such-series".into()),
+    }
+}
+
+/// Whether a profile's history is recorded, as a query of history says it.
+fn recording(recorded: bool) -> Recording {
+    match recorded {
+        true => Recording::Recorded,
+        false => Recording::NotRecorded,
+    }
+}
+
+/// The answer to a query of statistics whose totals the store could not read.
+fn statistics_unavailable(profile: &ConfigKey, error: &StoreError) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!("the history of '{profile}' cannot be read: {error}"),
+        reason: None,
     }
 }
 

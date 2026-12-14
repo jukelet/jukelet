@@ -90,7 +90,12 @@ fn table(name: &str) -> &'static str {
         // The program's own schema of the configuration, which names nothing of the household.
         | "config.schema" => "yyyyay y",
         // The profile the call names is checked once it is read.
-        "series.entries" | "rules.explain" | "history.list" => "yyyyay y",
+        "series.entries"
+        | "rules.explain"
+        | "history.list"
+        | "history.status"
+        | "statistics.listening"
+        | "statistics.top" => "yyyyay y",
         "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay y",
         // What a key of the station does: a guest, who has no grant to control playback, uses the device itself. A
         // token's volume is held to the ceiling, as a key's is, and its scene as its press is, before any step runs.
@@ -331,7 +336,12 @@ fn example(name: &str) -> Value {
             json!({ "output": "browser/tab" })
         }
         "scene.run" => json!({ "station": "demo", "scene": "evening" }),
-        "profile.favourites" | "history.list" | "history.delete" => json!({ "profile": "family" }),
+        "profile.favourites" | "history.list" | "history.delete" | "history.status" => {
+            json!({ "profile": "family" })
+        }
+        "statistics.listening" | "statistics.top" => {
+            json!({ "profile": "family", "from": "2026-12-01", "to": "2026-12-07" })
+        }
         "progress.finish" => json!({ "profile": "family", "item": item }),
         "screen.users" => json!({ "screen": "stories" }),
         "series.entries" | "series.restart" | "series.step-back" => {
@@ -405,6 +415,9 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "scene.run" => done(node.run_scene(caller, &given(name))),
         "profile.favourites" => done(node.favourites(caller, &given(name))),
         "history.list" => done(node.history_list(caller, &given(name))),
+        "history.status" => done(node.history_status(caller, &given(name))),
+        "statistics.listening" => done(node.statistics_listening(caller, &given(name))),
+        "statistics.top" => done(node.statistics_top(caller, &given(name))),
         "history.delete" => done(node.history_delete(caller, &given(name))),
         "progress.finish" => done(node.finish_progress(caller, &given(name))),
         "rules.explain" => done(node.explain_rules(caller, &given(name))),
@@ -571,7 +584,14 @@ fn an_integration_is_held_to_its_grants_whatever_operations_it_is_let_ask() {
     }
     // What depends on a profile is not shown to it either: it may view no profile's history, and is answered as for a
     // profile the household does not have.
-    for name in ["profile.favourites", "history.list", "favourite.set"] {
+    for name in [
+        "profile.favourites",
+        "history.list",
+        "history.status",
+        "statistics.listening",
+        "statistics.top",
+        "favourite.set",
+    ] {
         let (_, kind, _) = (jukelet_api::document::permissions().into_iter())
             .find(|(each, _, _)| *each == name)
             .unwrap();
@@ -1049,9 +1069,12 @@ fn users_of_the_household() -> Users {
 }
 
 /// The operations whose input is checked for its caller too, once it is read: a profile it names, or the user.
-const READ_FIRST: [&str; 7] = [
+const READ_FIRST: [&str; 10] = [
     "series.entries",
     "history.list",
+    "history.status",
+    "statistics.listening",
+    "statistics.top",
     "profile.favourites",
     "rules.explain",
     "favourite.set",
