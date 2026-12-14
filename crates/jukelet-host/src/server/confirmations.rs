@@ -13,7 +13,8 @@
 //!
 //! The calls are kept in memory only: a restart forgets them, and a token asks again. The table is bounded: a call
 //! waits [`PENDING_MINUTES`] at most, what came of one is kept [`KEPT_MINUTES`], a token has at most
-//! [`PENDING_MOST_A_TOKEN`] waiting and all tokens together [`KEPT_MOST`] kept, and a body is at most [`BODY_MOST`]
+//! [`PENDING_MOST_A_TOKEN`] waiting, all tokens of a user [`PENDING_MOST_A_USER`], and all tokens together
+//! [`KEPT_MOST`] kept, and a body is at most [`BODY_MOST`]
 //! bytes. Each step is in the audit trail: asked, approved, denied, expired; what the call then did is traced as the
 //! command traces it, with the token as who did it.
 
@@ -27,7 +28,7 @@ use jukelet_api::Operation;
 use jukelet_api::audit::Audited;
 use jukelet_api::confirmation::{
     BODY_MOST, Confirmation, Confirmations as Listed, KEPT_MINUTES, KEPT_MOST, List,
-    PENDING_MINUTES, PENDING_MOST_A_TOKEN, State,
+    PENDING_MINUTES, PENDING_MOST_A_TOKEN, PENDING_MOST_A_USER, State,
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::history::{Delete, Deleted};
@@ -265,6 +266,19 @@ pub(super) async fn hold(
                 message: format!(
                     "the token has {PENDING_MOST_A_TOKEN} calls that wait for a person already: a person answers them \
                      first"
+                ),
+                reason: Some("too-many-pending".into()),
+            });
+        }
+        let of_user = (kept.iter().filter(waiting))
+            .filter(|call| call.user == user)
+            .count();
+        if of_user >= PENDING_MOST_A_USER {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "the tokens of '{user}' have {PENDING_MOST_A_USER} calls that wait for a person already: a person \
+                     answers them first"
                 ),
                 reason: Some("too-many-pending".into()),
             });

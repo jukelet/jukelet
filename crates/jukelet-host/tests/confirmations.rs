@@ -869,3 +869,28 @@ fn an_approved_deletion_of_a_history_is_made_whole() {
         "{listed}"
     );
 }
+
+/// One user's tokens do not fill the table: all of them together have at most 16 calls waiting, so another user's token
+/// still has its call wait for a person.
+#[test]
+fn one_user_s_tokens_do_not_keep_another_s_calls_from_waiting() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let start = json!({ "station": "demo", "mode": "evening" });
+    let mut waited = 0;
+    for name in ["first", "second", "third"] {
+        let secret = bearer(&token(at, &ada, name, json!(["read", "control"])));
+        for _ in 0..8 {
+            let reply = command(at, &secret, "station.start-mode", start.clone());
+            match reply.status {
+                202 => waited += 1,
+                _ => assert_eq!(status_and_reason(&reply), (409, json!("too-many-pending"))),
+            }
+        }
+    }
+    assert_eq!(waited, 16, "ada's tokens have 16 calls waiting at most");
+    let bob = signed_in(at, "bob");
+    let assistant = bearer(&token(at, &bob, "assistant", json!(["read", "control"])));
+    waiting(&command(at, &assistant, "station.start-mode", start));
+}

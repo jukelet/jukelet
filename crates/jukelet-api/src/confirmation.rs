@@ -26,9 +26,12 @@ pub const PENDING_MINUTES: u32 = 15;
 /// For how many minutes the node keeps what came of a confirmation once it was answered or ended.
 pub const KEPT_MINUTES: u32 = 60;
 
-/// How many confirmations the node keeps at most, of every token together, and how many may wait for one token.
+/// How many confirmations the node keeps at most, of every token together, and how many may wait for one token and
+/// for all tokens of one user together: so that one user's tokens do not fill the table and keep every other user's
+/// calls from waiting.
 pub const KEPT_MOST: usize = 64;
 pub const PENDING_MOST_A_TOKEN: usize = 8;
+pub const PENDING_MOST_A_USER: usize = 16;
 
 /// The longest body of a call that waits for a confirmation, in bytes. A longer one is refused, and made signed in.
 pub const BODY_MOST: usize = 64 * 1024;
