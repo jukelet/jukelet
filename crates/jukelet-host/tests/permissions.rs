@@ -103,8 +103,9 @@ fn table(name: &str) -> &'static str {
         // Deleting a history corrects what the node keeps of a profile: the profile the call names is checked once it
         // is read. It cannot be undone.
         "history.delete" => "yyypap c",
-        // Each edit is checked by its section once the change is read.
-        "config.change" | "config.overrides" => "yyypap y",
+        // Each edit is checked by its section once the change is read; the configuration and its overrides are shown
+        // by the sections the caller may edit.
+        "config.change" | "config.overrides" | "config.get" => "yyypap y",
         // What the step it takes back changed is checked by its section once the step is found. A token takes back
         // only its own steps.
         "config.undo" => "yyypap y",
@@ -367,6 +368,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "behaviour.explain" => done(node.explain(caller, &given(name))),
         "config.change" => done(node.change_configuration(caller, &given(name))),
         "config.overrides" => done(node.overrides(caller)),
+        "config.get" => done(node.config_get(caller, &given(name))),
         "config.history" => done(node.config_history(caller, &given(name))),
         "config.undo" => done(node.config_undo(caller, &given(name))),
         "config.revert" => done(node.config_revert(caller, &given(name))),

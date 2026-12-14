@@ -764,6 +764,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/config.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `config.get`: the configuration as the household's documents, the packs and the defaults say it now, merged, whole or one section, with where each value is written
+         * @description Who may call it: A caller that may edit any part of the configuration.
+         */
+        get: operations["config.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/config.history": {
         parameters: {
             query?: never;
@@ -1557,6 +1577,54 @@ export interface components {
         };
         /** @description How far a time can be relied on (ADR 0018). */
         Confidence: "trusted" | "uncertain";
+        /** @description The configuration as it is now, for an editor. */
+        ConfigCurrent: {
+            /**
+             * @description The merge of the layers, shaped as a document of `config.schema` is: the sections the caller is shown, or the
+             *     one it asked for.
+             */
+            configuration: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description Where each value of `configuration` is written, value by value: each value that is not a map, and each empty
+             *     map, in the order of their paths. The layer `files` is the household's own documents, which `config.change`
+             *     edits in place; a value of `packs` or `defaults` is overridden there.
+             */
+            origins: components["schemas"]["ConfigOrigin"][];
+            /**
+             * @description What the household's documents are now, as a digest of their paths and texts: it changes with every change of
+             *     them, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.
+             */
+            revision: string;
+            /**
+             * @description The step of `config.history` that left the documents as they are now; missing while the node keeps no
+             *     history, and while a person's edit of a file is not yet a step of it.
+             */
+            step?: string | null;
+            /** @description The paths of the values that differ from what is written, as said above. */
+            withheld?: string[][];
+        };
+        /**
+         * @description `config.get`: the configuration as the household's documents, the packs and the defaults say it now, merged, whole
+         *     or one section, with where each value is written. It is what an editor shows before it calls `config.change`: the
+         *     paths of its values are those an edit names, and the rules that templates make are not in it, as no document
+         *     writes them. It is read from the documents as they are, which the node runs once they are valid.
+         *
+         *     A caller is shown the sections it may edit, as `config.change` lets it, and none of a profile it may not be told
+         *     of; elsewhere such a profile's key reads `private`. What can grant access is withheld: every text value of a
+         *     header of an HTTP request, every value of a member whose name says it holds a password, a token, a secret or a
+         *     key, and of every address the name and password before its host, its query and a segment of its path that looks
+         *     like a token, as the node's log leaves them out. `{ secret: <name> }` names a secret and is shown. Each value that
+         *     differs from what is written is listed in `withheld`, and an editor does not write it back.
+         */
+        ConfigGet: {
+            /**
+             * @description One section of a document, as `rules`. A section the configuration does not have is refused with those it
+             *     has, as `config.schema` refuses it; one the caller may not edit is refused as `config.change` would refuse it.
+             */
+            section?: string | null;
+        };
         /**
          * @description `config.history`: the steps of the history of the configuration, oldest first (ADR 0044). Each says who made it,
          *     how, and what it changed in the household's documents, as a unified diff. `after` gives only the steps after the
@@ -1571,6 +1639,22 @@ export interface components {
          *     a node that keeps the history begins it again from them.
          */
         ConfigHistoryDelete: Record<string, never>;
+        /** @description Where one value of the configuration is written. */
+        ConfigOrigin: {
+            /** Format: uint64 */
+            column?: number | null;
+            /** @description The document: a file's path on the node. */
+            document: string;
+            /** @description The layer: `defaults`, `packs` or `files`. */
+            layer: string;
+            /**
+             * Format: uint64
+             * @description The line and the column in the document, counted from 1, where they are known.
+             */
+            line?: number | null;
+            /** @description The keys that lead to the value. */
+            path: string[];
+        };
         /**
          * @description `config.restore`: bring the household's documents back to what they were before a step, by taking back that step
          *     and every later one, newest first. It is refused for a step before where the history begins, and when what results
@@ -5161,6 +5245,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Explained"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.get": {
+        parameters: {
+            query?: {
+                section?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigCurrent"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */

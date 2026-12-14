@@ -23,8 +23,9 @@ use jukelet_api::account::{
 use jukelet_api::audit::{Audited, Entry as Audit, Log as AuditLog, Trail};
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{
-    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overridden, Restore,
-    Revert, Schema as ConfigSchema, StepKind, Steps, Undo,
+    Change, Current, Get as ConfigGet, History as ConfigHistory,
+    HistoryDelete as ConfigHistoryDelete, Overridden, Restore, Revert, Schema as ConfigSchema,
+    StepKind, Steps, Undo,
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
@@ -1016,6 +1017,83 @@ impl Node {
             !hidden && crate::permissions::may_edit_at(caller, &each.path, &private)
         });
         Ok(overridden)
+    }
+
+    /// `config.get`: the configuration as the documents say it now, as far as the caller may edit it, section by
+    /// section as `config.overrides` shows it, and without what can grant access or names a profile the caller may not
+    /// be told of ([`crate::config::withheld`]). An administrator, and this machine, are shown every section.
+    pub fn config_get(&mut self, caller: &Caller, query: &ConfigGet) -> Result<Current, Error> {
+        crate::permissions::check::<ConfigGet>(caller, None)?;
+        let shown = |section: &str, private: &dyn Fn(&str) -> bool| match section {
+            // Each profile is asked about by itself below: the section is shown to a caller that may edit a public one.
+            "profiles" => {
+                let public = ["profiles".to_owned(), String::new()];
+                crate::permissions::may_edit_at(caller, &public, |_| false)
+            }
+            _ => crate::permissions::may_edit_at(caller, &[section.to_owned()], private),
+        };
+        if let Some(section) = &query.section {
+            let private = self.private_for(caller);
+            if !schema::sections().contains(&section.as_str()) {
+                return Err(Error {
+                    kind: ErrorKind::Validation,
+                    message: schema::NoSuchSection {
+                        asked: section.clone(),
+                    }
+                    .to_string(),
+                    reason: Some("no-such-section".into()),
+                });
+            }
+            if !shown(section, &private) {
+                let edit = jukelet_api::config::Edit::Drop {
+                    path: vec![section.clone()],
+                };
+                crate::permissions::may_edit(caller, core::slice::from_ref(&edit), &private)?;
+            }
+        }
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_configuration_files());
+        };
+        let current = configuration.current(self);
+        self.configuration = Some(configuration);
+        let mut current = current?;
+        let private = self.private_for(caller);
+        let profiles: Vec<String> = (current.configuration.get("profiles"))
+            .and_then(serde_json::Value::as_object)
+            .map(|profiles| profiles.keys().cloned().collect())
+            .unwrap_or_default();
+        let hidden: BTreeSet<String> = (profiles.iter())
+            .filter(|key| (key.parse().ok()).is_some_and(|key| self.hidden_from(caller, &key)))
+            .cloned()
+            .collect();
+        let profile_shown = |key: &str| {
+            !hidden.contains(key)
+                && crate::permissions::may_edit_at(
+                    caller,
+                    &["profiles".to_owned(), key.to_owned()],
+                    &private,
+                )
+        };
+        current.configuration.retain(|section, _| {
+            query.section.as_ref().is_none_or(|asked| asked == section) && shown(section, &private)
+        });
+        if let Some(serde_json::Value::Object(profiles)) = current.configuration.get_mut("profiles")
+        {
+            profiles.retain(|key, _| profile_shown(key));
+        }
+        current
+            .origins
+            .retain(|origin| match origin.path.as_slice() {
+                [section, ..] if !current.configuration.contains_key(section) => false,
+                [section, profile, ..] if section == "profiles" => profile_shown(profile),
+                _ => true,
+            });
+        crate::config::withheld::withhold(
+            &mut current.configuration,
+            &hidden,
+            &mut current.withheld,
+        );
+        Ok(current)
     }
 
     /// Which profiles count as private for what `caller` may edit: those the configuration makes private, as the core

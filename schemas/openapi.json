@@ -1057,6 +1057,65 @@
           }
         ]
       },
+      "ConfigCurrent": {
+        "additionalProperties": false,
+        "description": "The configuration as it is now, for an editor.",
+        "properties": {
+          "configuration": {
+            "additionalProperties": true,
+            "description": "The merge of the layers, shaped as a document of `config.schema` is: the sections the caller is shown, or the\none it asked for.",
+            "type": "object"
+          },
+          "origins": {
+            "description": "Where each value of `configuration` is written, value by value: each value that is not a map, and each empty\nmap, in the order of their paths. The layer `files` is the household's own documents, which `config.change`\nedits in place; a value of `packs` or `defaults` is overridden there.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigOrigin"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "description": "What the household's documents are now, as a digest of their paths and texts: it changes with every change of\nthem, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.",
+            "type": "string"
+          },
+          "step": {
+            "description": "The step of `config.history` that left the documents as they are now; missing while the node keeps no\nhistory, and while a person's edit of a file is not yet a step of it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "withheld": {
+            "description": "The paths of the values that differ from what is written, as said above.",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "configuration",
+          "origins",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ConfigGet": {
+        "additionalProperties": false,
+        "description": "`config.get`: the configuration as the household's documents, the packs and the defaults say it now, merged, whole\nor one section, with where each value is written. It is what an editor shows before it calls `config.change`: the\npaths of its values are those an edit names, and the rules that templates make are not in it, as no document\nwrites them. It is read from the documents as they are, which the node runs once they are valid.\n\nA caller is shown the sections it may edit, as `config.change` lets it, and none of a profile it may not be told\nof; elsewhere such a profile's key reads `private`. What can grant access is withheld: every text value of a\nheader of an HTTP request, every value of a member whose name says it holds a password, a token, a secret or a\nkey, and of every address the name and password before its host, its query and a segment of its path that looks\nlike a token, as the node's log leaves them out. `{ secret: <name> }` names a secret and is shown. Each value that\ndiffers from what is written is listed in `withheld`, and an editor does not write it back.",
+        "properties": {
+          "section": {
+            "description": "One section of a document, as `rules`. A section the configuration does not have is refused with those it\nhas, as `config.schema` refuses it; one the caller may not edit is refused as `config.change` would refuse it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ConfigHistory": {
         "additionalProperties": false,
         "description": "`config.history`: the steps of the history of the configuration, oldest first (ADR 0044). Each says who made it,\nhow, and what it changed in the household's documents, as a unified diff. `after` gives only the steps after the\none it names, which an earlier answer gave; at most a hundred come in one answer. An answer of a node that keeps\nno history has no steps.",
@@ -1073,6 +1132,50 @@
       "ConfigHistoryDelete": {
         "additionalProperties": false,
         "description": "`config.history-delete`: delete every step of the history of the configuration. The documents stay as they are;\na node that keeps the history begins it again from them.",
+        "type": "object"
+      },
+      "ConfigOrigin": {
+        "additionalProperties": false,
+        "description": "Where one value of the configuration is written.",
+        "properties": {
+          "column": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "document": {
+            "description": "The document: a file's path on the node.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer: `defaults`, `packs` or `files`.",
+            "type": "string"
+          },
+          "line": {
+            "description": "The line and the column in the document, counted from 1, where they are known.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The keys that lead to the value.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "layer",
+          "document"
+        ],
         "type": "object"
       },
       "ConfigRestore": {
@@ -8015,6 +8118,78 @@
         ],
         "summary": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one",
         "x-permission": "signed-in"
+      }
+    },
+    "/api/v1/queries/config.get": {
+      "get": {
+        "description": "Who may call it: A caller that may edit any part of the configuration.",
+        "operationId": "config.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "description": "One section of a document, as `rules`. A section the configuration does not have is refused with those it\nhas, as `config.schema` refuses it; one the caller may not edit is refused as `config.change` would refuse it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigCurrent"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`config.get`: the configuration as the household's documents, the packs and the defaults say it now, merged, whole or one section, with where each value is written",
+        "x-permission": "edit-any"
       }
     },
     "/api/v1/queries/config.history": {

@@ -8,8 +8,9 @@ use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, S
 use jukelet_api::audit;
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{
-    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overrides,
-    Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema, Undo as ConfigUndo,
+    Change, Get as ConfigGet, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete,
+    Overrides, Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema,
+    Undo as ConfigUndo,
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
@@ -265,6 +266,7 @@ impl Node {
             (Kind::Query, Search::NAME) => self.search(caller, &read(input)?).map(json),
             (Kind::Query, Entries::NAME) => self.series_entries(caller, &read(input)?).map(json),
             (Kind::Query, Users::NAME) => self.screen_users(caller, &read(input)?).map(json),
+            (Kind::Query, ConfigGet::NAME) => self.config_get(caller, &read(input)?).map(json),
             (Kind::Query, Overrides::NAME) => {
                 read::<Overrides>(input)?;
                 self.overrides(caller).map(json)

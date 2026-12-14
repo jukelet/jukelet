@@ -11,7 +11,9 @@
 use crate::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use crate::audit;
 use crate::behaviour::Explain;
-use crate::config::{Change, History, HistoryDelete, Overrides, Restore, Revert, Schema, Undo};
+use crate::config::{
+    Change, Get as ConfigGet, History, HistoryDelete, Overrides, Restore, Revert, Schema, Undo,
+};
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
@@ -75,6 +77,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<audit::Log>(schemas),
         describe::<Explain>(schemas),
         describe::<Change>(schemas),
+        describe::<ConfigGet>(schemas),
         describe::<Overrides>(schemas),
         describe::<Schema>(schemas),
         describe::<History>(schemas),

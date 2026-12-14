@@ -14,6 +14,7 @@ pub mod journal;
 pub mod pack;
 pub mod schema;
 pub mod watch;
+pub mod withheld;
 
 pub use jukelet_core::config::Config;
 pub use jukelet_core::config::SourceInstance;
