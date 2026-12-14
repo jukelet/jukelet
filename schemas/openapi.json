@@ -1235,7 +1235,7 @@
             ]
           },
           "document": {
-            "description": "The document: a file's path on the node.",
+            "description": "The document: a file's path on the node; `[withheld]` where the path has the key of a profile the caller may\nnot be told of in it, and then without `line` and `column`.",
             "type": "string"
           },
           "layer": {
