@@ -293,17 +293,17 @@ impl Versioned for Day {
     }
 }
 
-/// The totals of `profile` on the dates from `first` to `last` that have them, oldest first, read as `T`, and how many
-/// of their records could not be read or are of a form this node does not know.
+/// The totals of `profile` on the dates from `first` to `last` that have them, oldest first, read as `T`, and the
+/// dates whose records could not be read or are of a form this node does not know.
 pub(crate) fn totals<T: DeserializeOwned + Versioned>(
     store: &dyn Store,
     profile: &ConfigKey,
     first: Date,
     last: Date,
-) -> Result<(Vec<(Date, T)>, u64), StoreError> {
+) -> Result<(Vec<(Date, T)>, Vec<Date>), StoreError> {
     let collection = super::fold::totals(profile);
     let mut found = Vec::new();
-    let mut unreadable = 0;
+    let mut unreadable = Vec::new();
     let mut next = first.to_string();
     loop {
         let piece = store.scan(&collection, &next, TOTALS_READ_AT_ONCE)?;
@@ -319,7 +319,7 @@ pub(crate) fn totals<T: DeserializeOwned + Versioned>(
             }
             match serde_json::from_slice::<T>(&record.value) {
                 Ok(day) if day.version() <= TOTALS_VERSION => found.push((date, day)),
-                _ => unreadable += 1,
+                _ => unreadable.push(date),
             }
         }
         if !full {

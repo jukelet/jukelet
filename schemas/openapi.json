@@ -5346,7 +5346,7 @@
       },
       "StatisticsDay": {
         "additionalProperties": false,
-        "description": "How many plays started on a household date and how long they were heard.",
+        "description": "How many plays started on a household date and how long they were heard; neither where the node could not read\nthe date's totals, which `unreadable` then says.",
         "properties": {
           "date": {
             "type": "string"
@@ -5354,18 +5354,25 @@
           "heard-ms": {
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "plays": {
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unreadable": {
+            "type": "boolean"
           }
         },
         "required": [
-          "date",
-          "plays",
-          "heard-ms"
+          "date"
         ],
         "type": "object"
       },
@@ -5375,10 +5382,10 @@
         "properties": {
           "all": {
             "$ref": "#/components/schemas/StatisticsCount",
-            "description": "The sum of the days given."
+            "description": "The sum of the days given whose totals the node read."
           },
           "days": {
-            "description": "Each date of the period, oldest first, from the first one kept to the last one that is not after the present\ndate; a date with no plays counts none.",
+            "description": "Each date of the period, oldest first, from the first one kept to the last one that is not after the present\ndate; a date with no plays counts none, and a date whose totals the node could not read is marked so, without\nnumbers, so that a chart shows a gap and not a day without listening.",
             "items": {
               "$ref": "#/components/schemas/StatisticsDay"
             },
@@ -5399,7 +5406,7 @@
             "description": "Whether the node records the profile's history now, of which the totals are made."
           },
           "unreadable": {
-            "description": "How many dates' totals the node could not read; they are missing from `days` and from `all`. Missing where it\nread every one.",
+            "description": "How many dates' totals the node could not read: the days marked `unreadable`, which `all` does not count.\nMissing where it read every one.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -5477,7 +5484,7 @@
             "description": "Whether the node records the profile's history now, of which the totals are made."
           },
           "unreadable": {
-            "description": "As in `statistics.listening`.",
+            "description": "How many dates' totals the node could not read, of which nothing is counted; missing where it read every one.",
             "format": "uint64",
             "minimum": 0,
             "type": [

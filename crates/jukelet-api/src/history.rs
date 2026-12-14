@@ -242,24 +242,30 @@ pub struct ListeningDays {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_from: Option<String>,
     /// Each date of the period, oldest first, from the first one kept to the last one that is not after the present
-    /// date; a date with no plays counts none.
+    /// date; a date with no plays counts none, and a date whose totals the node could not read is marked so, without
+    /// numbers, so that a chart shows a gap and not a day without listening.
     pub days: Vec<DayListened>,
-    /// The sum of the days given.
+    /// The sum of the days given whose totals the node read.
     pub all: Count,
-    /// How many dates' totals the node could not read; they are missing from `days` and from `all`. Missing where it
-    /// read every one.
+    /// How many dates' totals the node could not read: the days marked `unreadable`, which `all` does not count.
+    /// Missing where it read every one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<u64>,
 }
 
-/// How many plays started on a household date and how long they were heard.
+/// How many plays started on a household date and how long they were heard; neither where the node could not read
+/// the date's totals, which `unreadable` then says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "StatisticsDay")]
 pub struct DayListened {
     pub date: String,
-    pub plays: u64,
-    pub heard_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plays: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub unreadable: bool,
 }
 
 /// Plays and how long they were heard, in milliseconds, pauses and announcements left out.
@@ -329,7 +335,7 @@ pub struct Ranked {
     pub items: RankedItems,
     pub artists: RankedItems,
     pub series: RankedSeries,
-    /// As in `statistics.listening`.
+    /// How many dates' totals the node could not read, of which nothing is counted; missing where it read every one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<u64>,
 }

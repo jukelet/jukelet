@@ -3582,21 +3582,26 @@ export interface components {
         };
         /** @description Whether the node counts a profile's statistics. */
         StatisticsCounting: "counted" | "not-counted";
-        /** @description How many plays started on a household date and how long they were heard. */
+        /**
+         * @description How many plays started on a household date and how long they were heard; neither where the node could not read
+         *     the date's totals, which `unreadable` then says.
+         */
         StatisticsDay: {
             date: string;
             /** Format: uint64 */
-            "heard-ms": number;
+            "heard-ms"?: number | null;
             /** Format: uint64 */
-            plays: number;
+            plays?: number | null;
+            unreadable?: boolean;
         };
         /** @description How long a profile listened, day by day. */
         StatisticsListened: {
-            /** @description The sum of the days given. */
+            /** @description The sum of the days given whose totals the node read. */
             all: components["schemas"]["StatisticsCount"];
             /**
              * @description Each date of the period, oldest first, from the first one kept to the last one that is not after the present
-             *     date; a date with no plays counts none.
+             *     date; a date with no plays counts none, and a date whose totals the node could not read is marked so, without
+             *     numbers, so that a chart shows a gap and not a day without listening.
              */
             days: components["schemas"]["StatisticsDay"][];
             /**
@@ -3610,8 +3615,8 @@ export interface components {
             state: components["schemas"]["HistoryRecording"];
             /**
              * Format: uint64
-             * @description How many dates' totals the node could not read; they are missing from `days` and from `all`. Missing where it
-             *     read every one.
+             * @description How many dates' totals the node could not read: the days marked `unreadable`, which `all` does not count.
+             *     Missing where it read every one.
              */
             unreadable?: number | null;
         };
@@ -3657,7 +3662,7 @@ export interface components {
             state: components["schemas"]["HistoryRecording"];
             /**
              * Format: uint64
-             * @description As in `statistics.listening`.
+             * @description How many dates' totals the node could not read, of which nothing is counted; missing where it read every one.
              */
             unreadable?: number | null;
         };
