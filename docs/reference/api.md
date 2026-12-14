@@ -161,7 +161,8 @@ the asking token, it fails. While it waits, `confirmation.list` gives the end it
 
 The node keeps a token's command that a person confirms first, with the arguments it was sent, for 15 minutes; a
 signed-in person approves it in the WebUI, or denies it, and only then is it made, once, exactly as it was asked.
-Nothing that waits is made otherwise, and nothing is kept across a restart of the node.
+Nothing that waits is made otherwise, and nothing is kept across a restart of the node. A body the command could not
+read is answered `malformed` at once, as when the command is made, and nothing waits.
 
 - `confirmation.list` gives the confirmations the caller may see, the oldest first, or the one it names with `id`: a
   token those of its own calls, a signed-in user those of its own tokens, and one that may administer the node every

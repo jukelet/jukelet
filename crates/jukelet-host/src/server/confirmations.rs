@@ -295,6 +295,11 @@ pub(super) async fn hold(
             return super::failure(ErrorKind::Validation, "malformed", &error.to_string());
         }
     };
+    // A call the command could not read is answered so now, as when it is made, and not kept for a person to approve
+    // what would only fail then.
+    if let Some(Err(error)) = readable(name, &arguments) {
+        return super::failure(ErrorKind::Validation, "malformed", &error.to_string());
+    }
     if let Some(refused) = carries_access(name, &arguments) {
         return respond(&refused);
     }
@@ -411,6 +416,36 @@ pub(super) async fn hold(
              says what became of it"
         ),
         reason: Some(id),
+    })
+}
+
+/// Whether the command `name` reads `arguments` as its body, as it does when it is made; none for a command that is
+/// never kept for a person.
+fn readable(name: &str, arguments: &Value) -> Option<Result<(), serde_json::Error>> {
+    fn read<T: serde::de::DeserializeOwned>(arguments: &Value) -> Result<(), serde_json::Error> {
+        T::deserialize(arguments).map(drop)
+    }
+    use jukelet_api::{account, config, node, rules, station, surface, token, user};
+    Some(match name {
+        station::StartMode::NAME => read::<station::StartMode>(arguments),
+        station::StopMode::NAME => read::<station::StopMode>(arguments),
+        rules::Reset::NAME => read::<rules::Reset>(arguments),
+        token::MakeToken::NAME => read::<token::MakeToken>(arguments),
+        token::RevokeToken::NAME => read::<token::RevokeToken>(arguments),
+        user::RemoveUser::NAME => read::<user::RemoveUser>(arguments),
+        user::SetRole::NAME => read::<user::SetRole>(arguments),
+        account::SignOut::NAME => read::<account::SignOut>(arguments),
+        node::RestartPlugin::NAME => read::<node::RestartPlugin>(arguments),
+        node::ClearStateReplaced::NAME => read::<node::ClearStateReplaced>(arguments),
+        Delete::NAME => read::<Delete>(arguments),
+        config::Change::NAME => read::<config::Change>(arguments),
+        config::Undo::NAME => read::<config::Undo>(arguments),
+        config::Revert::NAME => read::<config::Revert>(arguments),
+        config::Restore::NAME => read::<config::Restore>(arguments),
+        config::HistoryDelete::NAME => read::<config::HistoryDelete>(arguments),
+        surface::Press::NAME => read::<surface::Press>(arguments),
+        rules::RunScene::NAME => read::<rules::RunScene>(arguments),
+        _ => return None,
     })
 }
 
@@ -879,6 +914,26 @@ mod tests {
         kept.insert(1, done);
         assert!(make_room(&mut kept));
         assert!(!kept.iter().any(|call| call.id == "done"));
+    }
+
+    /// Every command a token's call waits for a person by its name is read as it is read when it is made, so that a body
+    /// it could not read is answered so at once and not kept.
+    #[test]
+    fn every_command_that_waits_by_its_name_is_read_before_it_is_kept() {
+        let waiting = (jukelet_api::document::by_token().into_iter())
+            .filter(|(_, by_token)| *by_token == jukelet_api::ByToken::Confirmed)
+            .filter(|(name, _)| {
+                crate::permissions::of(name)
+                    .is_some_and(|(kind, _)| kind == jukelet_api::Kind::Command)
+            });
+        for (name, _) in waiting {
+            assert!(readable(name, &Value::Null).is_some(), "{name} is not read");
+        }
+        let wrong = serde_json::json!({ "station": "kitchen", "mood": "bedtime" });
+        assert!(matches!(
+            readable("station.start-mode", &wrong),
+            Some(Err(_))
+        ));
     }
 
     /// What a made call answered, as a new token's secret, or why it failed, does not give way to the calls of others
