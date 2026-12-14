@@ -889,13 +889,15 @@ flowchart LR
   more scopes would grant itself rights through a person who approves in a hurry.
 - **D582**, **Where a call waits:** in the node's memory only, not across a restart, which drops what waits. 15 minutes
   to wait, an answered call kept an hour, 64 kept at most, 8 waiting of a token at most (`too-many-pending`), a body of
-  64 KiB at most (`too-large-to-keep`); none of it configurable. Only a call that is over (done, failed, denied,
-  expired) gives way to a new one when the table is full; one that waits or is being made does not, and one being made
-  is not forgotten however long it takes (the review of C5, 2026-12-14). Identifiers are 64 random bits in
-  hexadecimal. What expired is swept whenever the list is read or a call is kept, approved or denied, and audited then.
-  Taken as recommended, to be put to the owner; S-24's "the configured time" is left open. Reasons: a call kept across a
-  restart would be made against a household that may have changed meanwhile, and a token's caller is worked out again
-  at approval anyway; bounds keep a token from filling the node's memory.
+  64 KiB at most (`too-large-to-keep`), 16 waiting of all tokens of one user at most (`too-many-pending`), so that one
+  user's tokens cannot fill the table and keep every other user's calls from waiting (the third review of C5,
+  2026-12-14); none of it configurable. Only a call that is over (done, failed, denied, expired) gives way to a new one
+  when the table is full; one that waits or is being made does not, and one being made is not forgotten however long it
+  takes (the review of C5, 2026-12-14). Identifiers are 64 random bits in hexadecimal. What expired is swept whenever
+  the list is read or a call is kept, approved or denied, and audited then. Taken as recommended, to be put to the
+  owner; S-24's "the configured time" is left open. Reasons: a call kept across a restart would be made against a
+  household that may have changed meanwhile, and a token's caller is worked out again at approval anyway; bounds keep a
+  token from filling the node's memory.
 - **D583**, **Who answers:** a person signed in to the WebUI's session, never a token (not even another of the same
   user), never a program of the node's own machine without a session, never over MCP. The person sees the call: its
   token's user, or one who may administer the node; to anyone else it is not there (`no-such-confirmation`). To approve,
