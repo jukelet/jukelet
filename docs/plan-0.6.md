@@ -866,17 +866,19 @@ flowchart LR
   to the owner. Reasons: Streamable HTTP here is one handler on the server's own router, with no stream and no session
   (D573); rmcp 3.13.0 (Apache-2.0, released 2026-12-09, read on crates.io on 2026-12-14) would bring its own transport
   and session manager beside the API's guard, and its dependencies to the CLI as well, since both use the host.
-- **D580**, **What waits for a person:** a command that a token calls and that the node would refuse it as one a
-  person confirms first (`confirmation-needed`): each operation whose `BY_TOKEN` is `Confirmed` (ADR 0023's privileged
-  list: `token.make`, `token.revoke`, `user.remove`, `user.set-role`, `account.sign-out`, `counters.reset`,
-  `history.delete`, `station.start-mode`, `station.stop-mode`, `plugin.restart`, `node.clear-state-replaced`,
-  `config.revert`, `config.restore`, `config.history-delete`), and the checks of what a call reaches: a press or a scene
-  that would start or end a mode (the owner's decision), a scene that would send a request no key sends, an edit of a
-  section a person confirms first, and the undo of such a step. The command is kept and answered `202`
-  `confirmation-pending` in place of the refusal; a query a person confirms first (`config.history`) stays refused, as
-  nothing is kept for a query. The property is the operation's `BY_TOKEN`, so C6's commands opt in by declaring it, as
-  D550's proposal for C5 lists. Taken as recommended, to be put to the owner. Reasons: one place decides, the same
-  `permit` and the same checks that refused before; nothing that was refused becomes allowed without a person.
+- **D580**, **What waits for a person:** a command that a token calls and that the node would refuse it as one a person
+  confirms first (`confirmation-needed`): each operation whose `BY_TOKEN` is `Confirmed` (ADR 0023's privileged list:
+  `token.make`, `token.revoke`, `user.remove`, `user.set-role`, `account.sign-out`, `counters.reset`, `history.delete`,
+  `station.start-mode`, `station.stop-mode`, `plugin.restart`, `node.clear-state-replaced`, `config.revert`,
+  `config.restore`, `config.history-delete`), and the checks of what a call reaches: a press or a scene that would start
+  or end a mode (the owner's decision), a scene that would send a request no key sends, an edit of a section a person
+  confirms first, and the undo of such a step. The command is kept and answered `202` `confirmation-pending` in place of
+  the refusal; a query a person confirms first (`config.history`) stays refused, as nothing is kept for a query. The
+  property is the operation's `BY_TOKEN`, so C6's commands opt in by declaring it, as D550's proposal for C5 lists. C2's
+  `playback.play`, `.pause`, `.resume`, `.next` and `.previous` are ordinary commands of control (`Allowed`): none
+  starts or ends a mode or sends a request by itself, so none waits. Taken as recommended, to be put to the owner.
+  Reasons: one place decides, the same `permit` and the same checks that refused before; nothing that was refused
+  becomes allowed without a person.
 - **D581**, **What a token never makes:** a new `ByToken::Never`, refused with `person-needed` and never kept:
   `user.create` and `user.set-password`, whose body holds a password, `account.sign-in.begin`, `.finish` and
   `.complete`, which a person makes at the service, and `confirmation.approve` and `confirmation.deny`. A token asks for
@@ -947,14 +949,15 @@ flowchart LR
   recommended, to be put to the owner. Reasons: S-24 and F-MCP-7 ask for the pending answer; a tool error would have an
   assistant retry.
 - **D588**, **Annotations and marks:** each offered command declares its effect in the catalogue's `EFFECTS`;
-  `destructiveHint` is true only for `counters.reset`, which lifts a limit and cannot be undone, and false for the
-  rest, which a key can do again or undo; `idempotentHint` true for `playback.stop`, `favourite.set`,
-  `playback.set-volume`, `station.start-mode`, `station.stop-mode` and `counters.reset`; `openWorldHint` false; a query
-  is `readOnlyHint` alone. A destructive command's description says "Destructive: what it changes cannot be undone.",
-  and one a person confirms first says so and how to learn the outcome; the page of the tools has a column of marks.
-  Checked against MCP's schema of 2026-07-28 (`ToolAnnotations`, read on GitHub on 2026-12-14): `destructiveHint`
-  defaults to true and means "may perform destructive updates" only where `readOnlyHint` is false, so it is given for
-  every command. Taken as recommended, to be put to the owner.
+  `destructiveHint` is true only for `counters.reset`, which lifts a limit and cannot be undone, and false for the rest,
+  which a key can do again or undo; `idempotentHint` true for `playback.stop`, `favourite.set`, `playback.set-volume`,
+  `playback.pause`, `playback.resume`, `station.start-mode`, `station.stop-mode` and `counters.reset`, and false for
+  `playback.play`, `playback.next` and `playback.previous` (C2's commands, given their effects on the rebase onto it);
+  `openWorldHint` false; a query is `readOnlyHint` alone. A destructive command's description says "Destructive: what it
+  changes cannot be undone.", and one a person confirms first says so and how to learn the outcome; the page of the
+  tools has a column of marks. Checked against MCP's schema of 2026-07-28 (`ToolAnnotations`, read on GitHub on
+  2026-12-14): `destructiveHint` defaults to true and means "may perform destructive updates" only where `readOnlyHint`
+  is false, so it is given for every command. Taken as recommended, to be put to the owner.
 - **D589**, **The WebUI and the page:** a view **To confirm** for every signed-in person (not for the machine's local
   caller, who cannot answer), listing what waits in the household's words (a deletion with its period, a new token with
   what it may do, as which profiles and for how many days), with exactly what was sent under it, **Approve** and
