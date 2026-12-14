@@ -788,6 +788,31 @@ fn a_client_searches_a_source() {
     );
 }
 
+/// The devices the node sees, over HTTP.
+#[test]
+fn a_client_asks_which_devices_the_node_sees() {
+    let server = serve();
+    let at = server.address();
+    let seen = get(at, "/api/v1/queries/node.devices");
+    assert_eq!(seen.status, 200);
+    let seen = seen.json();
+    let plugins: Vec<(&Value, &Value)> = (seen["plugins"].as_array().unwrap().iter())
+        .map(|plugin| (&plugin["kind"], &plugin["plugin"]))
+        .collect();
+    assert_eq!(
+        plugins,
+        [
+            (&json!("output"), &json!("simulated-output")),
+            (&json!("surface"), &json!("virtual-surface"))
+        ]
+    );
+    assert_eq!(seen["plugins"][0]["found-by"], json!("instances"));
+    assert_eq!(
+        seen["plugins"][0]["devices"][0]["output"],
+        json!("browser/tab")
+    );
+}
+
 /// A node of a tree over HTTP: the query's fields are parameters of the address, and a mistake is answered as any
 /// other.
 #[test]

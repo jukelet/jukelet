@@ -102,6 +102,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
 | `history_delete` | A deletion of history cannot be undone, and a person confirms it outside the conversation. |
 | `node_clear-state-replaced` | It deletes a file of the node's state, for whoever looks after the node to do from the WebUI. |
+| `node_devices` | It makes the node search the network and the machine for devices, and what it answers serves a change of the configuration, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `plugin_restart` | Whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |

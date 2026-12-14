@@ -64,7 +64,7 @@ use jukelet_api::config::{
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
-use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
+use jukelet_api::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartPlugin};
 use jukelet_api::playback::{
     Next as NextEntry, NowPlaying, Pause, Play, Previous, Resume, SetVolume, SkipAsked, Stop,
     VolumeSet,
@@ -176,6 +176,7 @@ enum Call {
     Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     Compatibility(oneshot::Sender<Result<serde_json::Value, Error>>),
+    Devices(oneshot::Sender<Result<serde_json::Value, Error>>),
     /// The begin, and the origin of the page that asks, as the request's `Origin` says.
     BeginSignIn(
         BeginSignIn,
@@ -750,6 +751,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         }
         Call::Overview(answer) => drop(answer.send(node.overview(caller).map(json))),
         Call::Compatibility(answer) => drop(answer.send(node.compatibility(caller).map(json))),
+        Call::Devices(answer) => drop(answer.send(node.devices(caller).map(json))),
         Call::BeginSignIn(begin, page, answer) => drop(
             answer.send(
                 node.begin_sign_in_from(caller, &begin, page.as_deref())
@@ -1548,6 +1550,10 @@ async fn query(
         },
         Compatibility::NAME => match read::<Compatibility>(&uri) {
             Ok(Compatibility {}) => answer(&api, caller, Call::Compatibility).await,
+            Err(error) => Err(error),
+        },
+        Devices::NAME => match read::<Devices>(&uri) {
+            Ok(Devices {}) => answer(&api, caller, Call::Devices).await,
             Err(error) => Err(error),
         },
         Overview::NAME => match read::<Overview>(&uri) {

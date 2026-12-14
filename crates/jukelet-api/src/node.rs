@@ -412,3 +412,154 @@ pub struct StationDetails {
     #[schemars(with = "Vec<String>")]
     pub surfaces: Vec<ConfigKey>,
 }
+
+/// `node.devices`: the devices of outputs and surfaces that the node sees, whether the configuration uses them yet or
+/// not, by plugin, with what `config.change` writes to use one: for the first start of the WebUI and its settings of
+/// devices (F-WEB-3).
+///
+/// A plugin of which the configuration has an instance answers with the devices its instances report, and an output
+/// device a station plays on that its instance does not report is listed as `unreachable`. A plugin of which it has
+/// none is searched by the node's program where the program can search it: on the first call, and again on a call a
+/// minute after the last search. The search runs beside the node; the answer says `searching` while it does and lists
+/// what the last search found, so a client calls again a moment later. A search opens no device and sends a device no
+/// command: it asks a speaker on the network what it is called, and reads the machine's list of attached devices, so
+/// it neither disturbs what plays nor takes a device that another program holds. A plugin whose devices come from its
+/// settings or from an account, and not from a search, is listed with `not-searchable` and the reason.
+///
+/// An instance of an output or a surface plugin has every device of the plugin that it finds. So a plugin without an
+/// instance names the instance to write (`add`); an output's device names the value of a station's `output` that
+/// plays on it (`output`), with the key `add` proposes where there is no instance yet; and a surface's device is used by
+/// the station whose `surfaces` has the plugin's instance. Writing these is `config.change` of the sections `outputs`
+/// and `stations`, which a person confirms for a token.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "NodeDevices")]
+pub struct Devices {}
+
+impl Operation for Devices {
+    const NAME: &'static str = "node.devices";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = SeenDevices;
+}
+
+/// What devices the node sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SeenDevices {
+    /// The output plugins first, then the surface plugins, each in the order of their names: those the configuration
+    /// has an instance of and those the node's program has.
+    pub plugins: Vec<DevicePlugin>,
+}
+
+/// What a device is to the node.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceKind {
+    /// A device that plays: a speaker, the machine's own sound.
+    Output,
+    /// A control surface: a deck of keys.
+    Surface,
+}
+
+/// The devices of one plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DevicePlugin {
+    pub kind: DeviceKind,
+    /// The plugin, as the configuration names it.
+    pub plugin: String,
+    pub found_by: FoundBy,
+    /// Why its devices cannot be searched for, or why the last search failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether a search for its devices runs now: call again for what it finds.
+    #[serde(default)]
+    pub searching: bool,
+    /// The instance to write where the configuration has none of the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<NewInstance>,
+    /// Its devices: those of each instance in the order of the instances, then those a search found, each in the order
+    /// of their identifiers.
+    pub devices: Vec<SeenDevice>,
+}
+
+/// How the devices of a plugin were learnt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FoundBy {
+    /// From the configuration's instances of the plugin, as they report them.
+    Instances,
+    /// By the last search, as the configuration has no instance of the plugin.
+    Search,
+    /// Not at all while the configuration has no instance of the plugin: its devices come from its settings or from an
+    /// account, as `reason` says.
+    NotSearchable,
+}
+
+/// An instance of a plugin to write into the configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct NewInstance {
+    /// For an output, a key of `outputs` that no output has yet: the instance is written at `["outputs", <key>]`. None
+    /// for a surface, whose instance is added to the list `surfaces` of the station that is to have its devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub key: Option<ConfigKey>,
+    /// The instance as a document writes it, as `{ "plugin": "network-speakers" }`.
+    pub instance: serde_json::Value,
+}
+
+/// A device the node sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SeenDevice {
+    /// Its identifier, as its plugin names it: the same while it is the same device, as a speaker's room as a word or
+    /// a deck's serial number in lower case.
+    pub id: String,
+    /// What it is called, as a speaker's room; its identifier where the node has not seen it.
+    pub name: String,
+    /// What the device is, as its maker or the system names it, where a search said; a device's plugin does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub state: DeviceState,
+    /// The instance of the configuration that has it, named as `failed` of `node.overview` names an instance; none for
+    /// a device a search found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<DeviceInstance>,
+    /// The stations that use it, in the order of their keys: those that play on an output's device, and the station
+    /// whose surface it is.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub stations: Vec<ConfigKey>,
+    /// For an output's device, the value of a station's `output` that plays on it, as `speakers/kitchen`: with the key of
+    /// its instance, or the key `add` proposes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub output: Option<ConfigKey>,
+}
+
+/// Whether a device can be used now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceState {
+    /// Its instance reports it, or the last search found it.
+    Available,
+    /// A station plays on it and its instance does not report it now, or failed.
+    Unreachable,
+}
+
+/// The instance of the configuration that has a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DeviceInstance {
+    /// An output by its key, a surface by its place among its station's surfaces, as `streamdeck/0`.
+    pub name: String,
+    /// The station whose surface it is; none for an output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
+}

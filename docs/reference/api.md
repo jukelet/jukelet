@@ -243,6 +243,7 @@ of its own.
 | `history.status` | view-profile |
 | `node.clear-state-replaced` | administer |
 | `node.compatibility` | signed-in |
+| `node.devices` | administer |
 | `node.overview` | signed-in |
 | `playback.next` | control-playback |
 | `playback.now-playing` | signed-in |

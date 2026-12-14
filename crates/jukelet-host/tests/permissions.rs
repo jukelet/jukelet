@@ -127,6 +127,9 @@ fn table(name: &str) -> &'static str {
         "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap c",
         "rules.log" | "station.blocked" => "yyppap y",
         "audit.log" | "account.notices" | "user.list" => "yyppap y",
+        // What a change of the outputs and the stations writes, which is administration; a token reads it, and a person
+        // confirms the change.
+        "node.devices" => "yyppap y",
         // The secrets of a source's account, a plugin's instance made anew, a replaced state database cleared, and the
         // users.
         "account.sign-in.begin"
@@ -403,6 +406,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "node.clear-state-replaced" => done(node.clear_state_replaced(caller)),
         "node.compatibility" => done(node.compatibility(caller)),
         "node.overview" => done(node.overview(caller)),
+        "node.devices" => done(node.devices(caller)),
         "playback.now-playing" => done(node.now_playing(caller, &given(name))),
         "playback.stop" => done(node.stop(caller, &given(name))),
         "plugin.restart" => done(node.restart_plugin(caller, &given(name))),

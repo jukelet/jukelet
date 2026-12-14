@@ -15,7 +15,7 @@ use jukelet_api::config::{
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
-use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
+use jukelet_api::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartPlugin};
 use jukelet_api::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use jukelet_api::rules;
 use jukelet_api::screen::Users;
@@ -339,6 +339,10 @@ impl Node {
             (Kind::Query, Compatibility::NAME) => {
                 read::<Compatibility>(input)?;
                 self.compatibility(caller).map(json)
+            }
+            (Kind::Query, Devices::NAME) => {
+                read::<Devices>(input)?;
+                self.devices(caller).map(json)
             }
             (Kind::Query, Overview::NAME) => {
                 read::<Overview>(input)?;

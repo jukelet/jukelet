@@ -213,6 +213,11 @@ pub const REFUSED: &[(&str, &str)] = &[
         "a deletion of history cannot be undone, and a person confirms it outside the conversation",
     ),
     (
+        "node.devices",
+        "it makes the node search the network and the machine for devices, and what it answers serves a change of the \
+         configuration, which waits for proposals with a preview and a confirmation outside the conversation",
+    ),
+    (
         "node.clear-state-replaced",
         "it deletes a file of the node's state, for whoever looks after the node to do from the WebUI",
     ),

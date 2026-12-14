@@ -1004,6 +1004,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/node.devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `node.devices`: the devices of outputs and surfaces that the node sees, whether the configuration uses them yet or not, by plugin, with what `config.change` writes to use one: for the first start of the WebUI and its settings of devices (F-WEB-3).  A plugin of which the configuration has an instance answers with the devices its instances report, and an output device a station plays on that its instance does not report is listed as `unreachable`
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        get: operations["node.devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/node.overview": {
         parameters: {
             query?: never;
@@ -2006,6 +2026,38 @@ export interface components {
             /** @description The attached surfaces that can be named in the API, in the order of their names, each name once. */
             surfaces: string[];
         };
+        /** @description The instance of the configuration that has a device. */
+        DeviceInstance: {
+            /** @description An output by its key, a surface by its place among its station's surfaces, as `streamdeck/0`. */
+            name: string;
+            /** @description The station whose surface it is; none for an output. */
+            station?: string | null;
+        };
+        /** @description What a device is to the node. */
+        DeviceKind: "output" | "surface";
+        /** @description The devices of one plugin. */
+        DevicePlugin: {
+            /** @description The instance to write where the configuration has none of the plugin. */
+            add?: components["schemas"]["NewInstance"] | null;
+            /**
+             * @description Its devices: those of each instance in the order of the instances, then those a search found, each in the order
+             *     of their identifiers.
+             */
+            devices: components["schemas"]["SeenDevice"][];
+            "found-by": components["schemas"]["FoundBy"];
+            kind: components["schemas"]["DeviceKind"];
+            /** @description The plugin, as the configuration names it. */
+            plugin: string;
+            /** @description Why its devices cannot be searched for, or why the last search failed. */
+            reason?: string | null;
+            /**
+             * @description Whether a search for its devices runs now: call again for what it finds.
+             * @default false
+             */
+            searching: boolean;
+        };
+        /** @description Whether a device can be used now. */
+        DeviceState: "available" | "unreachable";
         /** @description One edit of the household's documents. */
         Edit: {
             set: {
@@ -2228,6 +2280,8 @@ export interface components {
             rung: number;
             value: unknown;
         };
+        /** @description How the devices of a plugin were learnt. */
+        FoundBy: "instances" | "search" | "not-searchable";
         /** @description An item a search found, as its source describes it. */
         FoundItem: {
             /** @description The badge of that rule's feedback, which a device shows on the item's key. */
@@ -2678,6 +2732,16 @@ export interface components {
             key: string;
             name: string;
         };
+        /** @description An instance of a plugin to write into the configuration. */
+        NewInstance: {
+            /** @description The instance as a document writes it, as `{ "plugin": "network-speakers" }`. */
+            instance: unknown;
+            /**
+             * @description For an output, a key of `outputs` that no output has yet: the instance is written at `["outputs", <key>]`. None
+             *     for a surface, whose instance is added to the list `surfaces` of the station that is to have its devices.
+             */
+            key?: string | null;
+        };
         /**
          * @description `playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:
          *     for the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with
@@ -2691,6 +2755,27 @@ export interface components {
         Next: {
             output: string;
         };
+        /**
+         * @description `node.devices`: the devices of outputs and surfaces that the node sees, whether the configuration uses them yet or
+         *     not, by plugin, with what `config.change` writes to use one: for the first start of the WebUI and its settings of
+         *     devices (F-WEB-3).
+         *
+         *     A plugin of which the configuration has an instance answers with the devices its instances report, and an output
+         *     device a station plays on that its instance does not report is listed as `unreachable`. A plugin of which it has
+         *     none is searched by the node's program where the program can search it: on the first call, and again on a call a
+         *     minute after the last search. The search runs beside the node; the answer says `searching` while it does and lists
+         *     what the last search found, so a client calls again a moment later. A search opens no device and sends a device no
+         *     command: it asks a speaker on the network what it is called, and reads the machine's list of attached devices, so
+         *     it neither disturbs what plays nor takes a device that another program holds. A plugin whose devices come from its
+         *     settings or from an account, and not from a search, is listed with `not-searchable` and the reason.
+         *
+         *     An instance of an output or a surface plugin has every device of the plugin that it finds. So a plugin without an
+         *     instance names the instance to write (`add`); an output's device names the value of a station's `output` that
+         *     plays on it (`output`), with the key `add` proposes where there is no instance yet; and a surface's device is used by
+         *     the station whose `surfaces` has the plugin's instance. Writing these is `config.change` of the sections `outputs`
+         *     and `stations`, which a person confirms for a token.
+         */
+        NodeDevices: Record<string, never>;
         /** @description Why an output does not play an item (ADR 0015). */
         NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form";
         /** @description One thing to know about an account of a source. */
@@ -3244,6 +3329,43 @@ export interface components {
             station: string;
         };
         SearchState: "pending" | "found";
+        /** @description A device the node sees. */
+        SeenDevice: {
+            /**
+             * @description Its identifier, as its plugin names it: the same while it is the same device, as a speaker's room as a word or
+             *     a deck's serial number in lower case.
+             */
+            id: string;
+            /**
+             * @description The instance of the configuration that has it, named as `failed` of `node.overview` names an instance; none for
+             *     a device a search found.
+             */
+            instance?: components["schemas"]["DeviceInstance"] | null;
+            /** @description What the device is, as its maker or the system names it, where a search said; a device's plugin does not say it. */
+            model?: string | null;
+            /** @description What it is called, as a speaker's room; its identifier where the node has not seen it. */
+            name: string;
+            /**
+             * @description For an output's device, the value of a station's `output` that plays on it, as `speakers/kitchen`: with the key of
+             *     its instance, or the key `add` proposes.
+             */
+            output?: string | null;
+            state: components["schemas"]["DeviceState"];
+            /**
+             * @description The stations that use it, in the order of their keys: those that play on an output's device, and the station
+             *     whose surface it is.
+             * @default []
+             */
+            stations: string[];
+        };
+        /** @description What devices the node sees. */
+        SeenDevices: {
+            /**
+             * @description The output plugins first, then the surface plugins, each in the order of their names: those the configuration
+             *     has an instance of and those the node's program has.
+             */
+            plugins: components["schemas"]["DevicePlugin"][];
+        };
         /** @description A series as the household sees it. */
         Series: {
             entries: components["schemas"]["Entry"][];
@@ -6413,6 +6535,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Compatible"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "node.devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeenDevices"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
