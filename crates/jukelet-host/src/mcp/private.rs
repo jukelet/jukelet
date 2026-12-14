@@ -415,7 +415,7 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 return Err(ACTIVE_IS_PRIVATE);
             }
         }
-        Rule::Configuration => configuration(&mut answer, offer),
+        Rule::Configuration => configuration(&mut answer, offer, None),
         Rule::Blocked => {
             let entries = answer.get_mut("blocked").and_then(Value::as_array_mut);
             for entry in entries.into_iter().flatten() {
@@ -433,9 +433,25 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
 
 /// [`Rule::Configuration`]: `answer` of `config.get` without the profiles no station offers. What may be named is
 /// the profiles offered, not what the answer happens to hold, so a section without `profiles` names no other one.
-fn configuration(answer: &mut Value, offer: &Offer) {
-    let told = |key: &str| offer.offered.contains(key);
-    let of_untold = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && !told(profile));
+/// `whole` is the whole configuration as the node gives it to the same caller, where the answer is one section of
+/// it: a text names a profile only where it is the key of one of its profiles, so a word that names none, as a rule's
+/// `play` for `active`, reads as written. Where the profiles are not known, as by a token, which the node does not show
+/// them, every text where a profile is named reads `private` unless a station offers it.
+pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
+    let keys: Option<BTreeSet<String>> = (whole.unwrap_or(answer))
+        .pointer("/configuration/profiles")
+        .and_then(Value::as_object)
+        .map(|profiles| {
+            (profiles.keys().cloned())
+                .chain(offer.offered.iter().cloned())
+                .chain(offer.unnamed.iter().cloned())
+                .collect()
+        });
+    let told = |key: &str| {
+        offer.offered.contains(key) || keys.as_ref().is_some_and(|keys| !keys.contains(key))
+    };
+    let offered = |key: &str| offer.offered.contains(key);
+    let of_untold = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile));
     let mut withheld: Vec<Vec<String>> = (answer["withheld"].as_array().into_iter().flatten())
         .filter_map(|path| serde_json::from_value(path.clone()).ok())
         .collect();
@@ -447,7 +463,7 @@ fn configuration(answer: &mut Value, offer: &Offer) {
         return;
     };
     if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_object_mut) {
-        profiles.retain(|key, _| told(key));
+        profiles.retain(|key, _| offered(key));
     }
     crate::config::withheld::withhold_untold(document, &told, &mut withheld);
     if let Some(origins) = answer.get_mut("origins").and_then(Value::as_array_mut) {

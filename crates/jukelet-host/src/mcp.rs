@@ -847,7 +847,27 @@ impl Server {
         }
         let answer = (self.ask_patiently(asked))
             .map_err(|problem| Guarded::Refused(private::refusal(problem, &offered)))?;
+        if rule == private::Rule::Configuration {
+            return Ok(self.configuration(answer, arguments, &offered));
+        }
         private::after(rule, answer, &offered).map_err(Guarded::Withheld)
+    }
+
+    /// `config.get` as an assistant is given it ([`private::configuration`]): one section is judged by the whole
+    /// configuration, asked of the node as the same caller, which says which texts are keys of profiles. Where the node
+    /// does not give it, the section is judged by itself.
+    fn configuration(
+        &mut self,
+        mut answer: Value,
+        arguments: &Map<String, Value>,
+        offered: &private::Offer,
+    ) -> Value {
+        let whole = match arguments.contains_key("section") {
+            true => (self.ask_patiently(&Asked::Query("config.get".into(), String::new()))).ok(),
+            false => None,
+        };
+        private::configuration(&mut answer, offered, whole.as_ref());
+        answer
     }
 
     /// `surface.screen` as an assistant is given it ([`private::screen`]). What the output of the surface's station
@@ -2376,6 +2396,9 @@ mod tests {
                         "configuration": { "rules": {
                             "quiet": { "scope": { "profile": "dad" } },
                             "evenings": { "scope": { "profile": "mia" } },
+                            // No profile has this key: it names none, in documents not valid yet.
+                            "stale": { "scope": { "profile": "nobody" } },
+                            "evening": { "then": [{ "do": "play", "with": { "profile": "active" } }] },
                         } },
                         "origins": [{ "path": ["rules", "quiet", "scope", "profile"], "layer": "files" }],
                         "revision": "0123",
@@ -2390,7 +2413,15 @@ mod tests {
                             "dad": { "name": "Dad", "visibility": "private" },
                         },
                         "stations": { "hall": { "default-profile": "family", "selectable-profiles": ["family", "mia"] } },
-                        "rules": { "quiet": { "scope": { "profile": "dad" } } },
+                        "rules": {
+                            "quiet": { "scope": { "profile": "dad" } },
+                            // Words in place of a profile's key, which name none.
+                            "evening": { "then": [
+                                { "do": "play", "with": { "item": "radio", "profile": "active" } },
+                                { "do": "play", "with": { "item": "radio", "profile": "household" } },
+                            ] },
+                        },
+                        "collections": { "liked": { "smart": { "favourites-of": "profile" } } },
                         "http-requests": { "lights": { "headers": { "Authorization": "[secret]" } } },
                     },
                     "origins": [
@@ -2444,6 +2475,13 @@ mod tests {
         );
         let template = &given["configuration"]["rule-templates"]["back"]["rule"]["then"][0];
         assert_eq!(template["with"]["profile"], "$profile");
+        let evening = &given["configuration"]["rules"]["evening"]["then"];
+        assert_eq!(evening[0]["with"]["profile"], "active");
+        assert_eq!(evening[1]["with"]["profile"], "household");
+        assert_eq!(
+            given["configuration"]["collections"]["liked"]["smart"]["favourites-of"],
+            "profile"
+        );
 
         let read = server
             .answer(&modern(
@@ -2458,6 +2496,8 @@ mod tests {
         let rules = &given["configuration"]["rules"];
         assert_eq!(rules["quiet"]["scope"]["profile"], "private");
         assert_eq!(rules["evenings"]["scope"]["profile"], "mia");
+        assert_eq!(rules["stale"]["scope"]["profile"], "nobody");
+        assert_eq!(rules["evening"]["then"][0]["with"]["profile"], "active");
         assert_eq!(
             given["withheld"],
             json!([["rules", "quiet", "scope", "profile"]])
