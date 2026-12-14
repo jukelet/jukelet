@@ -1006,31 +1006,31 @@ flowchart LR
   without a person's confirmation; the answer names the files the values are written in, by their paths on the node's
   machine, as the API does; an answer over 100 kB, most of it `origins`, is cut, with the note that names `section`; how
   large a real household's answer is was not measured.
-  **Changed by the third review** (2026-12-14): the rule wrote `private` for every text not offered under a member that
-  names a profile, words in place of a key too: a rule's `play` for `active` or `household`, a smart collection's
-  `favourites-of: profile`; a text now reads `private` only where it is a profile's key in the configuration (the whole
-  one, also for a read of one section) and is not offered, as a `$…` parameter of a template is left as written. And an
-  entry that belongs to a profile not offered alone still named it by its key and items, as a rule `dad-bedtime` scoped
-  to it or a screen `dad-audiobooks` that only it has as `home` or among `screens` (a profile without `screens` has
-  every screen), and so did a document `dad.yaml` in `origins`. Such an entry is now left out whole, keys and contents,
-  and `withheld` lists its section alone (`["rules"]`), judged by the whole configuration also for a read of one
-  section; its origins are left out; an origin whose document's path has an untold profile's key in it, or whose value
-  is withheld, reads `[withheld]` in place of the document, without line and column. The node's own `config.get` had the
-  same gap for a caller hidden from a profile, and leaves such entries out and such documents unnamed too; there a
-  withheld value's document stays named, as a person edits it there. **What still names someone:** a key or a document
-  the household chose that names a person otherwise, on an entry other profiles share, as a rule `switch-to-dad` that
-  any profile runs: it is that entry's name, and leaving it out would hide what others use. With a token the profiles
-  are not known to the rule (a token is shown the screens alone), so no screen is judged a profile's own and every text
-  not offered under a member that names a profile reads `private`.
+  **Changed by the third review** (2026-12-14): the rule wrote `private` for every text not offered under a member
+  that names a profile, words in place of a key too: a rule's `play` for `active` or `household`, a smart collection's
+  `favourites-of: profile`; a text now reads `private` only where it is a profile's key in the configuration (the
+  whole one, also for a read of one section) and is not offered, as a `$…` parameter of a template is left as written.
+  And an entry that belongs to a profile not offered alone still named it by its key and items, as a rule
+  `dad-bedtime` scoped to it or a screen `dad-audiobooks` that only it has as `home` or among `screens` (a profile
+  without `screens` has every screen), and so did a document `dad.yaml` in `origins`. Such an entry is now left out
+  whole, keys and contents, and `withheld` lists its section alone (`["rules"]`), judged by the whole configuration
+  also for a read of one section; its origins are left out; an origin whose document's path has an untold profile's
+  key in it, or whose value is withheld, reads `[withheld]` in place of the document, without line and column. The
+  node's own `config.get` had the same gap for a caller hidden from a profile, and leaves such entries out and such
+  documents unnamed too; there a withheld value's document stays named, as a person edits it there. **What still names
+  someone:** a key or a document the household chose that names a person otherwise, on an entry other profiles share,
+  as a rule `switch-to-dad` that any profile runs: it is that entry's name, and leaving it out would hide what others
+  use. With a token the profiles are not known to the rule (a token is shown the screens alone), so no screen is
+  judged a profile's own and every text not offered under a member that names a profile reads `private`.
   **Changed by the fourth review** (2026-12-14): with a token the bridge is shown the screens alone, so it saw no
-  profiles and showed a screen that only a profile no station offers has, with its items; without a token, a failed read
-  of the whole configuration let one section be judged the same way. The node now judges it: `config.get` asked for an
-  assistant (`jukelet-via: mcp`, as both transports send it) counts a profile no station offers as one the caller may
-  not be told of (`Node::config_get_as`), so its own entries are left out and a value that names it reads `private`, for
-  a token too; a section is not given where the whole configuration cannot be read. A document is now taken to name a
-  profile only where the profile's key is words of its path, between `/`, `.`, `-` and `_`, in any case: a key `ana`
-  left out `/home/jana/…`, and with it nearly every document. The plain API asked without that header shows a profile no
-  station offers as before, as it is not private.
+  profiles and showed a screen that only a profile no station offers has, with its items; without a token, a failed
+  read of the whole configuration let one section be judged the same way. The node now judges it: `config.get` asked
+  for an assistant (`jukelet-via: mcp`, as both transports send it) counts a profile no station offers as one the
+  caller may not be told of (`Node::config_get_as`), so its own entries are left out and a value that names it reads
+  `private`, for a token too; a section is not given where the whole configuration cannot be read. A document is now
+  taken to name a profile only where the profile's key is words of its path, between `/`, `.`, `-` and `_`, in any
+  case: a key `ana` left out `/home/jana/…`, and with it nearly every document. The plain API asked without that
+  header shows a profile no station offers as before, as it is not private.
   **Changed by the fifth review** (2026-12-14): a word of a document's path is now a run of letters and digits, in any
   case, and every other character lies between two, so `Dad screens.yaml`, `dad's.yaml`, `dad+mum.yaml` and `Ola
   (private).yaml` are taken to name the profile too; a key's words are split the same way. `jukelet mcp` sent
