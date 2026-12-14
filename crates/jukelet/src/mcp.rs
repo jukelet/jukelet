@@ -14,7 +14,8 @@
 //! A client that opens with `initialize` is served by the revision it agreed to for the rest of the process.
 //!
 //! What an output plays can be watched, with `resources/subscribe` or `subscriptions/listen`: the program then follows
-//! the node's event stream ([`watch`]) and writes a notice on standard output when it changes, between the answers.
+//! the node's event stream ([`watch`]) and writes a notice on standard output when what a read of it shows changes,
+//! between the answers.
 
 mod token;
 mod watch;
@@ -122,8 +123,14 @@ pub fn serve(
                     }
                 }
             };
+            // A server of its own reads what is watched, as the client's would, beside the one that answers it.
+            let mut reader = match &bearer {
+                Some(secret) => Server::with_token(node(node_address, Some(secret.clone()))),
+                None => Server::new(node(node_address, None)),
+            };
+            let mut seen = |uri: &str| reader.seen(uri);
             let bearer = bearer.as_ref().map(token::Secret::bearer);
-            watch::follow(node_address, bearer, &watched, &tell, &stop);
+            watch::follow(node_address, bearer, &watched, &mut seen, &tell, &stop);
         });
         let said = answer_lines(&mut server, input, &output);
         stop.store(true, Ordering::SeqCst);

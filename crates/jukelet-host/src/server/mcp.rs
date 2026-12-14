@@ -11,7 +11,7 @@
 //!
 //! **What is served.** Each `POST` carries one JSON-RPC message. A request is answered with one JSON object, as each
 //! is answered whole, but for `subscriptions/listen` of 2026-07-28: it is answered with an event stream that carries
-//! its acknowledgement and then a notice each time what an output it watches plays changes
+//! its acknowledgement and then a notice each time what a read of a resource it watches shows changes
 //! ([`crate::mcp::subscriptions`]), until the client closes it, or the node ends it once the token may no longer read.
 //! A notification and a response of the client are taken with 202 and nothing else. `GET` and `DELETE` are answered
 //! 405, as revision 2026-07-28 asks: no stream of `GET` is opened, so the revisions with `initialize`, whose notices
@@ -168,23 +168,21 @@ pub(super) async fn post(
         },
     };
     let modern = revision.is_some();
-    // What the assistant asks of the node is sent for an assistant, as the bridge's requests say they are.
+    // What the assistant asks of the node is sent for an assistant, as the bridge's requests say they are; so are
+    // the reads of what a listen watches, which ask with this.
     let asked = Asked {
         assistant: true,
         ..asked
     };
-    let handle = tokio::runtime::Handle::current();
     let watched = subscriptions::Shared::default();
+    // A listen follows the node's changes from before the reads it begins with, so that a change between them and
+    // the stream is in the stream; what the reads already show is not told again.
+    let changes = (method == "subscriptions/listen").then(|| api.changes.subscribe());
     let (listen_api, listen_caller, listen_asked) = (api.clone(), caller.clone(), asked.clone());
     let kept = watched.clone();
     let served = tokio::task::spawn_blocking(move || {
-        // The server asks the node as the API's routes do, on this blocking thread, while the server's own thread
-        // drives what they wait for.
-        let ask: Ask = Box::new(move |operation: &Operation| {
-            handle.block_on(operate(&api, &caller, &asked, operation))
-        });
         // Only a listen of 2026-07-28 is watched: the revisions with `initialize` were told on the stream of `GET`.
-        let server = Server::with_token(ask).watching(kept, false);
+        let server = asking(api, caller, asked).watching(kept, false);
         let mut server = match agreed {
             Some(version) => server.agreed(version),
             None => server,
@@ -192,19 +190,22 @@ pub(super) async fn post(
         server.answer(&text)
     })
     .await;
-    match served {
-        Ok(Some(answer)) if answer["method"] == ACKNOWLEDGED => {
+    match (served, changes) {
+        (Ok(Some(answer)), Some(changes)) if answer["method"] == ACKNOWLEDGED => {
             let id = answer["params"]["_meta"][subscriptions::SUBSCRIPTION_ID].clone();
             listen(
                 listen_api,
                 listen_caller,
-                &listen_asked,
-                id,
-                watched,
+                listen_asked,
+                Listen {
+                    id,
+                    watched,
+                    changes,
+                },
                 answer,
             )
         }
-        Ok(Some(answer)) => {
+        (Ok(Some(answer)), _) => {
             let code = answer["error"]["code"].as_i64();
             let status = match code {
                 Some(PARSE_ERROR | INVALID_REQUEST | UNSUPPORTED_PROTOCOL_VERSION) => {
@@ -217,8 +218,8 @@ pub(super) async fn post(
             answered(status, answer)
         }
         // A request is always answered; this is a message that turned out not to be one.
-        Ok(None) => StatusCode::ACCEPTED.into_response(),
-        Err(_) => refused(
+        (Ok(None), _) => StatusCode::ACCEPTED.into_response(),
+        (Err(_), _) => refused(
             StatusCode::INTERNAL_SERVER_ERROR,
             crate::mcp::INTERNAL_ERROR,
             "the request could not be answered",
@@ -226,22 +227,47 @@ pub(super) async fn post(
     }
 }
 
+/// The protocol's server for one caller, which asks the node as the API's routes do. It runs on a blocking thread,
+/// while the server's own thread drives what its questions wait for.
+fn asking(api: Api, caller: Caller, asked: Asked) -> Server {
+    let handle = tokio::runtime::Handle::current();
+    let ask: Ask = Box::new(move |operation: &Operation| {
+        handle.block_on(operate(&api, &caller, &asked, operation))
+    });
+    Server::with_token(ask)
+}
+
+/// A listen the server acknowledged: the request's id, what it watches, and the node's changes since before it read
+/// what it watches.
+struct Listen {
+    id: Value,
+    watched: subscriptions::Shared,
+    changes: tokio::sync::broadcast::Receiver<jukelet_api::stream::Message>,
+}
+
 /// How often a listen's stream says it is still open while nothing changes, as MCP asks of a long stream.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
 
 /// The answer to a listen whose `acknowledgement` the server made: an event stream with it first, then a notice of
-/// each change of what an output it watches plays, and a comment every [`KEEP_ALIVE`]. The node's changes are read
-/// as the API's stream reads them, and only that something changed is told, never what. The stream ends when the
+/// each change of what a read of a resource it watches shows, and a comment every [`KEEP_ALIVE`]. The node's changes
+/// are read as the API's stream reads them; each that may change what an output watched plays is followed by a read
+/// of its resources under every guard of a read, and only a resource whose read shows other than before is told,
+/// never what changed: a change of a private profile's session that a read shows only as `private` is not told,
+/// beyond its state. The stream ends when the
 /// client closes it, as MCP's cancellation of a listen over HTTP is, and the node ends it with the listen's answer once
 /// the token it was opened with ends, is revoked or makes another caller, as the API's stream is closed then.
 fn listen(
     api: Api,
     caller: Caller,
-    asked: &Asked,
-    id: Value,
-    watched: subscriptions::Shared,
+    asked: Asked,
+    listen: Listen,
     acknowledgement: Value,
 ) -> Response {
+    let Listen {
+        id,
+        watched,
+        mut changes,
+    } = listen;
     let looked_at = LookedAt {
         session: asked.token.clone(),
         bearer: asked.bearer.as_deref().map(crate::users::Hashed::of),
@@ -249,7 +275,6 @@ fn listen(
     };
     let (sender, receiver) = tokio::sync::mpsc::channel::<axum::body::Bytes>(16);
     let _ = sender.try_send(event(&acknowledgement));
-    let mut changes = api.changes.subscribe();
     tokio::spawn(async move {
         let mut looked_at = looked_at;
         let mut alive = tokio::time::interval(KEEP_ALIVE);
@@ -257,11 +282,21 @@ fn listen(
         let mut look = tokio::time::interval(super::SESSION_LOOKED_AT);
         look.tick().await;
         let mut moves = looked_at.moves.take();
-        let notices = |output: &str| {
-            watched
-                .lock()
-                .map(|watched| watched.changed(output))
+        // Reads, on a blocking thread as the server asks, the resources of `outputs` and gives what is to be told.
+        let read = |outputs: BTreeSet<String>| {
+            let (api, caller, asked, watched) =
+                (api.clone(), caller.clone(), asked.clone(), watched.clone());
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut server = asking(api, caller, asked);
+                    let mut seen = |uri: &str| server.seen(uri);
+                    (outputs.iter())
+                        .flat_map(|output| subscriptions::told(&watched, output, &mut seen))
+                        .collect::<Vec<Value>>()
+                })
+                .await
                 .unwrap_or_default()
+            }
         };
         loop {
             let told: Vec<Value> = tokio::select! {
@@ -282,14 +317,16 @@ fn listen(
                 },
                 change = changes.recv() => match change {
                     Ok(message) => match &message.event {
-                        Event::PlaybackChanged { playing } => notices(&playing.output.to_string()),
+                        Event::PlaybackChanged { playing } => {
+                            read(BTreeSet::from([playing.output.to_string()])).await
+                        }
                         _ => continue,
                     },
                     // Changes were dropped while the stream fell behind: each output watched may have changed.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         let outputs: BTreeSet<String> =
                             watched.lock().map(|watched| watched.outputs()).unwrap_or_default();
-                        outputs.iter().flat_map(|output| notices(output)).collect()
+                        read(outputs).await
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => vec![subscriptions::ended(&id)],
                 },

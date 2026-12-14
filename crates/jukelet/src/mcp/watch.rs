@@ -1,13 +1,15 @@
 //! What tells an assistant on standard output that what an output it watches plays changed: the node's event stream
 //! (`/api/v1/stream`, a WebSocket), followed for the outputs watched, as the same caller the program asks the node as.
-//! Only that something changed is told, never what ([`jukelet_host::mcp::subscriptions`]).
+//! Each change of an output watched is followed by a read of its resources, under every guard of a read, and only a
+//! resource whose read shows other than when the client was last told is told, never what
+//! ([`jukelet_host::mcp::subscriptions`]).
 //!
-//! The stream is opened once something is watched and closed once nothing is. A stream that breaks is opened again a
-//! moment later; the state it gives when it is subscribed to again is told where it differs from what was last told,
-//! so a change made while it was broken is told late rather than not at all.
+//! The stream is opened once something is watched and closed once nothing is. It gives the state of each output when
+//! it is subscribed to, which is read like a change: a change made after the client began to watch and before the
+//! stream was open, or while a broken stream was opened again, is told late rather than not at all.
 
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
-use jukelet_host::mcp::subscriptions::{Played, Shared};
+use jukelet_host::mcp::subscriptions::{Shared, told};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -24,19 +26,19 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 type Socket = tungstenite::WebSocket<TcpStream>;
 
-/// Follows the node at `node`, as the token of `bearer` where one is given, for what `watched` watches, and calls
-/// `tell` with each notice, until `stop` is set. What fails is not said: the assistant reads the resource itself and
-/// is told there why the node does not answer.
+/// Follows the node at `node`, as the token of `bearer` where one is given, for what `watched` watches, reads a
+/// resource watched with `seen` as the client would, and calls `tell` with each notice, until `stop` is set. What
+/// fails is not said: the assistant reads the resource itself and is told there why the node does not answer.
 pub fn follow(
     node: &str,
     bearer: Option<&str>,
     watched: &Shared,
+    seen: &mut dyn FnMut(&str) -> Value,
     tell: &dyn Fn(&[Value]),
     stop: &AtomicBool,
 ) {
     let mut socket: Option<Socket> = None;
     let mut subscribed: BTreeSet<String> = BTreeSet::new();
-    let mut played = Played::default();
     while !stop.load(Ordering::SeqCst) {
         let outputs = watched
             .lock()
@@ -45,7 +47,6 @@ pub fn follow(
         if outputs.is_empty() {
             socket = None;
             subscribed.clear();
-            played.keep_only(&outputs);
             std::thread::sleep(GLANCE);
             continue;
         }
@@ -76,7 +77,6 @@ pub fn follow(
                 socket = None;
                 continue;
             }
-            played.keep_only(&outputs);
             subscribed = outputs;
         }
         match open.read() {
@@ -87,14 +87,9 @@ pub fn follow(
                 let Event::PlaybackChanged { playing } = message.event else {
                     continue;
                 };
-                let output = playing.output.to_string();
-                let state = serde_json::to_value(&playing).unwrap_or_default();
-                if played.changed(&output, state) {
-                    // What is watched may have changed since; the notices are of what is watched now.
-                    let notices = watched
-                        .lock()
-                        .map(|watched| watched.changed(&output))
-                        .unwrap_or_default();
+                // What is watched may have changed since; the notices are of what is watched now.
+                let notices = told(watched, &playing.output.to_string(), seen);
+                if !notices.is_empty() {
                     tell(&notices);
                 }
             }
