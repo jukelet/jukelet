@@ -16,10 +16,7 @@
     "redirect": {
       "default": "https://auth.jukelet.org/callback",
       "description": "The redirect address registered for the app, exactly as registered, where it is not the project's.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     }
   },
   "required": [

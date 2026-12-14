@@ -35,6 +35,7 @@ fn the_schema_takes_what_the_plugin_reads_and_refuses_what_it_refuses() {
             json!({ "feeds": [{ "key": "news" }] }),
             json!({ "feeds": [{ "key": "news", "url": "https://feeds.example/news.xml", "title": "News" }] }),
             json!({ "feeds": [{ "key": "News", "url": "https://feeds.example/news.xml" }] }),
+            json!({ "feeds": [{ "key": "news", "url": "https://feeds.example/news.xml", "name": null }] }),
             json!({ "feeds": [], "every": 30 }),
             json!({ "feeds": [], "every": "half an hour" }),
             json!({ "feeds": [], "every": "-30m" }),

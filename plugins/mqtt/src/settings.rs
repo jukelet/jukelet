@@ -146,21 +146,22 @@ pub struct SettingsDocument {
     #[cfg_attr(feature = "schema", schemars(regex(pattern = "^mqtt://[^@/?#]+$")))]
     pub broker: String,
     /// The user the node signs in to the broker as; none for a broker that lets anyone in.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub user: Option<String>,
     /// The user's password, best kept as a secret of the node and named here as `{ secret: <name> }`. Only with a
     /// user.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "settings::present")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "secret_text"))]
     pub password: Option<String>,
     /// The topic every topic of the node's state and commands begins with, also the node's client identifier at the
     /// broker: two nodes on one broker need two. Levels of ASCII letters, digits, `-` and `_`, separated by `/`.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("default" = BASE)))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("default" = BASE)))]
     pub base: Option<String>,
     /// The prefix of Home Assistant's discovery, as Home Assistant is set up to read it.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("default" = DISCOVERY)))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("default" = DISCOVERY)))]
     pub discovery: Option<String>,
 }
 

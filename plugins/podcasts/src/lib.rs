@@ -54,7 +54,8 @@ pub struct Feed {
     /// The address of the feed, `http` or `https`.
     pub url: String,
     /// The name the feed is shown under in place of the title it gives itself.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "jukelet_plugin_api::settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
 }
 
