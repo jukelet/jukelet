@@ -281,6 +281,14 @@ of the profiles, and says so in `judged-for-assistant`.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.
 
+The commands that change one thing of the screens or the behaviours (`screen.create`, `screen.update`,
+`screen.remove`, `tile.*`, `behaviour.set`, `behaviour.clear`) are made into the edits of `config.change` and checked,
+written and kept as its are, one step each. Each takes `dry-run`, which answers the same without changing anything,
+and `session` and `description` for the step. Each answers the key of what it changed, whether it was changed, the
+step, the edits, and the lines of the household's documents it adds and takes away, without the lines around them.
+`tile.hide-for`, `tile.show-for` and a `tile.remove` of a tile that a profile hides change the profile's list of
+screens, which needs the permission to manage profiles.
+
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
 which keys are profiles the caller may not see. So is a private profile that the caller may neither view nor activate,
