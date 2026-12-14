@@ -552,9 +552,9 @@ impl Node {
             reason: Some("nothing-to-skip".into()),
         })?;
         // An entry whose source has not answered yet is asked again as time goes by: the call does not hold the node
-        // for it, and says so.
+        // for it, and says so. Only this call's wait counts, not the queue's going on by itself to an entry.
         Ok(SkipAsked {
-            waiting: self.describing_next.contains_key(output),
+            waiting: self.core.call_skip_awaited(output),
         })
     }
 

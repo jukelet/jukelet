@@ -1107,10 +1107,12 @@ fn a_call_s_next_that_waits_for_its_entry_tells_its_refusal_as_a_call_s() {
     });
     let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
     report(&mut core, play, Transport::Playing);
+    assert!(!core.call_skip_awaited(&key("speaker")));
     let waits = core.step(Input::Skip {
         output: key("speaker"),
         forward: true,
     });
+    assert!(core.call_skip_awaited(&key("speaker")), "this call waits");
     assert!(
         effects(&waits).contains(&&Effect::DescribeNext {
             output: key("speaker"),
@@ -1131,10 +1133,49 @@ fn a_call_s_next_that_waits_for_its_entry_tells_its_refusal_as_a_call_s() {
         refused: None,
     });
     assert_eq!(asked(&refused), None);
+    assert!(!core.call_skip_awaited(&key("speaker")));
     assert!(
         refused.contains(&Output::Event(Event::CallRefused {
             output: key("speaker")
         })),
         "{refused:?}"
     );
+}
+
+/// The queue that goes on by itself to an entry the node does not know yet waits for it too; that is no call's wait, so
+/// a call that played at once meanwhile is not answered as waiting.
+#[test]
+fn the_queue_s_own_wait_is_no_call_s() {
+    let config = with_keys(json!({
+        "screens": { "home": {
+            "behaviours": { "core.next": "group" },
+            "placements": { "mango": { "order": 4, "item": MANGO } }
+        } }
+    }));
+    let mut core = Core::new(setup(&config));
+    let home = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    // The track ends, and the queue waits for Mango by itself.
+    let waits = ends(&mut core, play);
+    assert!(
+        effects(&waits).contains(&&Effect::DescribeNext {
+            output: key("speaker"),
+            item: id(MANGO),
+        }),
+        "{waits:?}"
+    );
+    assert!(!core.call_skip_awaited(&key("speaker")));
 }
