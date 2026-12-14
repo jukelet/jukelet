@@ -145,15 +145,15 @@ pub enum Rule {
     /// their values are written; every other profile's key reads `private` where the configuration names one, by the
     /// node's own rule of what names a profile ([`crate::config::withheld`]), as if the caller might not be told of it.
     Configuration,
-    /// `screen.get`: a screen's tiles, whose action may name a profile, as `profile.switch` does; one that no station
-    /// offers reads `private`.
+    /// `screen.get`: a screen's tiles, each with the profiles it names, as a key that switches to one does; a tile that
+    /// names one that no station offers is shown as `private`, with its order alone.
     Tiles,
     /// A command that changes the configuration one thing at a time and answers its edits and the lines it changed.
     /// Its fields name no profile, or one that a station offers, at any depth: a `profile` and the keys of a map
     /// `profiles` anywhere in its arguments are checked as `profile` is for [`Rule::AboutProfile`]; but taking a tile away also takes it out of the lists of the profiles that hid it, a
     /// private profile's among them. An answer whose edits change a profile that no station offers is not given,
-    /// whether the change was made or only looked at, and the lines of its patch that name one read `private`
-    /// ([`masked_patch`]).
+    /// whether the change was made or only looked at, and its patch is withheld where the profiles its lines name,
+    /// as the node says them, are not all offered.
     Edits,
 }
 
@@ -387,82 +387,6 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
     }
 }
 
-/// The lines of a change's patch as an assistant is given them: each line that names a profile no station offers, as
-/// `profile: dad` of a key that switches to it or a key of a map `profiles` (a screen's behaviours for a profile, the
-/// household's profiles), reads `private` in place of what it says. A patch has no lines around those it changes, so a
-/// map `profiles` is followed only through the lines of one hunk, by their indentation; a line that might name such a
-/// profile is read as one that does.
-pub fn masked_patch(patch: &str, offer: &Offer) -> String {
-    let offered = |key: &str| {
-        let key = key.trim().trim_matches(|c| c == '"' || c == '\'');
-        offer.offered.contains(key)
-    };
-    // The indentation of a line `profiles:` whose map follows, that of its keys, and whether the key the lines are
-    // under now names a profile no station offers.
-    let mut block: Option<(usize, Option<usize>, bool)> = None;
-    let mut lines = Vec::new();
-    for line in patch.lines() {
-        let body = (line.strip_prefix('+').or_else(|| line.strip_prefix('-')))
-            .filter(|_| !line.starts_with("+++") && !line.starts_with("---"));
-        let Some(body) = body else {
-            block = None;
-            lines.push(line.to_owned());
-            continue;
-        };
-        let sign = &line[..1];
-        let content = body.trim_start();
-        let indent = body.len() - content.len();
-        let mut hidden = false;
-        if let Some((at, child, under)) = block.as_mut() {
-            if indent <= *at || content.is_empty() {
-                block = None;
-            } else {
-                let child = *child.get_or_insert(indent);
-                if indent <= child {
-                    let key = content.trim_start_matches("- ");
-                    let key = key.split(':').next().unwrap_or_default();
-                    *under = !offered(key);
-                }
-                hidden = *under;
-            }
-        }
-        // `profile: <key>`, wherever on the line.
-        for (at, _) in content.match_indices("profile:") {
-            let value = content[at + "profile:".len()..].trim_start();
-            let value = value
-                .split(|c: char| c == ',' || c == '}' || c == ']' || c.is_whitespace())
-                .next()
-                .unwrap_or_default();
-            hidden |= !value.is_empty() && !offered(value);
-        }
-        // `profiles: { <key>: ... }` on one line: every key of the flow is read as a profile's.
-        if let Some(at) = content.find("profiles:") {
-            let flow = content[at + "profiles:".len()..].trim();
-            if flow.is_empty() {
-                block = Some((indent, None, false));
-            } else {
-                // Each word before a colon is a key; the text after the last colon is a value.
-                let parts: Vec<&str> = flow.split(':').collect();
-                for part in &parts[..parts.len() - 1] {
-                    let key = (part.rsplit(|c: char| c == '{' || c == ',' || c.is_whitespace()))
-                        .next()
-                        .unwrap_or_default();
-                    hidden |= !key.is_empty() && !key.contains('.') && !offered(key);
-                }
-            }
-        }
-        lines.push(match hidden {
-            true => format!("{sign}{}{PRIVATE}", " ".repeat(indent)),
-            false => line.to_owned(),
-        });
-    }
-    let mut masked = lines.join("\n");
-    if patch.ends_with('\n') {
-        masked.push('\n');
-    }
-    masked
-}
-
 /// The profiles a value names, at any depth: the text of every field `profile`, and the keys of every map `profiles`.
 fn named_profiles(value: &Value, found: &mut Vec<String>) {
     match value {
@@ -543,10 +467,17 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             if names_hidden {
                 return Err(EDITS_OF_PRIVATE);
             }
-            if let Some(patch) = answer.get_mut("patch")
-                && let Some(text) = patch.as_str()
-            {
-                *patch = json!(masked_patch(text, offer));
+            // The node says which of the household's profiles the patch's lines name, of those the caller may be
+            // told of: the patch is withheld where one of them is not offered, as the node withholds it from a
+            // caller who may not be told of one.
+            let names_unoffered = (answer.get("profiles").and_then(Value::as_array))
+                .is_some_and(|profiles| profiles.iter().any(hidden));
+            if names_unoffered {
+                answer["patch"] = json!("");
+                answer["patch-withheld"] = json!(true);
+                if let Some(object) = answer.as_object_mut() {
+                    object.remove("profiles");
+                }
             }
         }
         // Fields are changed only where they are, so that an answer keeps its shape.
@@ -580,12 +511,12 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
         Rule::Tiles => {
             let tiles = answer.get_mut("tiles").and_then(Value::as_array_mut);
             for tile in tiles.into_iter().flatten() {
-                let with = (tile.pointer_mut("/content/action/with"))
-                    .and_then(|with| with.get_mut("profile"));
-                if let Some(profile) = with
-                    && hidden(profile)
-                {
-                    *profile = json!(PRIVATE);
+                let names_unoffered = (tile.get("profiles").and_then(Value::as_array))
+                    .is_some_and(|profiles| profiles.iter().any(hidden));
+                if names_unoffered {
+                    // Its key, label and icon would be the profile's as often as not, as the node shows such a tile to
+                    // a caller who may not be told of the profile.
+                    *tile = json!({ "tile": PRIVATE, "order": tile["order"] });
                 }
             }
         }
@@ -955,45 +886,19 @@ mod tests {
         assert!(!given.to_string().contains("dad"), "{given}");
     }
 
-    /// The lines of a patch that name a profile no station offers read `private`: a key that switches to it, a
-    /// screen's behaviours for it in a block or a flow, and the lines under its key; the lines of offered profiles and
-    /// the rest stay as they are.
+    /// A change whose patch names a profile no station offers, as the node says, is answered without its patch.
     #[test]
-    fn a_patch_names_no_private_profile() {
-        let patch = "--- a/home.yaml\n+++ b/home.yaml\n@@ -10,9 +9,0 @@\n\
--      dad: { order: 10, action: profile.switch, with: { profile: dad } }\n\
--      mia: { order: 20, action: profile.switch, with: { profile: mia } }\n\
--      radio:\n\
--        behaviours:\n\
--          profiles:\n\
--            dad:\n\
--              core.next: none\n\
--            mia: { core.next: none }\n\
--        label: Radio\n\
-@@ -30 +20 @@\n\
--    behaviours: { profiles: { dad: { core.next: none } } }\n\
-+    behaviours: { profiles: { mia: { core.next: none } } }\n";
-        let masked = masked_patch(patch, &offered());
+    fn a_patch_that_names_a_private_profile_is_withheld() {
+        let answer = |profiles: Value| json!({ "key": "radio", "made": true, "edits": [], "patch": "+      radio: {}", "profiles": profiles });
+        let given = after(Rule::Edits, answer(json!(["mia", "dad"])), &offered()).unwrap();
         assert_eq!(
-            masked,
-            "--- a/home.yaml\n+++ b/home.yaml\n@@ -10,9 +9,0 @@\n\
--      private\n\
--      mia: { order: 20, action: profile.switch, with: { profile: mia } }\n\
--      radio:\n\
--        behaviours:\n\
--          profiles:\n\
--            private\n\
--              private\n\
--            mia: { core.next: none }\n\
--        label: Radio\n\
-@@ -30 +20 @@\n\
--    private\n\
-+    behaviours: { profiles: { mia: { core.next: none } } }\n"
+            given,
+            json!({ "key": "radio", "made": true, "edits": [], "patch": "", "patch-withheld": true })
         );
-        let answer = json!({ "key": "dad", "made": true, "edits": [], "patch": patch });
+        let offered_only = answer(json!(["mia"]));
         assert_eq!(
-            after(Rule::Edits, answer, &offered()).unwrap()["patch"],
-            json!(masked)
+            after(Rule::Edits, offered_only.clone(), &offered()),
+            Ok(offered_only)
         );
     }
 
@@ -1024,19 +929,19 @@ mod tests {
         );
     }
 
-    /// A tile that switches to a profile no station offers reads `private`, and a change whose edits reach such a
-    /// profile is not answered, made or not.
+    /// A tile that names a profile no station offers is shown with its order alone, and a change whose edits reach
+    /// such a profile is not answered, made or not.
     #[test]
     fn a_tile_or_a_change_names_no_private_profile() {
-        let switch = |profile: &str| json!({ "tile": profile, "content": { "action": { "do": "profile.switch", "with": { "profile": profile } } } });
-        let screen = json!({ "screen": "home", "tiles": [switch("dad"), switch("mia"), { "tile": "radio" }] });
+        let switch = |profile: &str| {
+            json!({ "tile": profile, "order": 10, "label": profile, "profiles": [profile],
+                    "content": { "action": { "do": "profile.switch", "with": { "profile": profile } } } })
+        };
+        let screen = json!({ "screen": "home", "tiles": [switch("dad"), switch("mia"), { "tile": "radio", "order": 30 }] });
         let given = after(Rule::Tiles, screen, &offered()).unwrap();
-        assert_eq!(
-            given["tiles"][0]["content"]["action"]["with"]["profile"],
-            "private"
-        );
+        assert_eq!(given["tiles"][0], json!({ "tile": "private", "order": 10 }));
         assert_eq!(given["tiles"][1], switch("mia"));
-        assert_eq!(given["tiles"][2], json!({ "tile": "radio" }));
+        assert_eq!(given["tiles"][2], json!({ "tile": "radio", "order": 30 }));
 
         let edited = |profile: &str| {
             json!({ "key": "radio", "made": true, "edits": [

@@ -174,8 +174,10 @@ written. Each change is one step of the history of the configuration under the t
 back its own last step, as "undo that". Its token needs `administration` for this, and a token's change of who sees a
 tile needs a person's confirmation; its changes need a node that reads its configuration from files. A change whose words
 name a profile no station offers is refused before the node is asked; one that changes such a profile, as taking away
-a tile that it hides, is made, and the assistant is told only that its answer is not given. The lines of a change
-that name such a profile read `private`.
+a tile that it hides, is made, and the assistant is told only that its answer is not given. A change whose lines
+name such a profile, or that changes a tile that names one, is answered without its lines, and a tile that names one
+is shown as `private`, with nothing of it but its place in the screen's order: its key, label and icon are often the
+profile's. A person who may not see a private profile is answered so by the node too.
 
 The rest is not offered, whatever the token may: writing the configuration's documents directly, reading what it
 overrides, setting the node up, managing or listing users, reading the audit trail, signing accounts in, switching
