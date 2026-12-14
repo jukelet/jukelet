@@ -12,14 +12,20 @@
 //!   (`Caller::local` of `jukelet-host`), and every tool an assistant may be offered is.
 //!
 //! A client that opens with `initialize` is served by the revision it agreed to for the rest of the process.
+//!
+//! What an output plays can be watched, with `resources/subscribe` or `subscriptions/listen`: the program then follows
+//! the node's event stream ([`watch`]) and writes a notice on standard output when it changes, between the answers.
 
 mod token;
+mod watch;
 
 use crate::Said;
 use crate::status::{command_for_assistant, query_as};
-use jukelet_host::mcp::{Ask, Asked, INVALID_REQUEST, PARSE_ERROR, Server, failure};
+use jukelet_host::mcp::{Ask, Asked, INVALID_REQUEST, PARSE_ERROR, Server, failure, subscriptions};
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The longest line read from the client, in bytes.
 const LINE_AT_MOST: usize = 1 << 20;
@@ -74,11 +80,14 @@ pub fn serve(
     node_address: &str,
     token: Option<&std::path::Path>,
     input: &mut impl BufRead,
-    output: &mut impl Write,
+    output: &mut (impl Write + Send),
 ) -> Said {
-    let mut server = match token.map(token::read) {
+    let watched = subscriptions::Shared::default();
+    let mut bearer = None;
+    let server = match token.map(token::read) {
         None => Server::new(node(node_address, None)),
         Some(Ok(secret)) => {
+            bearer = Some(secret.clone());
             if leaves_this_machine(node_address) {
                 // Standard error, at once: the client shows it while the program serves, and standard output is the
                 // protocol's alone.
@@ -97,6 +106,46 @@ pub fn serve(
             };
         }
     };
+    let mut server = server.watching(watched.clone(), true);
+    // The answers and the notices share standard output, a message a line. A request is answered while the output is
+    // held, so that a listen's notices never come before its acknowledgement.
+    let output = Mutex::new(output);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let tell = |notices: &[Value]| {
+                // Held while they are written, so that no answer comes between them; a notice that cannot be
+                // written is lost with standard output, which the next answer finds.
+                if let Ok(mut output) = output.lock() {
+                    for notice in notices {
+                        let _ = write_line(&mut **output, notice);
+                    }
+                }
+            };
+            let bearer = bearer.as_ref().map(token::Secret::bearer);
+            watch::follow(node_address, bearer, &watched, &tell, &stop);
+        });
+        let said = answer_lines(&mut server, input, &output);
+        stop.store(true, Ordering::SeqCst);
+        said
+    })
+}
+
+/// Writes `message` as one line: JSON as `to_string` writes it has no line end inside.
+fn write_line(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
+    let mut text = message.to_string();
+    text.push('\n');
+    output
+        .write_all(text.as_bytes())
+        .and_then(|()| output.flush())
+}
+
+/// Answers each line of `input` on `output` until `input` ends.
+fn answer_lines<W: Write>(
+    server: &mut Server,
+    input: &mut impl BufRead,
+    output: &Mutex<&mut W>,
+) -> Said {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -114,6 +163,13 @@ pub fn serve(
         if too_long && let Err(error) = skip_line(input) {
             return unreadable(error);
         }
+        // Held from the request to its answer: see [`serve`].
+        let Ok(mut held) = output.lock() else {
+            return Said {
+                problems: "jukelet: standard output cannot be written\n".into(),
+                ..Said::default()
+            };
+        };
         let answer = match std::str::from_utf8(&line) {
             _ if too_long => Some(failure(
                 &Value::Null,
@@ -131,13 +187,7 @@ pub fn serve(
             )),
         };
         let Some(answer) = answer else { continue };
-        // One message a line: JSON as `to_string` writes it has no line end inside.
-        let mut text = answer.to_string();
-        text.push('\n');
-        if let Err(error) = output
-            .write_all(text.as_bytes())
-            .and_then(|()| output.flush())
-        {
+        if let Err(error) = write_line(&mut **held, &answer) {
             return Said {
                 problems: format!("jukelet: standard output cannot be written: {error}\n"),
                 ..Said::default()

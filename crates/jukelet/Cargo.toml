@@ -18,6 +18,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # The fields of a query in its address; already in the build through axum.
 serde_urlencoded = { workspace = true }
+# The node's event stream, which `jukelet mcp` follows for what an assistant watches; already in the build through
+# axum's WebSocket support.
+tungstenite = { workspace = true }
 
 [dev-dependencies]
 jukelet-domain = { workspace = true }

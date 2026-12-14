@@ -36,6 +36,11 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
         "the value of a behaviour and where it comes from",
     ),
     (
+        "config.get",
+        "the household's configuration as the node reads it, without what grants access, and without the profiles \
+         no station offers, which read `private`",
+    ),
+    (
         "config.schema",
         "the shape of the configuration the node reads, with its options: its program's, naming nothing of the \
          household",
@@ -309,12 +314,6 @@ pub const REFUSED: &[(&str, &str)] = &[
     (
         "audit.log",
         "the audit trail says who changed what on the node, for an administrator to read",
-    ),
-    (
-        "config.get",
-        "its answer names the household's profiles, private ones among them for a caller that may see them, and an \
-         assistant is not told of those; the configuration is offered to an assistant with the resources the \
-         adapter on the network brings",
     ),
     (
         "config.overrides",
@@ -607,8 +606,8 @@ pub fn tools() -> Vec<Tool> {
 /// Where the resources of the queries are: `jukelet://queries/<operation>`, with the query's fields after `?`.
 pub const RESOURCES: &str = "jukelet://queries/";
 
-/// The queries an assistant is offered that need no field, as `resources/list` describes them.
-pub fn resources(tools: &[Tool]) -> Vec<Value> {
+/// The queries an assistant is offered that need no field.
+fn bare_resources(tools: &[Tool]) -> Vec<Value> {
     (tools.iter())
         .filter(|tool| tool.kind == Kind::Query && !tool.fields().1)
         .map(|tool| {
@@ -620,6 +619,38 @@ pub fn resources(tools: &[Tool]) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// Resources of a query with its fields given, each with what it is: a part of an answer an assistant reads often on
+/// its own. Each is listed where its query is offered, and only without a token: the node shows a token of the
+/// configuration only what a token may change without a person's confirmation, the screens, and refuses it a section
+/// of the profiles.
+pub const NAMED_RESOURCES: &[(&str, &str, &str)] = &[(
+    "config.get",
+    "section=profiles",
+    "The household's profiles as the configuration says them: their names, screens and settings. Only the profiles \
+     a station offers are given; every other profile, a private one among them, is left out, and where the \
+     configuration names one it reads `private`.",
+)];
+
+/// The queries an assistant is offered that need no field, as `resources/list` describes them, and, where `named`,
+/// the resources of [`NAMED_RESOURCES`] whose queries are offered.
+pub fn resources(tools: &[Tool], named: bool) -> Vec<Value> {
+    let mut listed = bare_resources(tools);
+    for (operation, fields, description) in NAMED_RESOURCES.iter().filter(|_| named) {
+        if tools
+            .iter()
+            .any(|tool| tool.kind == Kind::Query && tool.operation == *operation)
+        {
+            listed.push(json!({
+                "uri": format!("{RESOURCES}{operation}?{fields}"),
+                "name": format!("{operation}?{fields}"),
+                "description": description,
+                "mimeType": "application/json",
+            }));
+        }
+    }
+    listed
 }
 
 /// The queries an assistant is offered that take fields, as `resources/templates/list` describes them: the fields
@@ -740,7 +771,7 @@ mod tests {
     #[test]
     fn the_schema_of_the_configuration_is_read_whole_or_by_section() {
         let tools = tools();
-        let uris: Vec<Value> = (resources(&tools).into_iter())
+        let uris: Vec<Value> = (resources(&tools, true).into_iter())
             .map(|resource| resource["uri"].clone())
             .collect();
         assert!(
@@ -1012,7 +1043,7 @@ mod tests {
     #[test]
     fn queries_are_resources_by_their_fields() {
         let tools = tools();
-        let resources = resources(&tools);
+        let resources = resources(&tools, true);
         let uris: Vec<&str> = (resources.iter())
             .filter_map(|resource| resource["uri"].as_str())
             .collect();
@@ -1157,8 +1188,16 @@ mod tests {
             "\n## Resources\n\n\
              A query that needs no field is also a resource:\n\n",
         );
-        for resource in resources(&tools) {
+        for resource in resources(&tools, false) {
             page.push_str(&format!("- `{}`\n", resource["uri"].as_str().unwrap()));
+        }
+        page.push_str(
+            "\nWithout a token, a part of a query's answer is a resource too; with one, the node shows the \
+             configuration's\n\
+             screens only, which a token may change without a person's confirmation:\n\n",
+        );
+        for (operation, fields, _) in NAMED_RESOURCES {
+            page.push_str(&format!("- `{RESOURCES}{operation}?{fields}`\n"));
         }
         page.push_str(
             "\nA query that takes fields is also a resource template, its fields after `?`:\n\n",
@@ -1169,6 +1208,18 @@ mod tests {
                 template["uriTemplate"].as_str().unwrap()
             ));
         }
+        page.push_str(
+            "\n## Changes told\n\n\
+             What an output plays can be watched: `jukelet mcp` takes `resources/subscribe` and \
+             `subscriptions/listen`, the\n\
+             node's `/mcp` takes `subscriptions/listen` and answers it with an event stream. The resource watched \
+             is\n\
+             `jukelet://queries/playback.now-playing?output=<output>`; when what the output plays changes, the \
+             assistant is told\n\
+             `notifications/resources/updated` with that address alone, and reads it again. No other resource is \
+             watched, and\n\
+             no change of a list is told.\n",
+        );
         page.push_str(
             "\n## Not offered\n\n\
              An assistant that asks for one of these is told why, and the node is not asked.\n\n\

@@ -234,9 +234,10 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
 
     let initialized = &spoken.to(1)["result"];
     assert_eq!(initialized["protocolVersion"], "2025-11-25");
+    // What an output plays can be watched on standard input and output.
     assert_eq!(
         initialized["capabilities"],
-        json!({ "tools": {}, "resources": {} })
+        json!({ "tools": {}, "resources": { "subscribe": true } })
     );
     let tools: Vec<&str> = (spoken.to(2)["result"]["tools"].as_array().unwrap().iter())
         .filter_map(|tool| tool["name"].as_str())
@@ -1172,4 +1173,236 @@ fn a_token_sent_off_this_machine_is_warned_of() {
         spoken.said
     );
     assert!(!spoken.said.contains(secret));
+}
+
+/// `jukelet mcp` kept open: lines are written to it one by one, and what it writes is read as it comes.
+struct Open {
+    program: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Open {
+    fn start(node: &str) -> Self {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+            .args(["mcp", "--node", node])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the program starts");
+        let stdin = program.stdin.take().unwrap();
+        let stdout = program.stdout.take().unwrap();
+        let (sender, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                let message: Value = serde_json::from_str(&line)
+                    .unwrap_or_else(|error| panic!("{line:?} is not JSON: {error}"));
+                if sender.send(message).is_err() {
+                    return;
+                }
+            }
+        });
+        Open {
+            program,
+            stdin,
+            lines,
+        }
+    }
+
+    fn say(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").unwrap();
+    }
+
+    /// The next message the program writes, within a while.
+    fn next(&self) -> Value {
+        self.lines
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the program writes a message")
+    }
+
+    /// The messages the program writes within `wait`.
+    fn within(&self, wait: std::time::Duration) -> Vec<Value> {
+        let until = std::time::Instant::now() + wait;
+        let mut messages = Vec::new();
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(message) => messages.push(message),
+                Err(_) => break,
+            }
+        }
+        messages
+    }
+
+    /// The next notice that a resource changed, passing over the answers of the requests sent before.
+    fn updated(&self) -> Value {
+        loop {
+            let message = self.next();
+            if message["method"] == "notifications/resources/updated" {
+                return message;
+            }
+        }
+    }
+
+    fn end(mut self) {
+        drop(self.stdin);
+        let status = self.program.wait().unwrap();
+        assert!(status.success());
+    }
+}
+
+/// F-MCP-4: what an output plays is watched, with `subscriptions/listen` of 2026-07-28 and `resources/subscribe` of
+/// the revisions with `initialize`, and each change told on standard output between the answers, by the address of
+/// the resource alone. A private profile's session is told as a change too, never by whose it is: a read of the
+/// resource then says `private`. A cancelled listen is told nothing more.
+#[test]
+fn an_assistant_is_told_when_what_plays_changes() {
+    let household = HOUSEHOLD.replacen(
+        "  family: { name: Family, home: stories }\n",
+        "  family: { name: Family, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        1,
+    );
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+
+    let mut modern_client = Open::start(&node);
+    let listen =
+        json!({ "notifications": { "resourceSubscriptions": [tab], "toolsListChanged": true } });
+    modern_client.say(&modern(1, "subscriptions/listen", listen));
+    let acknowledged = modern_client.next();
+    assert_eq!(
+        acknowledged["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    assert_eq!(
+        acknowledged["params"]["notifications"],
+        json!({ "resourceSubscriptions": [tab] })
+    );
+    assert!(
+        acknowledged.get("id").is_none(),
+        "a listen is not answered while it lasts"
+    );
+
+    let mut legacy_client = Open::start(&node);
+    legacy_client.say(&plain(
+        1,
+        "initialize",
+        json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "c", "version": "1" } }),
+    ));
+    assert_eq!(
+        legacy_client.next()["result"]["capabilities"]["resources"]["subscribe"],
+        true
+    );
+    legacy_client.say(&plain(2, "resources/subscribe", json!({ "uri": tab })));
+    assert_eq!(legacy_client.next()["result"], json!({}));
+    legacy_client.say(&plain(
+        3,
+        "resources/subscribe",
+        json!({ "uri": "jukelet://queries/playback.now-playing?output=nowhere%2Fnone" }),
+    ));
+    assert!(
+        legacy_client.next()["error"].is_object(),
+        "an output the node does not have is not watched"
+    );
+    // The stream is followed once something is watched; a moment for it to be subscribed to.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+
+    // The family plays the radio: both are told, each in its revision's words.
+    assert!(
+        command(
+            &node,
+            "surface.press",
+            &json!({ "surface": "deck", "key": 0 })
+        )
+        .contains("200")
+    );
+    let told = modern_client.updated();
+    assert_eq!(
+        told["params"],
+        json!({ "_meta": { "io.modelcontextprotocol/subscriptionId": 1 }, "uri": tab })
+    );
+    assert_eq!(legacy_client.updated()["params"], json!({ "uri": tab }));
+
+    // It stops, Dad listens and plays: each change is told, by the address alone.
+    assert!(command(&node, "playback.stop", &json!({ "output": "browser/tab" })).contains("200"));
+    assert!(
+        command(
+            &node,
+            "station.switch-profile",
+            &json!({ "station": "demo", "profile": "dad" })
+        )
+        .contains("200")
+    );
+    assert!(
+        command(
+            &node,
+            "surface.press",
+            &json!({ "surface": "deck", "key": 0 })
+        )
+        .contains("200")
+    );
+    let changes = modern_client.within(std::time::Duration::from_secs(3));
+    assert!(!changes.is_empty());
+    for change in &changes {
+        assert_eq!(
+            change["method"], "notifications/resources/updated",
+            "{change}"
+        );
+        assert_eq!(change["params"]["uri"], tab);
+        let text = change.to_string();
+        assert!(
+            !text.contains("dad") && !text.contains("Dad") && !text.contains("Radio"),
+            "{text}"
+        );
+    }
+    // A read of the resource says whose it is as `private`.
+    modern_client.say(&modern(2, "resources/read", json!({ "uri": tab })));
+    let read = loop {
+        let message = modern_client.next();
+        if message["id"] == 2 {
+            break message;
+        }
+    };
+    let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+    let playing: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(playing["now"]["owner"], "private", "{text}");
+    assert!(!text.contains("Made-up Radio"), "{text}");
+
+    // A cancelled listen is told nothing more; the legacy client unsubscribes.
+    modern_client.say(
+        &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } })
+            .to_string(),
+    );
+    legacy_client.say(&plain(4, "resources/unsubscribe", json!({ "uri": tab })));
+    let unsubscribed = loop {
+        let message = legacy_client.next();
+        if message["id"] == 4 {
+            break message;
+        }
+    };
+    assert_eq!(unsubscribed["result"], json!({}));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(command(&node, "playback.stop", &json!({ "output": "browser/tab" })).contains("200"));
+    let after = modern_client.within(std::time::Duration::from_secs(2));
+    assert!(after.is_empty(), "{after:?}");
+    let after = legacy_client.within(std::time::Duration::from_millis(500));
+    assert!(
+        after
+            .iter()
+            .all(|message| message["method"] != "notifications/resources/updated"),
+        "{after:?}"
+    );
+    modern_client.end();
+    legacy_client.end();
+    server.stop();
 }
