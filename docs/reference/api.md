@@ -178,7 +178,7 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
   made whole, part after part, and its `result` says what all the parts deleted. An approved call is made to its end
   even when the approving request is dropped.
 - One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
-  most (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour. Only
+  most and all tokens of one user 16 (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour. Only
   one that is over gives way to a new one; one that waits or is being made does not.
 
 The audit trail has each confirmation asked, approved, denied and expired, with the operation but without its
