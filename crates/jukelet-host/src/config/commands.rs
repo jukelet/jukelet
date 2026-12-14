@@ -48,6 +48,9 @@ pub struct Context<'a> {
     pub below: &'a Written,
     /// The grids of the surfaces the node has attached, each once: those a fixed layout is first written for.
     pub grids: &'a [Grid],
+    /// Whether a tile of a screen, by the screen's key and its own, is one the caller is shown as `private`
+    /// ([`private_tiles`]): a refusal does not name it, nor tell it from a tile there is not.
+    pub private: &'a dyn Fn(&str, &str) -> bool,
 }
 
 /// What `keys` lead to in `written`, if anything.
@@ -409,7 +412,10 @@ fn place(
                     format!("the tile '{moving}' cannot go before or after itself"),
                 ));
             }
-            let found = (others.iter()).position(|tile| tile.key == key.as_str());
+            // A private tile is answered as one there is not.
+            let found = (others.iter()).position(|tile| {
+                tile.key == key.as_str() && !(context.private)(screen_key, &tile.key)
+            });
             let found = found.ok_or_else(|| {
                 refused(
                     "no-such-tile",
@@ -458,10 +464,14 @@ fn place(
             if let Some((other, _)) =
                 (taken_cells(&variant, moving).into_iter()).find(|(_, taken)| *taken == position)
             {
+                let what = match (context.private)(screen_key, &other) {
+                    true => "a tile".to_owned(),
+                    false => format!("the tile '{other}'"),
+                };
                 return Err(refused(
                     "cell-taken",
                     format!(
-                        "the tile '{other}' is at row {}, column {} of the variant {grid}",
+                        "{what} is at row {}, column {} of the variant {grid}",
                         cell.row, cell.column
                     ),
                 ));
@@ -770,6 +780,13 @@ pub fn add_tile(
         |key: &str| under(context.below, &["screens", &screen_key, "placements", key]).is_some();
     let exists = |key: &str| here(key) || below(key);
     let key = match &command.tile {
+        // A private tile's key is in use as any other's, but the refusal says no more than that: not whose it is.
+        Some(key) if here(key.as_str()) && (context.private)(&screen_key, key.as_str()) => {
+            return Err(refused(
+                "key-taken",
+                "this key is in use; choose another".into(),
+            ));
+        }
         Some(key) if here(key.as_str()) => {
             return Err(refused(
                 "key-taken",
@@ -1489,6 +1506,7 @@ mod tests {
             slot_takes: &first_key,
             below: &below,
             grids: &grids,
+            private: &|_, _| false,
         };
         assert_eq!(
             Value::Object(first_variants("s", screen, &context).unwrap()),
@@ -1522,6 +1540,7 @@ mod tests {
             slot_takes: &no_slot,
             below: &below,
             grids: &[],
+            private: &|_, _| false,
         };
         let at = |position: TilePosition| {
             super::place("s", screen, "new", "New", &position, &context).unwrap()
@@ -1566,6 +1585,7 @@ mod tests {
             slot_takes: &no_slot,
             below: &below,
             grids: &[],
+            private: &|_, _| false,
         };
         let place = BehaviourPlace {
             profile: None,
