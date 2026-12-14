@@ -1531,3 +1531,104 @@ fn a_listen_is_told_when_the_last_station_to_offer_the_owner_goes() {
     );
     assert_eq!(read(3)["now"]["owner"], "private");
 }
+
+/// S-05 over HTTP: an assistant with a token that may edit screens reads a screen, asks what adding a tile would
+/// change, adds it, sees it among the screen's tiles and takes it back with `config_undo`; `config_change` is not
+/// offered to it. The household's document is as a person wrote it at the end.
+#[test]
+fn an_assistant_adds_a_tile_with_a_preview_and_takes_it_back_over_http() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcp-tiles");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let files = folder.clone();
+    let server = Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let config = jukelet_host::config::Layers::read(&files)
+            .and_then(|layers| layers.config())
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&config, &plugins, None)?;
+        node.use_users(users);
+        let editor = jukelet_host::config::editor::Editor::new(&files);
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control", "administration"]));
+
+    let names = tool_names(&call(at, &secret, modern(1, "tools/list", json!({}))).json());
+    for name in [
+        "screen_get",
+        "tile_add",
+        "tile_move",
+        "behaviour_set",
+        "config_undo",
+    ] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "{name}: {names:?}"
+        );
+    }
+    assert!(!names.iter().any(|offered| offered == "config_change"));
+
+    let tool = |id: u64, name: &str, arguments: Value| {
+        let answer = call(
+            at,
+            &secret,
+            modern(
+                id,
+                "tools/call",
+                json!({ "name": name, "arguments": arguments }),
+            ),
+        )
+        .json();
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        let text = (answer["result"]["content"].as_array().unwrap().iter())
+            .filter_map(|content| content["text"].as_str())
+            .find(|text| text.starts_with('{') || text.starts_with('"'))
+            .unwrap_or_default()
+            .to_owned();
+        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+    };
+    let screen = tool(2, "screen_get", json!({ "screen": "stories" }));
+    assert_eq!(screen["tiles"][0]["tile"], "sam");
+
+    let adding = json!({
+        "screen": "stories",
+        "content": { "item": { "source": "catalogue", "path": "trojka" } },
+        "label": "Trójka",
+        "at": { "after": "sam" },
+        "session": "assistant",
+    });
+    let mut preview = adding.clone();
+    preview["dry-run"] = json!(true);
+    let previewed = tool(3, "tile_add", preview);
+    assert_eq!(previewed["made"], false, "{previewed}");
+    assert_eq!(previewed["key"], "trojka");
+    assert!(
+        previewed["patch"]
+            .as_str()
+            .unwrap()
+            .contains("+      trojka:")
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        HOUSEHOLD
+    );
+
+    let made = tool(4, "tile_add", adding);
+    assert_eq!(made["made"], true, "{made}");
+    let step = made["step"].as_str().unwrap().to_owned();
+    let screen = tool(5, "screen_get", json!({ "screen": "stories" }));
+    assert_eq!(screen["tiles"][1]["tile"], "trojka", "{screen}");
+
+    let undone = tool(6, "config_undo", json!({ "session": "assistant" }));
+    assert_eq!(undone, json!(step));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        HOUSEHOLD
+    );
+}

@@ -23,9 +23,12 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 | Tool | Kind | What it does | Fields | Scope | Marks |
 |---|---|---|---|---|---|
 | `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – | administration | – |
+| `behaviour_clear` | changes | Take a behaviour's value away from one place of the cascade, named as `behaviour.set` names it, so that the value of the place below applies there again. | `behaviour`; optional: `description`, `dry-run`, `item`, `item-type`, `profile`, `screen`, `session`, `tile` | administration | – |
 | `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` | any | – |
+| `behaviour_set` | changes | Set a behaviour's value at one place of the cascade, as `core.next: shuffle` on a screen or `core.on-enter: play` for albums. | `behaviour`, `value`; optional: `description`, `dry-run`, `item`, `item-type`, `profile`, `screen`, `session`, `tile` | administration | – |
 | `config_get` | reads | The configuration as the household's documents, the packs and the defaults say it now, merged, whole or one section, with where each value is written. | optional: `section` | administration | – |
 | `config_schema` | reads | The JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults. | optional: `section` | any | – |
+| `config_undo` | changes | Take back the caller's last step that is not taken back yet, of the editing session `session` if it names one. | optional: `session` | administration | – |
 | `confirmation_list` | reads | The confirmations the caller may see, the oldest first. | optional: `id` | any | – |
 | `counters_reset` | changes | Sets a profile's count of a counter to 0 for today, as a user who allows one more does. | `counter`, `profile` | administration | destructive; a person confirms it first |
 | `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` | read + control | – |
@@ -45,6 +48,11 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 | `rules_explain` | reads | What the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule. | optional: `item`, `profile`, `station` | read | – |
 | `rules_log` | reads | What the household's rules did, oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. | optional: `after`, `rule`, `station` | read | – |
 | `scene_run` | changes | Run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it does: its steps are first checked as that key's would be, for the station's active profile, and if one would be refused, none runs and the call is refused with `step-refused`, saying which step and why. | `scene`, `station` | control | – |
+| `screen_create` | changes | Make a new screen of the library, with its name and, as wished, a layout template and its layout. | `name`; optional: `description`, `dry-run`, `layout`, `screen`, `session`, `template` | administration | – |
+| `screen_get` | reads | A screen of the library with its tiles in the screen's order, each with its key, which the commands `tile.*` name it by, its order, its label and what it stands for: what to read before adding, moving or changing a tile. | `screen` | any | – |
+| `screen_list` | reads | The screens of the library, in the order of their keys, each with its name and how many tiles it has. | – | any | – |
+| `screen_remove` | changes | Take a screen out of the library, with its tiles. | `screen`; optional: `description`, `dry-run`, `session` | administration | – |
+| `screen_update` | changes | Change a screen's name, layout template or layout, or take the template or the layout away with `unset`. | `screen`; optional: `description`, `dry-run`, `layout`, `name`, `session`, `template`, `unset` | administration | – |
 | `screen_users` | reads | The profiles that use a screen of the library: those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library. | `screen` | any | – |
 | `series_entries` | reads | A series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry. | `series`; optional: `profile` | read | – |
 | `source_search` | reads | What the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station. | `query`, `source`; optional: `cursor`, `limit`, `profile`, `station`, `types` | any | – |
@@ -60,6 +68,14 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 | `statistics_unused` | reads | The placements of the configuration the node runs that no profile counted pressed in a period, so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a screen before a placement is removed from it. | `from`, `to`; optional: `profile` | read | – |
 | `surface_press` | changes | A key of a surface was pressed, by someone who sees its screen elsewhere. | `key`, `surface`; optional: `gesture` | control | – |
 | `surface_screen` | reads | What a surface shows now. | `surface` | any | – |
+| `tile_add` | changes | Put a new tile on a screen of the library, standing for an item (as `source.search` found it), a collection, a series or its entries, another screen, a node of a source's tree, or a bare action. | `screen`; optional: `at`, `content`, `description`, `dry-run`, `icon`, `label`, `session`, `tile` | administration | – |
+| `tile_bind` | changes | What a gesture on a tile does: one action, or a list of steps done in their order, in place of what the gesture did before. | `action`, `gesture`, `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_hide-for` | changes | A profile no longer sees a tile of a screen attached to it (`hidden-placements`). | `profile`, `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_move` | changes | Put a tile elsewhere on its screen: before or after another tile, at the end, in the alphabet's order, or on a key of a fixed layout's variant. | `at`, `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_remove` | changes | Take a tile off its screen, with where the variants of a fixed layout put it. | `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_show-for` | changes | A profile sees a tile again that `tile.hide-for` hid from it. | `profile`, `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_unbind` | changes | A gesture on a tile does again what it does without a binding: a press what the tile stands for, a long press what `core.gesture.long-press` says. | `gesture`, `screen`, `tile`; optional: `description`, `dry-run`, `session` | administration | – |
+| `tile_update` | changes | Change a tile's label, icon or what it stands for, or take them away with `unset`. | `screen`, `tile`; optional: `content`, `description`, `dry-run`, `icon`, `label`, `session`, `unset` | administration | – |
 | `tree_list` | reads | What a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them. | `tree`; optional: `cursor`, `limit`, `node`, `profile`, `station`, `via` | any | – |
 
 ## Resources
@@ -74,6 +90,7 @@ A query that needs no field is also a resource:
 - `jukelet://queries/node.overview`
 - `jukelet://queries/rules.explain`
 - `jukelet://queries/rules.log`
+- `jukelet://queries/screen.list`
 
 Without a token, a part of a query's answer is a resource too; with one, the node shows the configuration's
 screens only, which a token may change without a person's confirmation:
@@ -92,6 +109,7 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/profile.favourites{?profile}`
 - `jukelet://queries/rules.explain{?item,profile,station}`
 - `jukelet://queries/rules.log{?after,rule,station}`
+- `jukelet://queries/screen.get{?screen}`
 - `jukelet://queries/screen.users{?screen}`
 - `jukelet://queries/series.entries{?profile,series}`
 - `jukelet://queries/source.search{?cursor,limit,profile,query,source,station,types}`
@@ -125,15 +143,12 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-in_finish` | A person signs an account in, with `jukelet accounts sign-in`. |
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
-| `behaviour_clear` | A command of the configuration is offered once its tool is described for an assistant. |
-| `behaviour_set` | A command of the configuration is offered once its tool is described for an assistant. |
-| `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_change` | An assistant changes the configuration with the commands that each change one thing, as `tile_add` and `behaviour_set`, not by writing its documents. |
 | `config_history` | Its steps hold values of the configuration as they are written, which can hold an address with a password. |
 | `config_history-delete` | A deletion of the history of the configuration cannot be undone, and a person confirms it outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
 | `config_restore` | Bringing the configuration back to an earlier step changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `config_revert` | Taking a change of the configuration back changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
-| `config_undo` | Taking a change of the configuration back changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `confirmation_approve` | A person approves what waits for a confirmation, signed in to the WebUI, never an assistant. |
 | `confirmation_deny` | A person denies what waits for a confirmation, signed in to the WebUI, never an assistant. |
 | `history_delete` | A deletion of history cannot be undone, and a person confirms it outside the conversation. |
@@ -141,11 +156,6 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `node_devices` | It makes the node search the network and the machine for devices, and what it answers serves a change of the configuration, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `plugin_restart` | Whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
-| `screen_create` | A command of the configuration is offered once its tool is described for an assistant. |
-| `screen_get` | A command of the configuration is offered once its tool is described for an assistant. |
-| `screen_list` | A command of the configuration is offered once its tool is described for an assistant. |
-| `screen_remove` | A command of the configuration is offered once its tool is described for an assistant. |
-| `screen_update` | A command of the configuration is offered once its tool is described for an assistant. |
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |
 | `series_restart` | Starting a series again cannot be undone, and no key on the device does it. |
 | `series_step-back` | A profile's progress is edited by a person; no key on the device does it. |
@@ -156,14 +166,6 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `setup_show-code` | A person sets the node up, at the device, with the code it shows. |
 | `setup_status` | A person sets the node up, at the device, with the code it shows. |
 | `station_switch-profile` | The command does not ask for the PIN a profile may have; pressing the profile's key with `surface_press` switches to a profile without a PIN, and opens the PIN screen on the device for one with a PIN, where a person enters it. |
-| `tile_add` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_bind` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_hide-for` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_move` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_remove` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_show-for` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_unbind` | A command of the configuration is offered once its tool is described for an assistant. |
-| `tile_update` | A command of the configuration is offered once its tool is described for an assistant. |
 | `token_list` | The tokens of the household's users are identity data, for their users to read. |
 | `token_make` | Making a token waits for a confirmation outside the conversation. |
 | `token_revoke` | A person revokes a token, signed in, so that an assistant does not take away its own. |

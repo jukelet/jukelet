@@ -72,6 +72,11 @@ pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profil
 pub const PROFILE_NEEDED: &str = "Not asked: an assistant asks for the tiles not pressed about one profile, which a \
                                   station offers. Name the profile.";
 
+/// Why the answer of a change of the configuration is not given: its edits name a private profile.
+pub const EDITS_OF_PRIVATE: &str = "Not answered: what the change edits names a profile that no station offers. An \
+                                    assistant is not told about a private profile. Ask `config_undo` to take back a \
+                                    change that was made.";
+
 /// Why an operation is not answered when no rule says what of a private profile it names.
 pub const UNDECIDED: &str = "Not answered: this program does not know yet what this operation says of private \
                              profiles.";
@@ -140,6 +145,15 @@ pub enum Rule {
     /// their values are written; every other profile's key reads `private` where the configuration names one, by the
     /// node's own rule of what names a profile ([`crate::config::withheld`]), as if the caller might not be told of it.
     Configuration,
+    /// `screen.get`: a screen's tiles, whose action may name a profile, as `profile.switch` does; one that no station
+    /// offers reads `private`.
+    Tiles,
+    /// A command that changes the configuration one thing at a time and answers its edits and the lines it changed.
+    /// Its fields name no profile, or one that a station offers, which `profile` is checked against as for
+    /// [`Rule::AboutProfile`]; but taking a tile away also takes it out of the lists of the profiles that hid it, a
+    /// private profile's among them. An answer whose edits change a profile that no station offers is not given,
+    /// whether the change was made or only looked at.
+    Edits,
 }
 
 /// The rule of each operation an assistant is offered.
@@ -189,6 +203,28 @@ pub const RULES: &[(&str, Rule)] = &[
     ("surface.screen", Rule::Screen),
     ("tree.list", Rule::AboutActive),
     ("surface.press", Rule::Press),
+    ("screen.get", Rule::Tiles),
+    (
+        "screen.list",
+        Rule::NamesNone("the screens of the library, which are every profile's"),
+    ),
+    (
+        "config.undo",
+        Rule::NamesNone("an undo answers the step it took back"),
+    ),
+    ("screen.create", Rule::Edits),
+    ("screen.update", Rule::Edits),
+    ("screen.remove", Rule::Edits),
+    ("tile.add", Rule::Edits),
+    ("tile.update", Rule::Edits),
+    ("tile.move", Rule::Edits),
+    ("tile.remove", Rule::Edits),
+    ("tile.bind", Rule::Edits),
+    ("tile.unbind", Rule::Edits),
+    ("tile.hide-for", Rule::Edits),
+    ("tile.show-for", Rule::Edits),
+    ("behaviour.set", Rule::Edits),
+    ("behaviour.clear", Rule::Edits),
     (
         "playback.stop",
         Rule::NamesNone("a stop answers nothing but that it was made"),
@@ -304,11 +340,10 @@ pub fn needs_offer(rule: Rule) -> bool {
 pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Option<&'static str> {
     let text = |field: &str| arguments.get(field).and_then(Value::as_str);
     match (rule, arguments.get("profile")) {
-        (Rule::AboutProfile | Rule::AboutActive | Rule::Unused, Some(Value::String(profile)))
-            if !offer.offered.contains(profile) =>
-        {
-            Some(NOT_OFFERED)
-        }
+        (
+            Rule::AboutProfile | Rule::AboutActive | Rule::Unused | Rule::Edits,
+            Some(Value::String(profile)),
+        ) if !offer.offered.contains(profile) => Some(NOT_OFFERED),
         (Rule::Unused, None | Some(Value::Null)) => Some(PROFILE_NEEDED),
         (Rule::AboutActive, None | Some(Value::Null)) if offer.listens_unnamed(text("station")) => {
             Some(ACTIVE_NOT_ASKED)
@@ -388,6 +423,20 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 return Err(ACTIVE_IS_PRIVATE);
             }
         }
+        Rule::Edits => {
+            let edits = answer.get("edits").and_then(Value::as_array);
+            let names_hidden = (edits.into_iter().flatten()).any(|edit| {
+                let path = (edit.as_object().and_then(|edit| edit.values().next()))
+                    .and_then(|edit| edit.get("path"))
+                    .and_then(Value::as_array);
+                path.is_some_and(|path| {
+                    path.first() == Some(&json!("profiles")) && path.get(1).is_some_and(hidden)
+                })
+            });
+            if names_hidden {
+                return Err(EDITS_OF_PRIVATE);
+            }
+        }
         // Fields are changed only where they are, so that an answer keeps its shape.
         Rule::ActiveProfile => {
             if let Some(active) = answer.get_mut("active")
@@ -416,6 +465,18 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             }
         }
         Rule::Configuration => configuration(&mut answer, offer, None),
+        Rule::Tiles => {
+            let tiles = answer.get_mut("tiles").and_then(Value::as_array_mut);
+            for tile in tiles.into_iter().flatten() {
+                let with = (tile.pointer_mut("/content/action/with"))
+                    .and_then(|with| with.get_mut("profile"));
+                if let Some(profile) = with
+                    && hidden(profile)
+                {
+                    *profile = json!(PRIVATE);
+                }
+            }
+        }
         Rule::Blocked => {
             let entries = answer.get_mut("blocked").and_then(Value::as_array_mut);
             for entry in entries.into_iter().flatten() {
@@ -780,6 +841,36 @@ mod tests {
             json!({ "profile": "mia", "counter": "daily" })
         );
         assert!(!given.to_string().contains("dad"), "{given}");
+    }
+
+    /// A tile that switches to a profile no station offers reads `private`, and a change whose edits reach such a
+    /// profile is not answered, made or not.
+    #[test]
+    fn a_tile_or_a_change_names_no_private_profile() {
+        let switch = |profile: &str| json!({ "tile": profile, "content": { "action": { "do": "profile.switch", "with": { "profile": profile } } } });
+        let screen = json!({ "screen": "home", "tiles": [switch("dad"), switch("mia"), { "tile": "radio" }] });
+        let given = after(Rule::Tiles, screen, &offered()).unwrap();
+        assert_eq!(
+            given["tiles"][0]["content"]["action"]["with"]["profile"],
+            "private"
+        );
+        assert_eq!(given["tiles"][1], switch("mia"));
+        assert_eq!(given["tiles"][2], json!({ "tile": "radio" }));
+
+        let edited = |profile: &str| {
+            json!({ "key": "radio", "made": true, "edits": [
+                { "set": { "path": ["screens", "home", "placements", "radio", "label"], "value": "Radio" } },
+                { "drop": { "path": ["profiles", profile, "screens"] } },
+            ] })
+        };
+        assert_eq!(
+            after(Rule::Edits, edited("dad"), &offered()),
+            Err(EDITS_OF_PRIVATE)
+        );
+        assert_eq!(
+            after(Rule::Edits, edited("mia"), &offered()),
+            Ok(edited("mia"))
+        );
     }
 
     #[test]
