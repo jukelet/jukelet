@@ -620,7 +620,13 @@ impl Editor {
             configuration,
             origins,
             withheld: Vec::new(),
-            revision: revision(&texts),
+            revision: revision((layers.documents.iter()).map(|document| {
+                (
+                    document.layer.name(),
+                    document.name.as_str(),
+                    document.text.as_str(),
+                )
+            })),
             step,
         })
     }
@@ -691,16 +697,18 @@ fn values(path: Vec<String>, value: &Value, found: &mut Vec<Vec<String>>) {
     }
 }
 
-/// What the household's documents are: a digest of their paths and texts, in the order of their paths, as 32
-/// hexadecimal digits. A path and a text each follow their length, so that no two sets of documents are digested
-/// alike.
-fn revision(texts: &Texts) -> String {
+/// What the documents of every layer are, the household's, the packs' and the defaults': a digest of each one's layer,
+/// name and text, in the order of their layers and names, as 32 hexadecimal digits. Each part follows its length, so
+/// that no two sets of documents are digested alike.
+fn revision<'a>(documents: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
     use sha2::{Digest, Sha256};
+    let mut documents: Vec<_> = documents.into_iter().collect();
+    documents.sort_unstable();
     let mut digest = Sha256::new();
-    for (path, text) in texts {
-        for part in [path.to_string_lossy().as_bytes(), text.as_bytes()] {
+    for (layer, name, text) in documents {
+        for part in [layer, name, text] {
             digest.update((part.len() as u64).to_le_bytes());
-            digest.update(part);
+            digest.update(part.as_bytes());
         }
     }
     (digest.finalize().iter().take(16))
@@ -750,4 +758,34 @@ fn utc(millis: u64) -> String {
         |_| String::new(),
         |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::revision;
+
+    /// The revision changes with a document of any layer: a pack put in place or a release's defaults too.
+    #[test]
+    fn the_revision_covers_every_layer() {
+        let household = ("files", "/etc/jukelet/home.yaml", "schema: 1\n");
+        let defaults = |text| ("defaults", "defaults.yaml", text);
+        let before = revision([household, defaults("schema: 1\n")]);
+        assert_eq!(before.len(), 32);
+        assert_eq!(before, revision([defaults("schema: 1\n"), household]));
+        assert_ne!(
+            before,
+            revision([household, defaults("schema: 1\nspeech: {}\n")])
+        );
+        let pack = (
+            "packs",
+            "/var/lib/jukelet/packs/tales/screens.yaml",
+            "schema: 1\n",
+        );
+        assert_ne!(before, revision([household, defaults("schema: 1\n"), pack]));
+        // The same text in another layer is another set of documents.
+        assert_ne!(
+            revision([("files", "a.yaml", "schema: 1\n")]),
+            revision([("packs", "a.yaml", "schema: 1\n")])
+        );
+    }
 }
