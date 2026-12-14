@@ -111,8 +111,8 @@ that would have to go against a recommendation or an accepted ADR still stops an
 
 A decision number names one decision in the whole project. D235 to D252 belong to rows of [`plan-0.4.md`](plan-0.4.md)
 that were open on 2026-12-11. This plan has D253 to D297, D311 to D313, D315, D316, D318, D370 to D389, D391 to D408,
-D410, D413, D450 to D469, D490 to D498, D500 to D504, D509 to D514, D525 to D528, D530 to D538, D540, D541 and D545 to
-D549; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the highest in all of
+D410, D413, D450 to D469, D490 to D498, D500 to D504, D509 to D514, D525 to D528, D530 to D538, D540, D541, D545 to D549
+and D600 to D604; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the highest in all of
 `docs/plan-*.md`.
 
 ### Stage P
@@ -607,6 +607,55 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 - how long `local-files` takes for its first call on a large folder on a memory card, on a USB disk that spins up and
   on a network share: it reads folders and tags in its calls, so it is the first plugin whose calls to measure
   against the deadline of 5 s on a Pi.
+
+### W. What the panel needs before it starts (F-WEB-2, F-CFG-3, F-CFG-6)
+
+The panel of the WebUI (F-WEB-2) and the resources of the MCP adapter read the household's configuration before they
+change it with `config.change`. These rows give them what to read.
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| W1 | The query `config.get [section]`: the configuration as the household's documents, the packs and the defaults merge, as written (D600), whole or one section, with the layer, document, line and column of each value; a revision of the household's documents and the step of the history that left them so (D601); what can grant access withheld and listed (D602); shown by the sections the caller may edit, a private profile's key reading `private` elsewhere (D603); refused to an assistant (D604). **Serves** F-WEB-2, F-CFG-6, F-MCP-4 in part. **Files** `crates/jukelet-api/src/config.rs`, `crates/jukelet-host/src/config/editor.rs`, `config/withheld.rs` (new), `node.rs`, `node/api.rs`, `node/operate.rs`, `server.rs`, `crates/jukeletd/src/plugins.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/openapi.json`, `api-types.ts`, `docs/reference/api.md`, `docs/reference/mcp-tools.md` | no | built (2026-12-14): tests of the rules of what is withheld (a header, a password and a token in a plugin's settings, an address with a sign-in and a query, a map that names a secret, a profile that may not be told of, values that grant nothing) and of the query on a node (the whole and by section, the origins of the household's files and of the defaults, the revision after a person's edit of a file, which is no step yet, the step after a change, a section that is not there, a member, a guest, a token of `administration`), over HTTP (a section, the step, the refusal of a section that is not there and of a node without files) and of every operation's permission. Not built: a conditional `config.change` that names the revision it was made against; `jukelet config show --node`; the panel's use of it. Not verified: the size and time of an answer for a household's configuration of hundreds of placements; `npm run check` and `npm test`, which could not run as the WebUI's packages could not be fetched (no network to the registry from the session) |
+
+**Decisions, taken while building W1; not put to the owner:**
+
+- **D600**, **What is answered:** the merge of the layers as the documents write it, before the rules that templates
+  make in place of those that name them: that is what `config.change` edits by path and what `config.overrides`
+  compares against; the expanded rules are what the node runs, and no document writes them. It is read from the
+  documents on disk at each call, as `config.overrides` reads them, and so shows a person's edit that is not valid
+  yet, which the node does not run; the answer does not say whether it is valid. Where each value is written is
+  given value by value, as `jukelet config show --origins` gives it (each value that is not a map, and each empty
+  map), with the layer `files` for the household's own documents: a form tells from it whether the household sets a
+  value or a pack or the defaults do. The other options: the configuration the node runs, which a form cannot edit
+  by path where templates made rules; or each layer's documents apart, which leaves the merge to the panel.
+- **D601**, **Telling a stale answer:** `revision`, the first 128 bits of a SHA-256 of the household's documents'
+  paths and texts, changes with every change of them, a person's edit too; `step` is the step of `config.history`
+  that left the documents as they are, missing while the history is not kept or a person's edit is not yet a step.
+  `config.change` takes no condition today; one that names the revision it was made against, refused as
+  `conflict` when the documents changed since, is left to a later row. The other option: the step alone, which says
+  nothing while the history is off or a file was edited.
+- **D602**, **What is withheld:** by rules of what a value is (`crates/jukelet-host/src/config/withheld.rs`): every text
+  value of a header of an HTTP request; every text or number under a member whose name holds `password`, `passwd`,
+  `passphrase`, `secret`, `token`, `credential`, `api-key`, `apikey` or `private-key`, or is `authorization`, as
+  `password` of `mqtt` and `client-secret` of `spotify`; and in every text, each address as the node's log shows it
+  (the name and password before the host, the query and fragment, and a segment of the path that looks like a
+  token). Each is written `[secret]` or as the log shows it, and its path is listed in `withheld`, so that an editor
+  does not write it back. `{ secret: <name> }` is shown, as it names a secret and holds none. The limits are the
+  log's: a secret written plainly in a request's body, or under a member named otherwise, is shown. An item's address
+  with a query, as some services' are, is withheld with it. The other option: withhold the addresses whole, which
+  hides more of what a form shows.
+- **D603**, **Who may read it:** `edit-any`, as `config.overrides`, and shown as `config.overrides` is: the sections the
+  caller may edit as `config.change` lets it, each profile by itself; a section asked for that the caller may not
+  edit is refused as `config.change` would refuse its edit. A token may call it, and is shown what it may edit: what
+  the surfaces show and what their keys do. A profile the caller may not be told of (ADR 0043) is left out of
+  `profiles`, and a text elsewhere that is its key reads `private`, as a device shows it, and is listed in `withheld`:
+  a member who edits rules otherwise learns the key from a rule's `scope`. Keys of maps are not looked at, and the
+  path of a document is shown as `config.overrides` shows it. The other option: `administer` alone, which keeps a
+  member from the screens the member may edit.
+- **D604**, **To an assistant:** refused in the catalogue of the local bridge, with the reason that the answer names
+  the household's profiles; the private-profile rules of the bridge (`mcp/private.rs`) know no answer of this shape,
+  and offering it is more than an entry beside `config.schema`. The configuration as a resource of F-MCP-4 stays with
+  row C7 of [`plan-0.6.md`](plan-0.6.md).
 
 ## 4. Runs on the project's devices
 
