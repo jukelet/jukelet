@@ -718,3 +718,20 @@ fn a_node_of_the_configuration_shows_its_own_when_its_sources_fail() {
     assert_eq!(nodes(&stories), [("more", "Więcej")]);
     assert_eq!(paths(&stories), ["trojka"]);
 }
+
+/// What `tree.list` lists is not kept beside what the surfaces listed: the node does not grow with what a client
+/// explores, and what a screen listed for an account is not taken as listed for another.
+#[test]
+fn what_the_api_lists_is_not_kept_with_what_surfaces_list() {
+    let (mut node, plugins) = start(HOUSEHOLD);
+    plugins.changed.set(Some(|| catalogue_with_many(150)));
+    let known = node.entries_known();
+    let page = ListTree {
+        limit: Some(100),
+        ..list("catalogue", Some("many"))
+    };
+    let listed = listed(&mut node, &page);
+    assert_eq!(listed.items.len(), 100);
+    assert_eq!(listed.items[0].path, "many/1");
+    assert_eq!(node.entries_known(), known);
+}

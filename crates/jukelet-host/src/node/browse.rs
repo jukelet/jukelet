@@ -12,8 +12,9 @@ use jukelet_api::tree::{
 };
 use jukelet_core::TreeOpening;
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::ItemId;
 use jukelet_domain::tree::NodeAt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// How long a listing that no query used is kept, so that the next page or the same query sent again goes on from it.
@@ -32,6 +33,17 @@ const LISTINGS_KEPT: usize = 8;
 const ROUTES_A_NODE: usize = 4;
 const ROUTE_AT_MOST: usize = 16;
 const ROUTED_NODES: usize = 4096;
+
+/// What a node shows of what its trees listed: its child nodes and entries, how many they are, and where each entry
+/// listed is at its source (the source, the entry's path there and the address of its picture).
+type Shown = (
+    (
+        Vec<jukelet_domain::tree::Node>,
+        Vec<jukelet_domain::item::Item>,
+    ),
+    usize,
+    BTreeMap<ItemId, (ConfigKey, String, Option<String>)>,
+);
 
 /// What the trees listed of a node that a client explores, and when.
 pub(super) struct Browse {
@@ -314,7 +326,7 @@ impl Node {
         if !(browse.pending.progress.iter()).any(|progress| progress.failed.is_some()) {
             self.keep_browsing(browse);
         }
-        let ((nodes, entries), total) = shown;
+        let ((nodes, entries), total, about) = shown;
 
         // Each child node shown is reached through this node, by each way this node is reached.
         let mut ways: Vec<Vec<NodeAt>> = match routes.is_empty() {
@@ -365,8 +377,11 @@ impl Node {
         let items = (entries.into_iter().skip(skip).take(take))
             .filter_map(|entry| {
                 let id = entry.id;
-                let (source, path) =
-                    (self.entries_at.get(&id).cloned()).or_else(|| self.placed_at(id))?;
+                let listed = about.get(&id);
+                let (source, path) = (listed
+                    .map(|(source, path, _)| (source.clone(), path.clone())))
+                .or_else(|| self.entries_at.get(&id).cloned())
+                .or_else(|| self.placed_at(id))?;
                 let denial = (self.core).found_denial(
                     &station,
                     &profile,
@@ -383,7 +398,10 @@ impl Node {
                     item_type: entry.item_type.map(|kind| kind.as_str().to_owned()),
                     opens: entry.has_children,
                     playable: !entry.forms.is_empty(),
-                    picture: self.artwork_urls.get(&id).cloned(),
+                    picture: match listed {
+                        Some((_, _, url)) => url.clone(),
+                        None => self.artwork_urls.get(&id).cloned(),
+                    },
                     badge: (denial.as_ref()).map(|denial| denial.feedback.badge.as_str().into()),
                     denied_by: denial.map(|denial| denial.rule),
                 })
@@ -461,30 +479,46 @@ impl Node {
         (grew, waiting)
     }
 
-    /// What `node` shows `profile` from what `pending` listed and the cache kept, as the core shows it, and how many
-    /// child nodes and entries that is.
-    #[allow(clippy::type_complexity)]
+    /// What `node` shows `profile` from what `pending` listed and the cache kept, as the core shows it, how many child
+    /// nodes and entries that is, and where each entry listed is at its source with the address of its picture. What
+    /// the API lists is not kept with what the surfaces listed: the node would grow with all a client explores, and
+    /// an entry a screen listed for one account would be taken as listed for another.
     fn shown(
-        &mut self,
+        &self,
         station: &ConfigKey,
         profile: &ConfigKey,
         node: &NodeAt,
         routes: &[Vec<NodeAt>],
         pending: &PendingNode,
-    ) -> (
-        (
-            Vec<jukelet_domain::tree::Node>,
-            Vec<jukelet_domain::item::Item>,
-        ),
-        usize,
-    ) {
-        let (nodes, entries, released) =
-            self.joined(&pending.from, &pending.accounts, pending.shown_parts());
+    ) -> Shown {
+        let (mut nodes, mut entries) = (Vec::new(), Vec::new());
+        let (mut released, mut about) = (BTreeMap::new(), BTreeMap::new());
+        let mut taken = BTreeSet::new();
+        // Each entry once, at the first node that listed it, as the core shows it.
+        for (asked, part) in pending.from.iter().zip(pending.shown_parts()) {
+            let Some((below, listed)) = part else {
+                continue;
+            };
+            nodes.extend(below);
+            for entry in listed {
+                if !taken.insert(entry.item.id) {
+                    continue;
+                }
+                if let Some(when) = entry.released {
+                    released.insert(entry.item.id, when);
+                }
+                about.insert(
+                    entry.item.id,
+                    (asked.source.clone(), entry.external, entry.artwork_url),
+                );
+                entries.push(entry.item);
+            }
+        }
         let shown = (self.core)
             .tree_branch(station, profile, node, routes, nodes, entries, &released)
             .unwrap_or_default();
         let total = shown.0.len() + shown.1.len();
-        (shown, total)
+        (shown, total, about)
     }
 
     /// Lets go of the listings kept for the API that `gone` says are stale: of a source whose plugin was made again,
