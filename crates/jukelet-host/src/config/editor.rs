@@ -252,7 +252,10 @@ impl Editor {
     }
 
     /// Refuses a step that takes the documents of `layers` to `after` where it changes what `withholding` withholds of
-    /// its caller, value or place: no edit made for a caller changes anything withheld from it.
+    /// its caller, value or place: no edit made for a caller changes anything withheld from it. A value the step writes
+    /// anew that names a profile hidden from the caller is judged as a key no profile has, so that the step is refused
+    /// as it would be with such a key, word for word: the step is judged with such a key in its place, and the
+    /// caller's key is put back in what the refusal says.
     fn keeps_withheld(
         &self,
         layers: &Layers,
@@ -262,25 +265,84 @@ impl Editor {
         let Some((withholding, _)) = withholding else {
             return Ok(());
         };
-        let names: BTreeMap<String, String> = (after.iter())
-            .map(|(path, text)| (self.name(path), text.clone()))
-            .collect();
-        let changed = layers.with_household_documents(&names);
+        let changed = |texts: &Texts| {
+            let names: BTreeMap<String, String> = (texts.iter())
+                .map(|(path, text)| (self.name(path), text.clone()))
+                .collect();
+            layers.with_household_documents(&names)
+        };
         let invalid_merge = |problems: Vec<Diagnostic>| {
             invalid(&problems.iter().map(ToString::to_string).collect::<Vec<_>>())
         };
-        let before = layers.written().map_err(|problems| unreadable(&problems))?;
-        let after = changed.written().map_err(invalid_merge)?;
         let place = |written: &super::Effective<'_>, path: &[String]| {
             (written.origin(&path.join(".")))
                 .map(|origin| format!("{}\n{}", origin.layer.name(), origin.file))
         };
-        withholding.keeps(
-            before.document(),
-            after.document(),
-            &|path| place(&before, path),
-            &|path| place(&after, path),
-        )
+        let before = layers.written().map_err(|_| unjudged())?;
+        let keeps = |after_layers: &Layers| -> Result<(), Error> {
+            let after = after_layers.written().map_err(invalid_merge)?;
+            withholding.keeps(
+                before.document(),
+                after.document(),
+                &|path| place(&before, path),
+                &|path| place(&after, path),
+            )
+        };
+        let after_layers = changed(after);
+        let written = {
+            let after = after_layers.written().map_err(invalid_merge)?;
+            withholding.written(before.document(), after.document())
+        };
+        if written.is_empty() {
+            return keeps(&after_layers);
+        }
+        // Each hidden key written is put out of the way, as a key that is nowhere in the documents.
+        let all: String = after.values().cloned().collect::<Vec<_>>().join("\n");
+        let mut swaps: Vec<(String, String)> = Vec::new();
+        for (_, key) in &written {
+            if swaps.iter().any(|(_, known)| known == key) {
+                continue;
+            }
+            let free = (0..)
+                .map(|number| format!("{key}-{number}"))
+                .find(|free| {
+                    !all.contains(free.as_str())
+                        && withholding.hidden.iter().all(|hidden| hidden != free)
+                })
+                .unwrap_or_default();
+            swaps.push((free, key.clone()));
+        }
+        let swapped = |key: &str| {
+            (swaps.iter())
+                .find(|(_, known)| known == key)
+                .map(|(free, _)| free.clone())
+                .unwrap_or_else(|| key.to_owned())
+        };
+        let edits = {
+            let after = after_layers.written().map_err(invalid_merge)?;
+            super::withheld::swapping(after.document(), &written, &swapped)
+        };
+        let refused = super::withheld::withheld_value;
+        let Ok(swapped_texts) = self.edited(layers, after, &edits) else {
+            return Err(refused());
+        };
+        let swapped_layers = changed(&swapped_texts);
+        keeps(&swapped_layers)?;
+        match swapped_layers.running() {
+            Ok(_) => Err(refused()),
+            Err(problems) => {
+                let said: Vec<String> = (problems.iter())
+                    .map(|problem| {
+                        let mut said = problem.to_string();
+                        for (free, key) in &swaps {
+                            said = said.replace(free.as_str(), key);
+                        }
+                        said
+                    })
+                    .collect();
+                Err(invalid(&said))
+            }
+        }
     }
 
     /// The layers as they would be after the edits, nothing written and nothing validated beyond the edits: for what

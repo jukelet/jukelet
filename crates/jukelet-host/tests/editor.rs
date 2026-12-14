@@ -1473,6 +1473,64 @@ fn a_step_that_plays_for_a_hidden_profile_is_kept_as_the_others_change() {
     assert_eq!(written(), before);
 }
 
+/// A caller that writes the key of a profile it may not be told of is answered as for a key no profile has: the same
+/// refusal, word for word, so that what it may write tells it nothing of which hidden profiles there are.
+#[test]
+fn a_hidden_profile_s_key_is_refused_as_an_unknown_one() {
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-probe");
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let before = std::fs::read_to_string(folder.join("ola.yaml")).unwrap();
+    let mut answers = Vec::new();
+    for key in ["ola", "nobody"] {
+        let rule = json!({
+            "scope": { "profile": key },
+            "then": [ { "restrict": { "play": "deny", "items": [ { "source": "catalogue", "path": "sam/1" } ] } } ],
+        });
+        let refused = node
+            .change_configuration(&member, &change(&[set(&["rules", "probe"], rule)]))
+            .unwrap_err();
+        answers.push((
+            refused.kind,
+            refused.reason,
+            refused.message.replace(&format!("'{key}'"), "<key>"),
+        ));
+        let scope = set(&["rules", "evening", "scope"], json!({ "profile": key }));
+        let refused = node
+            .change_configuration(&member, &change(&[scope]))
+            .unwrap_err();
+        answers.push((
+            refused.kind,
+            refused.reason,
+            refused.message.replace(&format!("'{key}'"), "<key>"),
+        ));
+        // Within a list too: a step of the shared rule that switches to the profile.
+        let then = json!([
+            { "do": "play", "with": { "item": { "source": "catalogue", "path": "trojka" }, "profile": "active" } },
+            { "do": "profile.switch", "with": { "profile": key } },
+        ]);
+        let refused = node
+            .change_configuration(
+                &member,
+                &change(&[set(&["rules", "evening", "then"], then)]),
+            )
+            .unwrap_err();
+        answers.push((
+            refused.kind,
+            refused.reason,
+            refused.message.replace(&format!("'{key}'"), "<key>"),
+        ));
+    }
+    assert_eq!(answers[..3], answers[3..], "{answers:#?}");
+    assert_eq!(answers[0].1.as_deref(), Some("invalid-configuration"));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("ola.yaml")).unwrap(),
+        before
+    );
+}
+
 /// That `error` refuses a step as one that would change a value the caller is shown as `private`.
 fn assert_withheld(error: &jukelet_api::error::Error) {
     assert_eq!(
