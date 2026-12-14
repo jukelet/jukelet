@@ -11,9 +11,13 @@
 //! title and description too, which say what the schema does not check, so that a reader of one section learns that
 //! as a reader of the whole does.
 //!
-//! A node's answer names the node's version, so that a program that asks a node knows whose schema it was given.
+//! A node's answer names the node's version, so that a program that asks a node knows whose schema it was given, and
+//! types the settings of the plugins the node has ([`typed`]): each plugin declares the JSON Schema of its settings
+//! ([`jukelet_plugin_api::settings`]), and an instance that names the plugin has its settings checked against it. The
+//! file, and what `jukelet config schema` prints of its own, stays the schema of the core, where settings are free-form,
+//! as no plugin is linked into the core or into `jukelet`.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::OnceLock;
@@ -30,6 +34,126 @@ const DEFINITIONS: &str = "#/$defs/";
 /// The keyword of a node's answer that names the node's version: one of this program's own, which a validator passes
 /// over, as JSON Schema lets it.
 pub const VERSION: &str = "x-jukelet-version";
+
+/// The definition that types the settings of the plugins a node has, under every instance of a plugin.
+pub const PLUGINS: &str = "SettingsOfPlugins";
+
+/// What the description of a node's answer adds when the node's plugins declare their settings.
+const TYPED: &str = "In this answer of a node, the settings of an instance of a plugin the node has follow the \
+    schema that plugin declares; the settings of another plugin are free-form.";
+
+/// A plugin's settings as it declares them: the plugin's name, as an instance names it, and the JSON Schema, draft
+/// 2020-12, of the settings of its instances. A linked plugin declares it as a file of its crate, offered as text; a
+/// packaged plugin's manifest names the same file (ADR 0004, "Manifest").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Declared {
+    pub plugin: String,
+    pub schema: Value,
+}
+
+/// The whole schema with the settings of the plugins `declared` typed. Each plugin's schema becomes a definition,
+/// `settings.<plugin>`, and the definitions it has its own, `settings.<plugin>.<name>`; every definition of an
+/// instance, one with `plugin` and `settings`, says that where `plugin` names one of them, `settings` follows its
+/// schema, and must be written where that schema requires a setting. A setting that grants access keeps the
+/// `writeOnly` its plugin gives it. Without plugins, the whole as it is.
+pub fn typed(declared: &[Declared]) -> Value {
+    let mut whole = whole().clone();
+    if declared.is_empty() {
+        return whole;
+    }
+    let Some(Value::Object(definitions)) = whole.get_mut("$defs") else {
+        return whole;
+    };
+    let mut conditions = Vec::new();
+    let mut seen = BTreeSet::new();
+    for Declared { plugin, schema } in declared {
+        if !seen.insert(plugin.as_str()) {
+            continue;
+        }
+        let name = format!("settings.{plugin}");
+        let mut schema = schema.clone();
+        let own = match &mut schema {
+            Value::Object(fields) => {
+                fields.remove("$schema");
+                match fields.remove("$defs") {
+                    Some(Value::Object(own)) => own,
+                    _ => Map::new(),
+                }
+            }
+            _ => Map::new(),
+        };
+        let renamed = |old: &str| format!("{DEFINITIONS}{name}.{old}");
+        let renames: Vec<(String, String)> = (own.keys())
+            .map(|old| (format!("{DEFINITIONS}{old}"), renamed(old)))
+            .collect();
+        renamed_references(&mut schema, &renames);
+        for (old, mut definition) in own {
+            renamed_references(&mut definition, &renames);
+            definitions.insert(format!("{name}.{old}"), definition);
+        }
+        let required = (schema.get("required").and_then(Value::as_array))
+            .is_some_and(|required| !required.is_empty());
+        definitions.insert(name.clone(), schema);
+        let mut then =
+            json!({ "properties": { "settings": { "$ref": format!("{DEFINITIONS}{name}") } } });
+        if required {
+            then["required"] = json!(["settings"]);
+        }
+        conditions.push(json!({
+            "if": { "properties": { "plugin": { "const": plugin } }, "required": ["plugin"] },
+            "then": then,
+        }));
+    }
+    let instances: Vec<String> = (definitions.iter())
+        .filter(|(_, definition)| {
+            let properties = &definition["properties"];
+            properties.get("plugin").is_some() && properties.get("settings").is_some()
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    for instance in instances {
+        if let Some(Value::Object(definition)) = definitions.get_mut(&instance) {
+            let all = definition.entry("allOf").or_insert_with(|| json!([]));
+            if let Value::Array(all) = all {
+                all.push(json!({ "$ref": format!("{DEFINITIONS}{PLUGINS}") }));
+            }
+        }
+    }
+    definitions.insert(
+        PLUGINS.into(),
+        json!({
+            "description": "The settings of the plugins this node has, each typed by the schema the plugin declares.",
+            "allOf": conditions,
+        }),
+    );
+    if let Some(Value::String(description)) = whole.get_mut("description") {
+        description.push_str("\n\n");
+        description.push_str(TYPED);
+    }
+    whole
+}
+
+/// Rewrites every reference in `schema` that `renames` names, from the first of a pair to the second.
+fn renamed_references(schema: &mut Value, renames: &[(String, String)]) {
+    match schema {
+        Value::Object(fields) => {
+            for (key, value) in fields.iter_mut() {
+                match (key.as_str(), &value) {
+                    ("$ref", Value::String(reference)) => {
+                        if let Some((_, new)) = renames.iter().find(|(old, _)| old == reference) {
+                            *value = Value::String(new.clone());
+                        }
+                    }
+                    _ => renamed_references(value, renames),
+                }
+            }
+        }
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| renamed_references(value, renames)),
+        _ => {}
+    }
+}
 
 /// The whole schema.
 pub fn whole() -> &'static Value {
@@ -49,9 +173,14 @@ pub fn sections() -> Vec<&'static str> {
 
 /// What a node answers to `config.schema`: the whole schema, or one section's, with the version of this program.
 pub fn answer(section: Option<&str>) -> Result<Value, NoSuchSection> {
+    answer_of(whole(), section)
+}
+
+/// What a node whose schema is `whole`, as [`typed`] makes it, answers to `config.schema`.
+pub fn answer_of(whole: &Value, section: Option<&str>) -> Result<Value, NoSuchSection> {
     let mut schema = match section {
-        None => whole().clone(),
-        Some(section) => self::section(section)?,
+        None => whole.clone(),
+        Some(section) => section_of(whole, section)?,
     };
     if let Value::Object(fields) = &mut schema {
         fields.insert(
@@ -66,7 +195,11 @@ pub fn answer(section: Option<&str>) -> Result<Value, NoSuchSection> {
 /// it uses, directly or through another definition. Its description is the section's, then the whole's, and its title
 /// names the section.
 pub fn section(name: &str) -> Result<Value, NoSuchSection> {
-    let whole = whole();
+    section_of(whole(), name)
+}
+
+/// The schema of one section of `whole`, as [`section`] makes it of the core's.
+pub fn section_of(whole: &Value, name: &str) -> Result<Value, NoSuchSection> {
     let Some(Value::Object(part)) = whole["properties"].get(name) else {
         return Err(NoSuchSection { asked: name.into() });
     };
