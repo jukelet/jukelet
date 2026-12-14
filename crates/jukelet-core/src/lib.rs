@@ -2051,6 +2051,16 @@ pub const TILE_NAME_KIND: &str = "tile-name";
 /// The kind of the announcement that says where an item was pinned (F-EXP-6).
 pub const PINNED_KIND: &str = "pinned";
 
+/// How a node of a tree opens for a profile when no surface opened it ([`Core::tree_opening`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeOpening {
+    /// A rule keeps the profile from it.
+    Refused(rules::Denial),
+    /// It opens with what the trees of the nodes `from` list, which may be none: the top of a tree the profile may
+    /// explore only branches of, or a node of a tree of the configuration that lists nothing of a source's.
+    Open { from: Vec<NodeAt> },
+}
+
 /// Why a press that would pin an item did not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotPinned {
@@ -2481,6 +2491,159 @@ impl Core {
             Some(Value::Text(account)) => account.parse().ok(),
             _ => None,
         }
+    }
+
+    /// What the rules of exploration let `profile` explore as it acts on the station `s` now (F-EXP-7), with the
+    /// parents of the nodes of the trees of the configuration, as the station's own is settled.
+    fn exploration_of(&self, s: usize, profile: &ConfigKey) -> rules::Exploration {
+        let exploration = self.rules.exploration(&self.facts(s, profile));
+        match exploration.is_open() {
+            true => exploration,
+            false => exploration.with_parents(tree::parents(self.trees.values())),
+        }
+    }
+
+    /// Whether `key` is a tree of the configuration, which a node of names as `<tree>/<node key>`.
+    pub fn has_tree(&self, key: &ConfigKey) -> bool {
+        self.trees.contains_key(key)
+    }
+
+    /// Whether `node` is a node of a tree of the configuration whose entries come the newest first: their order is
+    /// known only once every node it lists `from` is listed whole.
+    pub fn lists_newest_first(&self, node: &NodeAt) -> bool {
+        (self.trees.get(&node.source))
+            .and_then(|tree| tree.nodes.get(node.node.as_deref()?))
+            .is_some_and(|defined| defined.newest)
+    }
+
+    /// How `node` opens for `profile` as it acts on `station`, when no surface opened it: refused by the rule that
+    /// keeps the profile from it, or else the nodes of sources' trees to list for it, as a press that opens it asks
+    /// them. `routes` are the ways it is known to be reached, each the nodes it is below, the nearest
+    /// first; with none, it is taken as opened from the library, the strictest, as a surface with no known way is. A
+    /// node is refused only where every way is. Nothing for a station the core does not run.
+    pub fn tree_opening(
+        &self,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+        node: &NodeAt,
+        routes: &[Vec<NodeAt>],
+    ) -> Option<TreeOpening> {
+        let s = self.station(station)?;
+        let exploration = self.exploration_of(s, profile);
+        let library = [Vec::new()];
+        let routes = match routes.is_empty() {
+            true => &library[..],
+            false => routes,
+        };
+        Some(self.opening(&exploration, node, routes))
+    }
+
+    /// How `node`, reached by one of `routes` (at least one), opens under `exploration`: refused by the rule that keeps
+    /// it where every way does; the branches of the top of a tree that may be explored only by branches, which need
+    /// nobody to answer; or else the nodes of sources' trees it lists, itself for a node of a source's tree. A node of
+    /// the household's that has nothing of its own and lists only what the rules deny is denied by the first of those
+    /// rules.
+    fn opening(
+        &self,
+        exploration: &rules::Exploration,
+        node: &NodeAt,
+        routes: &[Vec<NodeAt>],
+    ) -> TreeOpening {
+        let mut refused = None;
+        for route in routes {
+            match exploration.refusal(node, route) {
+                Some(denial) => refused = Some(denial),
+                None => {
+                    refused = None;
+                    break;
+                }
+            }
+        }
+        if let Some(denial) = refused {
+            return TreeOpening::Refused(denial);
+        }
+        if node.node.is_none() && exploration.roots(&node.source).is_some() {
+            return TreeOpening::Open { from: Vec::new() };
+        }
+        let from = self.listed_from(exploration, node, routes);
+        if from.is_empty()
+            && let Some(tree) = self.trees.get(&node.source)
+            && !tree.lists_own(node.node.as_deref())
+        {
+            let denial = (tree.from(node.node.as_deref()).iter()).find_map(|listed| {
+                (routes.iter()).find_map(|route| {
+                    let mut through = vec![node.clone()];
+                    through.extend_from_slice(route);
+                    exploration.denial(listed, &through)
+                })
+            });
+            if let Some(denial) = denial {
+                return TreeOpening::Refused(denial);
+            }
+        }
+        TreeOpening::Open { from }
+    }
+
+    /// What `node` shows `profile` as it acts on `station`, as its screen would, from what the trees of the nodes it
+    /// lists `from` listed: for a node of a tree of the configuration its own child nodes and items with those
+    /// entries; its child nodes that the rules let the profile explore through it, or for the top of a tree it
+    /// may explore only branches of, those branches; and its entries without those `core.hidden` hides for the
+    /// profile (F-SRC-6). `routes` are as [`tree_opening`](Self::tree_opening) takes them. Nothing for a node a tree of
+    /// the configuration does not have, and for a station the core does not run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tree_branch(
+        &self,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+        node: &NodeAt,
+        routes: &[Vec<NodeAt>],
+        nodes: Vec<Node>,
+        entries: Vec<Item>,
+        released: &BTreeMap<ItemId, i64>,
+    ) -> Option<(Vec<Node>, Vec<Item>)> {
+        let s = self.station(station)?;
+        let exploration = self.exploration_of(s, profile);
+        if node.node.is_none()
+            && let Some(roots) = exploration.roots(&node.source)
+        {
+            let branches = (roots.into_iter())
+                .filter_map(|root| {
+                    let name = self.node_name(s, &root, None);
+                    Some(Node {
+                        key: root.node?,
+                        name,
+                    })
+                })
+                .collect();
+            return Some((branches, Vec::new()));
+        }
+        let (nodes, entries) = match self.trees.get(&node.source) {
+            Some(tree) => tree.branch(node.node.as_deref(), entries, released, |item| {
+                self.playback.item(item).cloned()
+            })?,
+            None => (nodes, entries),
+        };
+        let library = [Vec::new()];
+        let routes = match routes.is_empty() {
+            true => &library[..],
+            false => routes,
+        };
+        let allowed = |child: &Node| {
+            let at = NodeAt {
+                source: node.source.clone(),
+                node: Some(child.key.clone()),
+            };
+            (routes.iter()).any(|route| {
+                let mut through = vec![node.clone()];
+                through.extend_from_slice(route);
+                exploration.denial(&at, &through).is_none()
+            })
+        };
+        let nodes = nodes.into_iter().filter(allowed).collect();
+        let entries = (entries.into_iter())
+            .filter(|entry| !self.hidden_from(s, profile, entry))
+            .collect();
+        Some((nodes, entries))
     }
 
     /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node
@@ -4493,20 +4656,20 @@ impl Core {
                 // The rules of exploration hold before anything is asked (D123). The top of a tree that a profile may
                 // explore only branches of shows those branches instead, which needs nobody to answer (D124).
                 let exploration = &self.stations[s].exploration;
-                let roots = exploration
-                    .roots(&node.source)
-                    .filter(|_| node.node.is_none());
-                if let Some(denial) = exploration.refusal(&node, &route) {
-                    // The last press is the one that counts: one that waited for its tree opens nothing now.
-                    self.exploring.remove(&surface);
-                    self.stations[s].navigation.refuse(surface, key);
-                    return vec![Output::Event(Event::ExploreRefused {
-                        surface,
-                        node,
-                        rule: denial.rule,
-                        feedback: denial.feedback,
-                    })];
-                }
+                let from = match self.opening(exploration, &node, core::slice::from_ref(&route)) {
+                    TreeOpening::Refused(denial) => {
+                        // The last press is the one that counts: one that waited for its tree opens nothing now.
+                        self.exploring.remove(&surface);
+                        self.stations[s].navigation.refuse(surface, key);
+                        return vec![Output::Event(Event::ExploreRefused {
+                            surface,
+                            node,
+                            rule: denial.rule,
+                            feedback: denial.feedback,
+                        })];
+                    }
+                    TreeOpening::Open { from } => from,
+                };
                 let name = self.node_name(s, &node, origin.as_ref());
                 self.exploring.insert(
                     surface,
@@ -4518,33 +4681,7 @@ impl Core {
                         at,
                     },
                 );
-                if roots.is_some() {
-                    return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
-                }
                 // A node of a tree of the configuration that lists nothing of a source's needs nobody to answer.
-                let exploration = &self.stations[s].exploration;
-                let from = self.listed_from(exploration, &node, core::slice::from_ref(&route));
-                // A node of the household's that has nothing of its own and lists only what the rules deny is denied
-                // by the first of those rules.
-                if from.is_empty()
-                    && let Some(tree) = self.trees.get(&node.source)
-                    && !tree.lists_own(node.node.as_deref())
-                {
-                    let mut through = vec![node.clone()];
-                    through.extend_from_slice(&route);
-                    let denial = (tree.from(node.node.as_deref()).iter())
-                        .find_map(|listed| exploration.denial(listed, &through));
-                    if let Some(denial) = denial {
-                        self.exploring.remove(&surface);
-                        self.stations[s].navigation.refuse(surface, key);
-                        return vec![Output::Event(Event::ExploreRefused {
-                            surface,
-                            node,
-                            rule: denial.rule,
-                            feedback: denial.feedback,
-                        })];
-                    }
-                }
                 if from.is_empty() {
                     return self.explored(surface, node, Vec::new(), Vec::new(), &BTreeMap::new());
                 }
@@ -5483,8 +5620,13 @@ impl Core {
 
     /// Whether `core.hidden` hides an entry of a tree for the active profile of the station `s` (F-SRC-6).
     fn hidden_for(&self, s: usize, entry: &Item) -> bool {
+        self.hidden_from(s, &self.stations[s].active, entry)
+    }
+
+    /// Whether `core.hidden` hides an entry of a tree for `profile` as it acts on the station `s` (F-SRC-6).
+    fn hidden_from(&self, s: usize, profile: &ConfigKey, entry: &Item) -> bool {
         let context = Context {
-            profile: Some(&self.stations[s].active),
+            profile: Some(profile),
             item_type: entry.item_type,
             item: Some(entry.id),
             mode: self.modes.active(&self.stations[s].key),
