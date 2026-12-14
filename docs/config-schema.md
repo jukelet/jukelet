@@ -6,7 +6,9 @@
 > This document is the draft of the whole schema, with examples, and describes features that are not built: where the
 > two differ, `config.json` holds. Section 10 says what of the draft is built and what is not, and what the node
 > checks beyond the shape that `config.json` gives. A node answers its own build's `config.json` to the query
-> `config.schema`, whole or one section, and `jukelet config schema` prints it.
+> `config.schema`, whole or one section, and `jukelet config schema` prints it. `schemas/config-layer.json` is the
+> lenient form of it for one document of a layer, and `schemas/pack.json` and `pack-manifest.json` those of a content
+> pack, as section 10 says ("Layers as built", "Packs as built").
 
 ## 1. Documents and layers
 
@@ -19,7 +21,8 @@
 - An **item identifier** is `itm_` and 26 characters: the first 128 bits of SHA-256 over the source kind, a
   zero byte and the external identifier, as lower-case digits of Crockford's base 32 (ADR 0020). Only this
   spelling is valid; `jukelet-domain` holds the derivation and its test values.
-- Editors get completion and validation by pointing at the published schema:
+- Editors get completion and validation by pointing at the published schema of one document of a layer,
+  `schemas/config-layer.json`, which a file that says part of an entity or removes one follows too:
 
 ```yaml
 # yaml-language-server: $schema=https://jukelet.org/schema/config/1.json
@@ -2639,6 +2642,12 @@ built.
   the kind `node`, and the file is removed. Where that cannot be done, the file stays and is brought in at a later
   start, and what it says is not applied until then. `jukelet config` and `jukelet pack import` have no `--managed`.
 - Every document says `schema: 1`, also one that only overrides. A document that is empty or is not a map is refused.
+- `schemas/config-layer.json` is the JSON Schema of one document of a layer, made from `config.json` by the rules of
+  the merge below: where a map is merged by key every field may be left out and every value may be the marker, the
+  marker may stand beside other keys of a map, what is inside a list is written whole, and the top of a document says
+  its schema and carries no marker. It refuses a misspelt key and a value of the wrong type as `config.json` does;
+  that an entity has what it needs once the layers are merged, and that a choice of fields (a scope, a trigger) is
+  not made by two layers, only the node checks.
 - The merge follows the table in section 1. Free-form `settings` of a plugin instance are a map like any other and merge
   by key; a list in them is replaced.
 - The marker is the map `{ $remove: true }` in the place of the entity or the field: `music: { $remove: true }` removes
@@ -2714,6 +2723,9 @@ sources of the plugins they name. Since row B4 (2026-12-12) `jukelet pack import
   written by the node, each file under one name. A document, the manifest included, has at most 1 MiB, and the files of
   a pack together, its pictures and recordings included, at most 256 MiB in at most 4096 files and folders, an empty
   folder counted too.
+- `schemas/pack.json` is the JSON Schema of a pack's documents but its manifest: the sections a pack may have, the
+  keys of its entities and of the rules of its modes without a namespace, entities written whole and no marker.
+  `schemas/pack-manifest.json` is that of `pack.yaml`. The rest of what is refused below, the node checks.
 - The manifest:
 
   ```yaml
