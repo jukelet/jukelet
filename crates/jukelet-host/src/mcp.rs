@@ -875,7 +875,7 @@ impl Server {
     /// `config.get` as an assistant is given it ([`private::configuration`]): one section is judged by the whole
     /// configuration, asked of the node as the same caller, which says which texts are keys of profiles. Where the node
     /// does not give it, the section is not given either: it is not judged without the profiles. The node itself
-    /// leaves out what belongs to profiles no station offers, for an assistant, as it knows every profile.
+    /// reads `private` the keys of profiles no station offers, for an assistant, as it knows every profile.
     fn configuration(
         &mut self,
         mut answer: Value,
@@ -2532,9 +2532,10 @@ mod tests {
 
     /// F-MCP-4, F-PRF-3: the configuration reaches an assistant without the profiles no station offers, and without
     /// what grants access; the section of the profiles is a resource of its own. What belongs to Dad's private profile
-    /// alone, a rule written for him and a screen only he has, is left out whole, keys and all, and where a value is
-    /// written is said without a document whose name names him, or where its value is withheld. A rule others share
-    /// that switches to him names him `private`; a word in place of a key, as a rule's `play` for `active`, names none.
+    /// alone, a rule written for him and a screen only he has, is listed under the keys the household chose, with his
+    /// key read `private`, and where a value is written is said without a document whose name names him, or where its
+    /// value is withheld. A rule others share that switches to him names him `private`; a word in place of a key, as a
+    /// rule's `play` for `active`, names none.
     #[test]
     fn the_configuration_is_read_without_a_profile_no_station_offers() {
         let origin = |path: &[&str], document: &str| json!({ "path": path, "layer": "files", "document": document, "line": 3 });
@@ -2629,7 +2630,9 @@ mod tests {
             (text, given)
         };
         let (text, given) = read(2, "jukelet://queries/config.get");
-        assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+        // Dad's profile is not given; what is his alone is listed under the keys the household chose, with his key
+        // read `private`.
+        assert!(!text.contains("Dad"), "{text}");
         let configuration = &given["configuration"];
         let keys = |section: &str| -> Vec<String> {
             configuration[section]
@@ -2640,10 +2643,14 @@ mod tests {
                 .collect()
         };
         assert_eq!(keys("profiles"), ["family", "mia"]);
-        assert_eq!(keys("screens"), ["stories"]);
+        assert_eq!(keys("screens"), ["dad-audiobooks", "stories"]);
         assert_eq!(
             keys("rules"),
-            ["evening", "evenings", "stale", "switch-back"]
+            ["dad-bedtime", "evening", "evenings", "stale", "switch-back"]
+        );
+        assert_eq!(
+            configuration["rules"]["dad-bedtime"]["scope"]["profile"],
+            "private"
         );
         assert_eq!(
             configuration["rules"]["switch-back"]["then"][0]["with"]["profile"],
@@ -2668,9 +2675,8 @@ mod tests {
             withheld,
             [
                 json!(["http-requests", "lights", "headers", "Authorization"]),
+                json!(["rules", "dad-bedtime", "scope", "profile"]),
                 json!(["rules", "switch-back", "then"]),
-                json!(["rules"]),
-                json!(["screens"]),
             ]
         );
         let documents: Vec<(String, Value)> = (given["origins"].as_array().unwrap().iter())
@@ -2691,7 +2697,15 @@ mod tests {
                     "family".to_owned(),
                     json!("/home/made-up/jukelet/family.yaml")
                 ),
+                (
+                    "dad-audiobooks".to_owned(),
+                    json!("/home/made-up/jukelet/screens.yaml")
+                ),
                 ("stories".to_owned(), withheld_document.clone()),
+                (
+                    "dad-bedtime".to_owned(),
+                    json!("/home/made-up/jukelet/rules.yaml")
+                ),
                 (
                     "evenings".to_owned(),
                     json!("/home/made-up/jukelet/rules.yaml")
@@ -2707,7 +2721,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(given["origins"][2].get("line").is_none(), "{text}");
+        assert!(given["origins"][3].get("line").is_none(), "{text}");
 
         // One section is judged by the whole configuration.
         for (id, section) in [(3, "rules"), (4, "screens"), (5, "stations")] {
@@ -2715,13 +2729,10 @@ mod tests {
                 id,
                 &format!("jukelet://queries/config.get?section={section}"),
             );
-            assert!(
-                !text.contains("dad") && !text.contains("Dad"),
-                "{section}: {text}"
-            );
+            assert!(!text.contains("Dad"), "{section}: {text}");
             if section == "rules" {
                 let rules = &given["configuration"]["rules"];
-                assert!(rules.get("dad-bedtime").is_none(), "{text}");
+                assert_eq!(rules["dad-bedtime"]["scope"]["profile"], "private");
                 assert_eq!(rules["evenings"]["scope"]["profile"], "mia");
                 assert_eq!(rules["stale"]["scope"]["profile"], "nobody");
                 assert_eq!(rules["evening"]["then"][0]["with"]["profile"], "active");

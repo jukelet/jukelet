@@ -462,13 +462,7 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
         .filter(|key| !offered(key))
         .cloned()
         .collect();
-    let owned = whole_document
-        .map(|document| withheld::owned(document, &withheld::masked(&|key| !told(key))))
-        .unwrap_or_default();
-    let gone = |path: &[String]| {
-        matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile))
-            || owned.iter().any(|entry| path.starts_with(entry))
-    };
+    let gone = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile));
     let origins_of = |answer: &Value| -> Vec<Origin> {
         serde_json::from_value(answer["origins"].clone()).unwrap_or_default()
     };
@@ -486,7 +480,6 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_object_mut) {
         profiles.retain(|key, _| offered(key));
     }
-    withheld::leave_out(document, &owned, &mut withheld_paths);
     withheld::withhold_untold(document, &told, &mut withheld_paths);
     if answer.get("origins").is_some() {
         let mut origins = origins_of(answer);

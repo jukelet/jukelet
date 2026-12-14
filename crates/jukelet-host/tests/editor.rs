@@ -1006,15 +1006,17 @@ fn the_configuration_is_read_with_its_origins_and_without_what_grants_access() {
     assert_eq!(sections, ["profiles", "rule-templates", "rules", "screens"]);
     assert!(shown.configuration["profiles"].get("ola").is_none());
     assert!(shown.configuration["profiles"].get("family").is_some());
-    // A rule written for her alone is left out, key and all, and only that something of the rules is withheld is said.
-    assert!(shown.configuration["rules"].get("ola-quiet").is_none());
-    assert!(shown.withheld.contains(&vec!["rules".to_owned()]));
+    // A rule written for her alone is listed under its key, with hers read `private`.
+    let quiet = ["rules", "ola-quiet", "scope", "profile"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
+        "private"
+    );
+    assert!(shown.withheld.contains(&quiet));
     assert!((shown.origins.iter()).all(|origin| {
-        origin.path[0] != "http-requests"
-            && origin
-                .path
-                .get(1)
-                .is_none_or(|key| key != "ola" && key != "ola-quiet")
+        origin.path[0] != "http-requests" && origin.path.get(1).is_none_or(|key| key != "ola")
     }));
     let node_section = Get {
         section: Some("http-requests".into()),
@@ -1135,15 +1137,18 @@ fn a_private_profile_taken_out_of_the_files_is_still_not_named() {
     std::fs::write(folder.join("home.yaml"), text).unwrap();
     let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
     let shown = node.config_get(&member, &Get::default()).unwrap();
-    assert!(shown.configuration["rules"].get("ola-quiet").is_none());
+    assert_eq!(
+        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
+        "private"
+    );
 }
 
-/// What belongs to a private profile alone is not shown to a caller who may not be told of it: a rule written for it
-/// and a screen only it has are left out, keys and items too, also from a section read alone; a document named after
-/// it is not named; a rule others share that switches to it reads `private`, and a word in place of a key, as `active`
-/// for whom a rule plays, is shown as written.
+/// What belongs to a private profile alone is listed for a caller who may not be told of it, under the keys the
+/// household chose, with the profile's key read `private`: a rule written for it and a screen only it has, also in a
+/// section read alone; the profile itself is not shown, a document named after it is not named, and a word in place of
+/// a key, as `active` for whom a rule plays, is shown as written.
 #[test]
-fn what_belongs_to_a_private_profile_alone_is_not_shown() {
+fn what_belongs_to_a_private_profile_alone_is_listed_with_private() {
     use jukelet_api::config::Get;
     use jukelet_host::caller::Role;
     use std::collections::BTreeSet;
@@ -1189,17 +1194,20 @@ rules:
         };
         let shown = node.config_get(&member, &asked).unwrap();
         let text = serde_json::to_string(&shown).unwrap();
-        assert!(
-            !text.contains("ola") && !text.contains("Ola"),
-            "{section:?}: {text}"
-        );
+        assert!(!text.contains("Ola"), "{section:?}: {text}");
+        assert!(!text.contains("ola.yaml"), "{section:?}: {text}");
         if section != Some("screens") {
             let rules = &shown.configuration["rules"];
             assert_eq!(
                 rules["evening"]["then"][0]["with"]["profile"], "active",
                 "{text}"
             );
-            assert!(shown.withheld.contains(&vec!["rules".to_owned()]), "{text}");
+            assert_eq!(
+                rules["ola-bedtime"]["scope"]["profile"], "private",
+                "{text}"
+            );
+            let bedtime = ["rules", "ola-bedtime", "scope", "profile"].map(str::to_owned);
+            assert!(shown.withheld.contains(&bedtime.to_vec()), "{text}");
             let evening = (shown.origins.iter())
                 .find(|origin| origin.path[..2] == ["rules", "evening"])
                 .unwrap();
@@ -1212,7 +1220,7 @@ rules:
                 .unwrap()
                 .keys()
                 .collect();
-            assert_eq!(screens, ["stories"], "{text}");
+            assert_eq!(screens, ["ola-audiobooks", "stories"], "{text}");
         }
     }
     // The household's own sees it all.
@@ -1316,8 +1324,9 @@ fn a_document_is_named_within_the_folder_of_the_household() {
 }
 
 /// A value the caller is shown as `private` within a list, as the profile a step of a rule plays for (the household's
-/// own, which a rule may name though it is private), holds that step and not the list: the caller adds steps before and after it and changes the others, and the step stays as
-/// written, wherever it now stands; taking it away or changing it is refused, saying why.
+/// own, which a rule may name though it is private), holds that step and not the list: the caller adds steps before and
+/// after it and changes the others, and the step stays as written, wherever it now stands; taking it away or changing
+/// it is refused, saying why.
 #[test]
 fn a_step_that_plays_for_a_hidden_profile_is_kept_as_the_others_change() {
     use jukelet_api::config::Get;
@@ -1412,86 +1421,19 @@ fn a_step_that_plays_for_a_hidden_profile_is_kept_as_the_others_change() {
     assert_eq!(written(), before);
 }
 
-/// What is withheld from a caller stays withheld after a step made for it: letting a profile it is told of see a
-/// hidden profile's screen, by taking away that profile's list of screens or adding the screen to it, is refused, and
-/// nothing is written; a change of the list that shows nothing hidden is made.
-#[test]
-fn a_step_does_not_show_what_was_withheld() {
-    use jukelet_host::caller::Role;
-    use std::collections::BTreeSet;
-
-    let (mut node, folder) = olas_household("withheld-stays");
-    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
-    let files = || {
-        (["home.yaml", "ola.yaml"].map(|name| std::fs::read_to_string(folder.join(name)).unwrap()))
-            .join("\n")
-    };
-    let before = files();
-    let screens = ["profiles", "family", "screens"];
-    // A profile without a list of its screens would see every screen, the hidden one too: it is asked for a list.
-    let leo = json!({ "name": "Leo", "home": "stories" });
-    for (edit, reason) in [
-        (
-            Edit::Drop {
-                path: screens.map(String::from).to_vec(),
-            },
-            "screens-needed",
-        ),
-        (set(&["profiles", "leo"], leo), "screens-needed"),
-        (
-            set(&screens, json!(["stories", "ola-audiobooks"])),
-            "withheld",
-        ),
-    ] {
-        let error = node
-            .change_configuration(&member, &change(core::slice::from_ref(&edit)))
-            .unwrap_err();
-        assert_eq!(error.reason.as_deref(), Some(reason), "{edit:?}: {error:?}");
-        if reason == "screens-needed" {
-            assert_eq!(
-                error.message,
-                "give this profile a list of its screens: without one it would see every screen, also screens you \
-                 are not shown"
-            );
-        }
-        assert_eq!(files(), before, "{edit:?}");
-    }
-    // With a list of its own screens, the new profile sees nothing hidden.
-    node.change_configuration(
-        &member,
-        &change(&[set(
-            &["profiles", "leo"],
-            json!({ "name": "Leo", "home": "stories", "screens": ["stories"] }),
-        )]),
-    )
-    .unwrap();
-    // A screen of the family's own, added to its list, shows nothing hidden.
-    let bedtime = json!({ "name": "Bedtime", "placements": {} });
-    node.change_configuration(&member, &change(&[set(&["screens", "bedtime"], bedtime)]))
-        .unwrap();
-    node.change_configuration(
-        &member,
-        &change(&[set(&screens, json!(["stories", "bedtime"]))]),
-    )
-    .unwrap();
-    let layers = Layers::read(&folder).unwrap();
-    let written = layers.effective().unwrap().document()["profiles"]["family"]["screens"].clone();
-    assert_eq!(written, json!(["stories", "bedtime"]));
-}
-
-/// That `error` refuses a step as at a key in use, as one that would change what is withheld from its caller is.
-fn assert_taken(error: &jukelet_api::error::Error) {
+/// That `error` refuses a step as one that would change a value the caller is shown as `private`.
+fn assert_withheld(error: &jukelet_api::error::Error) {
     assert_eq!(
         error.kind,
         jukelet_api::error::ErrorKind::Conflict,
         "{error:?}"
     );
-    assert_eq!(error.reason.as_deref(), Some("taken"), "{error:?}");
-    assert_eq!(error.message, "this key is in use; choose another");
+    assert_eq!(error.reason.as_deref(), Some("withheld"), "{error:?}");
 }
 
-/// No edit made for a caller changes what is withheld from it, whatever path it names: a section set or dropped as a
-/// whole would take away a rule of a profile the caller is not told of, and is refused as at a key in use.
+/// No edit made for a caller changes what is withheld from it, whatever path it names: a section dropped as a whole
+/// would take away the key of a profile the caller is not told of, written in a rule, and is refused; the section set
+/// as it was shown keeps that key as written.
 #[test]
 fn a_whole_section_is_not_changed_over_what_is_withheld() {
     use jukelet_api::config::Get;
@@ -1513,54 +1455,28 @@ fn a_whole_section_is_not_changed_over_what_is_withheld() {
             },
         )
         .unwrap();
-    // A section as a whole: dropped, or set to what the member is shown of it.
-    let whole = [
-        Edit::Drop {
-            path: vec!["rules".into()],
-        },
-        set(&["rules"], shown.configuration["rules"].clone()),
-    ];
-    for edit in whole {
-        let error = node
-            .change_configuration(&member, &change(core::slice::from_ref(&edit)))
-            .unwrap_err();
-        assert_taken(&error);
-    }
+    let dropped = Edit::Drop {
+        path: vec!["rules".into()],
+    };
+    let error = node
+        .change_configuration(&member, &change(&[dropped]))
+        .unwrap_err();
+    assert_withheld(&error);
     assert_eq!(files(), before);
+    assert_eq!(
+        shown.configuration["rules"]["ola-bedtime"]["scope"]["profile"],
+        "private"
+    );
+    let as_shown = set(&["rules"], shown.configuration["rules"].clone());
+    node.change_configuration(&member, &change(&[as_shown]))
+        .unwrap();
+    let layers = Layers::read(&folder).unwrap();
+    let rules = layers.effective().unwrap().document()["rules"].clone();
+    assert_eq!(rules["ola-bedtime"]["scope"]["profile"], "ola");
 }
 
-/// A screen saved as it was shown, `private` where a key opens a hidden profile's screen, keeps that key as written and
-/// changes what the caller changed.
-#[test]
-fn a_screen_saved_as_shown_keeps_what_is_withheld() {
-    use jukelet_api::config::Get;
-    use jukelet_host::caller::Role;
-    use std::collections::BTreeSet;
-
-    let (mut node, folder) = olas_household("withheld-saved");
-    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
-    // A screen saved as it was shown: the key that opens Ola's screen reads `private`, and stays as written.
-    let shown = node
-        .config_get(
-            &member,
-            &Get {
-                section: Some("screens".into()),
-            },
-        )
-        .unwrap();
-    let mut stories = shown.configuration["screens"]["stories"].clone();
-    assert_eq!(stories["placements"]["audiobooks"]["screen"], "private");
-    stories["name"] = json!("Bedtime stories");
-    node.change_configuration(&member, &change(&[set(&["screens", "stories"], stories)]))
-        .unwrap();
-    let household = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
-    assert!(household.contains("screen: ola-audiobooks"), "{household}");
-    assert!(household.contains("Bedtime stories"), "{household}");
-    assert!(!household.contains("screen: private"), "{household}");
-}
-
-/// A step taken back for a caller is held to what is withheld from it too: an undo that would take away a rule of a
-/// profile made private since is refused as at a key in use.
+/// A step taken back for a caller is held to what is withheld from it too: an undo that would take away a rule that
+/// names a profile made private since, which the caller is shown as `private`, is refused.
 #[test]
 fn an_undo_does_not_take_away_what_is_withheld() {
     use jukelet_host::caller::Role;
@@ -1592,16 +1508,15 @@ fn an_undo_does_not_take_away_what_is_withheld() {
     let error = node
         .config_undo(&member, &Undo { session: None })
         .unwrap_err();
-    assert_taken(&error);
+    assert_withheld(&error);
     assert_eq!(files(), before);
 }
 
-/// What `config.get` leaves out for a caller, as a profile's alone that it may not be told of, is not changed by it
-/// either: an edit at such an entry, or within it, is refused as at a key in use, the same for a rule and a screen,
-/// and nothing is written. The household's administrator changes it, and the member changes what it sees.
+/// What `config.get` shows a caller as `private`, the key of a profile it may not be told of in a rule written for that
+/// profile, is not changed by it: an edit of the rule as a whole, or of that key, is refused, and nothing is written.
+/// What it sees of that profile's rule and screen otherwise, it changes, as the household's administrator does.
 #[test]
-fn what_is_left_out_for_a_caller_is_not_changed_by_it() {
-    use jukelet_api::error::ErrorKind;
+fn what_reads_private_for_a_caller_is_not_changed_by_it() {
     use jukelet_host::caller::Role;
     use std::collections::BTreeSet;
 
@@ -1615,28 +1530,29 @@ fn what_is_left_out_for_a_caller_is_not_changed_by_it() {
             json!("family"),
         ),
         Edit::Drop {
-            path: ["rules", "ola-bedtime", "then"].map(String::from).to_vec(),
-        },
-        set(&["screens", "ola-audiobooks", "name"], json!("Mine")),
-        Edit::Drop {
-            path: ["screens", "ola-audiobooks"].map(String::from).to_vec(),
+            path: ["rules", "ola-bedtime", "scope"].map(String::from).to_vec(),
         },
     ];
     for edit in edits {
         let refused = node
             .change_configuration(&member, &change(core::slice::from_ref(&edit)))
             .unwrap_err();
-        assert_eq!(refused.kind, ErrorKind::Conflict, "{edit:?}");
-        assert_eq!(refused.reason.as_deref(), Some("taken"), "{edit:?}");
-        assert_eq!(refused.message, "this key is in use; choose another");
+        assert_withheld(&refused);
+        assert_eq!(
+            refused.message,
+            "this value holds something you are not shown; it cannot be changed or removed here"
+        );
     }
     assert_eq!(
         std::fs::read_to_string(folder.join("ola.yaml")).unwrap(),
         before
     );
-    // What the member sees, it changes; the administrator changes Ola's screen.
+    // What the member sees, it changes; so does the administrator.
     let evening = set(&["rules", "evening", "when", "time"], json!("20:00"));
     node.change_configuration(&member, &change(&[evening]))
+        .unwrap();
+    let renamed = set(&["screens", "ola-audiobooks", "name"], json!("Mine"));
+    node.change_configuration(&member, &change(&[renamed]))
         .unwrap();
     let renamed = set(&["screens", "ola-audiobooks", "name"], json!("Books"));
     node.change_configuration(&Caller::local(), &change(&[renamed]))

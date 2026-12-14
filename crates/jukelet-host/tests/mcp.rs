@@ -943,11 +943,11 @@ fn the_configuration_is_a_resource_over_http() {
 }
 
 /// F-MCP-4, F-PRF-3 over HTTP with a token, which the node shows the screens alone: a screen that only a profile no
-/// station offers has, Grandma's, is left out of what an assistant reads, its key and its items too, whole or the
-/// section of the screens; the node judges it, as it knows every profile while the token is shown none. The API asked
-/// with the same token, not for an assistant, shows it, as Grandma's profile is not private.
+/// station offers has, Grandma's, is listed under the key the household chose, whole or in the section of the screens,
+/// and her profile is not named; the node judges the answer for an assistant, as it knows every profile while the
+/// token is shown none, and says so. The API asked with the same token, not for an assistant, says nothing of it.
 #[test]
-fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
+fn a_screen_of_a_profile_no_station_offers_is_listed_with_a_token() {
     let household = HOUSEHOLD
         .replacen(
             "  family: { name: Rodzina, home: stories }\n",
@@ -977,21 +977,16 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
         let text = answer["result"]["contents"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("{answer}"));
-        assert!(!text.contains("grandma"), "{uri}: {text}");
+        assert!(!text.contains("Grandma"), "{uri}: {text}");
         let given: Value = serde_json::from_str(text).unwrap();
         let screens: Vec<&String> = given["configuration"]["screens"]
             .as_object()
             .unwrap()
             .keys()
             .collect();
-        assert_eq!(screens, ["stories"], "{uri}: {text}");
+        assert_eq!(screens, ["grandma-audiobooks", "stories"], "{uri}: {text}");
         // The node says it judged the documents for an assistant, so the bridge does not judge their paths again.
         assert_eq!(given["judged-for-assistant"], true, "{uri}: {text}");
-        assert!(
-            (given["withheld"].as_array().into_iter().flatten())
-                .any(|path| *path == json!(["screens"])),
-            "{uri}: {text}"
-        );
     }
     let bearer = format!("Authorization: Bearer {administrator}");
     let plain = request(at, "GET", "/api/v1/queries/config.get", &[&bearer], "");
@@ -1074,14 +1069,14 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
         assert_eq!(profiles, ["family"], "{text}");
         if id == 2 {
             let configuration = &given["configuration"];
-            // Dad's own rule is left out, key and all.
-            assert!(
-                configuration["rules"].get("quiet-evenings").is_none(),
+            // Dad's own rule is listed under its key, with his read `private`.
+            assert_eq!(
+                configuration["rules"]["quiet-evenings"]["scope"]["profile"], "private",
                 "{text}"
             );
             assert!(
                 (given["withheld"].as_array().unwrap().iter())
-                    .any(|path| *path == json!(["rules"])),
+                    .any(|path| *path == json!(["rules", "quiet-evenings", "scope", "profile"])),
                 "{text}"
             );
             assert_eq!(
@@ -1110,10 +1105,8 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
         );
         if section == "rules" {
             let given: Value = serde_json::from_str(text).unwrap();
-            assert!(
-                given["configuration"]["rules"]
-                    .get("quiet-evenings")
-                    .is_none(),
+            assert_eq!(
+                given["configuration"]["rules"]["quiet-evenings"]["scope"]["profile"], "private",
                 "{text}"
             );
         }

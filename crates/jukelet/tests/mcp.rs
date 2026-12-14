@@ -1772,10 +1772,10 @@ impl jukelet_host::node::Configuration for Kept {
 }
 
 /// F-MCP-4, F-PRF-3 with a token on standard input and output, as over HTTP: a screen that only a profile no station
-/// offers has, Grandma's, is left out of what the assistant reads, its key and its items too, whole or the section of
-/// the screens, as the program asks the node for an assistant.
+/// offers has, Grandma's, is listed under the key the household chose, whole or in the section of the screens, and her
+/// profile is not named; the node says it judged the answer for an assistant, as the program asks it for one.
 #[test]
-fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
+fn a_screen_of_a_profile_no_station_offers_is_listed_with_a_token() {
     let household = HOUSEHOLD
         .replacen(
             "  family: { name: Family, home: stories }\n",
@@ -1845,13 +1845,14 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
         let text = read["result"]["contents"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("{read}"));
-        assert!(!text.contains("grandma"), "{id}: {text}");
+        assert!(!text.contains("Grandma"), "{id}: {text}");
         let given: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(given["judged-for-assistant"], true, "{id}: {text}");
         let screens: Vec<&String> = given["configuration"]["screens"]
             .as_object()
             .unwrap()
             .keys()
             .collect();
-        assert_eq!(screens, ["stories"], "{id}: {text}");
+        assert_eq!(screens, ["grandma-audiobooks", "stories"], "{id}: {text}");
     }
 }
