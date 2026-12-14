@@ -87,6 +87,18 @@ in `crates/jukelet-host/tests/config_schema.rs` feed the same values to the node
 them. Those in `crates/jukelet-host/tests/layer_schema.rs` feed documents of a layer and of a pack to the node, to
 `jukelet pack check` and to the schemas made from it.
 
+Each plugin declares the JSON Schema of the settings of its instances: generated from the type it reads them into
+(`SettingsDocument`, read with `jukelet_plugin_api::settings::read`, which refuses a setting the plugin does not
+have), with the plugin's feature `schema`, and kept as a file of its crate, `schema/<plugin>.json`, which the crate
+offers as text and `jukeletd` hands the node (`Plugins::declared_settings`). The node puts them into its answer to
+`config.schema`. A setting that grants access is marked `writeOnly`. After a change to such a type, regenerate the
+files and commit them with the change; `jukelet_sdk::settings` holds the tests that keep them in step and that feed
+the same settings to the plugin and to its schema:
+
+```sh
+JUKELET_UPDATE_SCHEMAS=1 cargo test --workspace --test settings
+```
+
 `cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
 checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
 which `JUKELET_POWER_CUT_SEED` sets again. On Linux CI runs it a second time with the state on
