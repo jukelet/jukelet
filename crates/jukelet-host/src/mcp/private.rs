@@ -149,8 +149,8 @@ pub enum Rule {
     /// offers reads `private`.
     Tiles,
     /// A command that changes the configuration one thing at a time and answers its edits and the lines it changed.
-    /// Its fields name no profile, or one that a station offers, which `profile` is checked against as for
-    /// [`Rule::AboutProfile`]; but taking a tile away also takes it out of the lists of the profiles that hid it, a
+    /// Its fields name no profile, or one that a station offers, at any depth: a `profile` and the keys of a map
+    /// `profiles` anywhere in its arguments are checked as `profile` is for [`Rule::AboutProfile`]; but taking a tile away also takes it out of the lists of the profiles that hid it, a
     /// private profile's among them. An answer whose edits change a profile that no station offers is not given,
     /// whether the change was made or only looked at.
     Edits,
@@ -339,6 +339,14 @@ pub fn needs_offer(rule: Rule) -> bool {
 /// station that listens as one.
 pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Option<&'static str> {
     let text = |field: &str| arguments.get(field).and_then(Value::as_str);
+    // A change names profiles wherever its arguments do: an action's `with`, a binding's steps.
+    if rule == Rule::Edits {
+        let mut named = Vec::new();
+        named_profiles(&Value::Object(arguments.clone()), &mut named);
+        if named.iter().any(|profile| !offer.offered.contains(profile)) {
+            return Some(NOT_OFFERED);
+        }
+    }
     match (rule, arguments.get("profile")) {
         (
             Rule::AboutProfile | Rule::AboutActive | Rule::Unused | Rule::Edits,
@@ -375,6 +383,28 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
         }
         // A profile that is not a text is the node's to refuse, as for any argument of the wrong type.
         _ => None,
+    }
+}
+
+/// The profiles a value names, at any depth: the text of every field `profile`, and the keys of every map `profiles`.
+fn named_profiles(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                match (key.as_str(), value) {
+                    ("profile", Value::String(profile)) => found.push(profile.clone()),
+                    ("profiles", Value::Object(profiles)) => found.extend(profiles.keys().cloned()),
+                    _ => {}
+                }
+                named_profiles(value, found);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                named_profiles(value, found);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -841,6 +871,33 @@ mod tests {
             json!({ "profile": "mia", "counter": "daily" })
         );
         assert!(!given.to_string().contains("dad"), "{given}");
+    }
+
+    /// A change that names a profile no station offers anywhere in its arguments is not asked of the node, whether the
+    /// profile is there or not: in an action's `with`, among a binding's steps, as a key of a map `profiles`.
+    #[test]
+    fn a_change_that_names_a_private_profile_anywhere_is_not_asked() {
+        let asked = |value: Value| before(Rule::Edits, &arguments(value), &offered());
+        let switch =
+            |profile: &str| json!({ "do": "profile.switch", "with": { "profile": profile } });
+        assert_eq!(
+            asked(json!({ "screen": "home", "content": { "action": switch("dad") } })),
+            Some(NOT_OFFERED)
+        );
+        assert_eq!(
+            asked(
+                json!({ "screen": "home", "tile": "t", "gesture": "press", "action": [switch("mia"), switch("dad")] })
+            ),
+            Some(NOT_OFFERED)
+        );
+        assert_eq!(
+            asked(json!({ "behaviour": "core.next", "value": { "profiles": { "dad": "none" } } })),
+            Some(NOT_OFFERED)
+        );
+        assert_eq!(
+            asked(json!({ "screen": "home", "content": { "action": switch("mia") } })),
+            None
+        );
     }
 
     /// A tile that switches to a profile no station offers reads `private`, and a change whose edits reach such a
