@@ -73,6 +73,18 @@ fn replacing(below: Option<&Value>, new: Value) -> Value {
     }
 }
 
+/// Why a key cannot be given to something new: the defaults or a pack have something of that key, which the
+/// household's documents took away, and what is new would be merged with it.
+fn taken_below(what: &str, key: &str) -> Error {
+    refused(
+        "key-taken",
+        format!(
+            "a pack or the defaults have {what} '{key}', which the household's documents took away; something new \
+             under that key would be merged with it, so give it another key"
+        ),
+    )
+}
+
 /// A command made into edits: the key of what it makes or changes, and the edits, in their order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compiled {
@@ -541,14 +553,23 @@ fn layout_word(layout: LayoutMode) -> &'static str {
 }
 
 /// `screen.create`.
-pub fn create_screen(written: &Written, command: &CreateScreen) -> Result<Compiled, Error> {
-    let exists = |key: &str| screens(written).is_some_and(|screens| screens.contains_key(key));
+pub fn create_screen(
+    written: &Written,
+    command: &CreateScreen,
+    context: &Context,
+) -> Result<Compiled, Error> {
+    let here = |key: &str| screens(written).is_some_and(|screens| screens.contains_key(key));
+    let below = |key: &str| under(context.below, &["screens", key]).is_some();
+    let exists = |key: &str| here(key) || below(key);
     let key = match &command.screen {
-        Some(key) if exists(&key.to_string()) => {
+        Some(key) if here(&key.to_string()) => {
             return Err(refused(
                 "key-taken",
                 format!("there is a screen '{key}' already"),
             ));
+        }
+        Some(key) if below(&key.to_string()) => {
+            return Err(taken_below("a screen", &key.to_string()));
         }
         Some(key) => key.to_string(),
         None => free_key(Some(&command.name), "screen", exists),
@@ -624,15 +645,18 @@ pub fn add_tile(
 ) -> Result<Compiled, Error> {
     let screen_key = command.screen.to_string();
     let found = screen(written, &screen_key)?;
-    let exists =
-        |key: &str| placements(found).is_some_and(|placements| placements.contains_key(key));
+    let here = |key: &str| placements(found).is_some_and(|placements| placements.contains_key(key));
+    let below =
+        |key: &str| under(context.below, &["screens", &screen_key, "placements", key]).is_some();
+    let exists = |key: &str| here(key) || below(key);
     let key = match &command.tile {
-        Some(key) if exists(key.as_str()) => {
+        Some(key) if here(key.as_str()) => {
             return Err(refused(
                 "key-taken",
                 format!("the screen '{screen_key}' has a tile '{key}' already"),
             ));
         }
+        Some(key) if below(key.as_str()) => return Err(taken_below("a tile", key.as_str())),
         Some(key) => key.to_string(),
         None => free_key(
             named_by(command.label.as_deref(), command.content.as_ref()).as_deref(),
