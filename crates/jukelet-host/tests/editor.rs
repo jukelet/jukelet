@@ -1115,3 +1115,26 @@ fn a_profile_made_private_on_disk_is_not_shown_before_it_is_applied() {
     );
     assert!((shown.origins.iter()).all(|origin| origin.path.get(1).is_none_or(|key| key != "ola")));
 }
+
+/// A private profile the node runs and a file no longer has, while a rule there still names it, reads `private` in
+/// that rule.
+#[test]
+fn a_private_profile_taken_out_of_the_files_is_still_not_named() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder, _) = running("get-taken-out", &household_with_secrets()).kept();
+    let text = home_yaml(&folder).replace(
+        "  ola: { name: Ola, home: stories, visibility: private }\n",
+        "",
+    );
+    assert!(!text.contains("ola: {"));
+    std::fs::write(folder.join("home.yaml"), text).unwrap();
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = node.config_get(&member, &Get::default()).unwrap();
+    assert_eq!(
+        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
+        "private"
+    );
+}
