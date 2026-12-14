@@ -683,8 +683,11 @@ change it with `config.change`. These rows give them what to read.
   of its source's budget, and keeps the listing for 60 s after its last use (at most 5 minutes, at most 8 listings), so
   that each query sent again and each next page goes on from where the last stopped; a call lists as far as its page
   and answers `pending` while a tree answers `timeout` or the budget is spent, as `source.search` does. After 10 s
-  (`LISTING_WAIT`, the device's) what did not come is given up and the page holds what did; with nothing, the node is
-  refused with `failed`. A node of the configuration whose entries come the newest first is listed whole before a page
+  (`LISTING_WAIT`, the device's) of waiting for a page, counted from when that page began to wait, what did not come
+  is given up and the page holds what did; with nothing, the node is refused with `failed`, or with `rate-limited`
+  while its source keeps a wait its service asked for. A listing a tree failed or was given up in is not kept, so the
+  next query asks the tree again; a wait the service asked for refuses only what must be asked of the tree, and what
+  the listing or the cache kept is answered. A node of the configuration whose entries come the newest first is listed whole before a page
   is answered, as their order is known only then. The other option: a listing that starts again at each call, which
   a tree of more than one request never finishes while the budget is short.
 - **D592**, **The profile and the rules:** the station and the profile are chosen as for `source.search` (D235 to
@@ -696,7 +699,8 @@ change it with `config.change`. These rows give them what to read.
   profile's caller what the rules keep from the profile's device.
 - **D593**, **The way to a node:** a node is inside the nodes it was reached through (D123), which a surface knows and a
   client of the API does not say. The node keeps, for each child node an answer listed, the ways to it (the node it
-  was listed below and that node's ways; at most 4 ways of 16 nodes, for at most 4096 nodes, all forgotten past that),
+  was listed below and that node's ways; at most 4 ways of 16 nodes, the latest listed kept, for at most 4096 nodes,
+  past which the ways to the nodes not in the answer are forgotten),
   and opens a node by them, allowed when one way is, as a screen is; a node no answer listed is opened as from the
   library, the strictest, as a surface with no known way is. They are facts of the trees, not of a profile, so a way
   learnt while one profile explored holds for another. The other option: a way the client names, which a client could
