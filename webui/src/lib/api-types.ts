@@ -2003,6 +2003,11 @@ export interface components {
             state: components["schemas"]["ConfirmationState"];
             /** @description The token that asked, by its name. */
             token: string;
+            /**
+             * @description For `token.make`: when the token it makes would end, in UTC as RFC 3339 writes it, as the node worked it out
+             *     when the call was asked. A token's token without `days` ends with the token that asked, if that is sooner.
+             */
+            "token-ends"?: string | null;
             /** @description The user of the token that asked. */
             user: string;
         };

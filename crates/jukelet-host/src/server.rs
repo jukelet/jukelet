@@ -152,6 +152,8 @@ enum Call {
         serde_json::Value,
         oneshot::Sender<Result<Option<String>, Error>>,
     ),
+    /// When a token `token.make` would make now ends, kept with a call that waits for a person.
+    TokenEnds(MakeToken, oneshot::Sender<Result<Option<u64>, Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     SetVolume(SetVolume, oneshot::Sender<Result<VolumeSet, Error>>),
     Play(Play, oneshot::Sender<Result<(), Error>>),
@@ -741,6 +743,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Target(operation, arguments, answer) => {
             drop(answer.send(Ok(node.target(caller, &operation, &arguments))))
         }
+        Call::TokenEnds(make, answer) => drop(answer.send(Ok(node.token_ends(caller, &make)))),
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
         Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
         Call::Play(play, answer) => drop(answer.send(node.play_item(caller, &play))),

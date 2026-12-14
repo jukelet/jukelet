@@ -74,6 +74,9 @@ struct Kept {
     /// What the call would have done when it was kept, where that hangs on what can change ([`crate::node::Node::target`]):
     /// it is made only while it would do the same.
     target: Option<String>,
+    /// For `token.make`: when the token it makes would end, in seconds since 1970, as the node worked it out when the
+    /// call was kept ([`crate::node::Node::token_ends`]).
+    token_ends: Option<u64>,
 }
 
 impl Kept {
@@ -89,6 +92,7 @@ impl Kept {
             token: self.token.clone(),
             asked: utc(self.asked_unix),
             expires: utc(self.asked_unix + PENDING.as_secs()),
+            token_ends: self.token_ends.map(utc),
             state: self.state,
             decided_by: self.decided_by.clone(),
             decided: self.decided.map(|(_, unix)| utc(unix)),
@@ -343,6 +347,17 @@ pub(super) async fn hold(
     .await
     .ok()
     .flatten();
+    // When a token it makes would end, which the person is shown: a token's token may end with the token.
+    let token_ends =
+        match serde_json::from_value::<jukelet_api::token::MakeToken>(arguments.clone()) {
+            Ok(make) if name == jukelet_api::token::MakeToken::NAME => {
+                super::answer(api, caller.clone(), |reply| Call::TokenEnds(make, reply))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
     // Written before the call is kept: a call the trail cannot have waits for no one.
     let what = Audited::ConfirmationAsked {
         id: id.clone(),
@@ -367,6 +382,7 @@ pub(super) async fn hold(
         error: None,
         assistant: asked.assistant,
         target,
+        token_ends,
     };
     {
         let mut kept = api.confirmations.lock();
@@ -784,6 +800,7 @@ mod tests {
             error: None,
             assistant: false,
             target: None,
+            token_ends: None,
         }
     }
 

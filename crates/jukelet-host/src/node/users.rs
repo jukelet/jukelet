@@ -421,7 +421,7 @@ impl Node {
             name: &make.name,
             scopes: &make.scopes,
             profiles: make.profiles.as_deref(),
-            expires: at.now.saturating_add(u64::from(days) * 24 * 60 * 60),
+            expires: self.token_end(caller, &user, make.days, at.now),
             within: (caller.token().zip(caller.token_limit()))
                 .map(|(name, limit)| crate::users::Asking { name, limit }),
         };
@@ -451,6 +451,28 @@ impl Node {
         self.log
             .push(format!("the user '{user}' made the token '{}'", token.name));
         Ok(MadeToken { token, secret })
+    }
+
+    /// When a token that `make` makes for the caller's user `user` at `now` ends, in seconds since 1970: `days` after
+    /// `now`. One a token makes without its days ends when that token ends, if that is sooner, so that it does not
+    /// outlive it: days that would are refused (`token-gives-more`).
+    fn token_end(&self, caller: &Caller, user: &str, days: Option<u32>, now: u64) -> u64 {
+        let end = now.saturating_add(u64::from(days.unwrap_or(DAYS)) * 24 * 60 * 60);
+        let asker = (caller.token()).filter(|_| days.is_none());
+        let asker_ends =
+            asker.and_then(|name| self.users.token_ends(user, name, now).ok().flatten());
+        asker_ends.map_or(end, |ends| end.min(ends))
+    }
+
+    /// When the token `make` would make for `caller` now ends, in seconds since 1970, as [`Node::make_token`] would
+    /// make it: kept with a call that waits for a person, who is shown it. None for a caller without a user and for
+    /// days out of bounds.
+    pub fn token_ends(&self, caller: &Caller, make: &MakeToken) -> Option<u64> {
+        let user = caller.user_name()?;
+        if !(1..=DAYS_MOST).contains(&make.days.unwrap_or(DAYS)) {
+            return None;
+        }
+        Some(self.token_end(caller, user, make.days, self.token_time().now))
     }
 
     /// `token.list`: the tokens that have not ended, of the caller's user, or of every user for a caller that may

@@ -576,7 +576,8 @@ fn a_token_cannot_have_a_person_grant_it_more_than_it_has() {
 }
 
 /// S-24: a token does not make a token that outlives it, even once a person approves it: the new token would go on
-/// granting what the asking token gives after the asking token ended. One that ends before it is made.
+/// granting what the asking token gives after the asking token ended. One that ends before it is made, and one asked
+/// for without its days ends when the asking token ends, which the person is shown before approving it.
 #[test]
 fn a_token_cannot_have_a_person_make_a_token_that_outlives_it() {
     let server = serve(AccessClock::system());
@@ -590,25 +591,27 @@ fn a_token_cannot_have_a_person_make_a_token_that_outlives_it() {
     );
     assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
     let administers = bearer(made.json()["secret"].as_str().unwrap());
-    let approve = |days: u64, name: &str| {
-        let id = waiting(&command(
-            at,
-            &administers,
-            "token.make",
-            json!({ "name": name, "scopes": ["read"], "days": days }),
-        ));
-        command(at, &ada, "confirmation.approve", json!({ "id": id })).json()
+    let asker_ends = made.json()["token"]["expires"].clone();
+    let approve = |asked: Value| {
+        let id = waiting(&command(at, &administers, "token.make", asked));
+        let shown = confirmation(at, &ada, &id).unwrap();
+        let approved = command(at, &ada, "confirmation.approve", json!({ "id": id })).json();
+        (shown, approved)
     };
-    let longer = approve(31, "longer");
+    let (_, longer) = approve(json!({ "name": "longer", "scopes": ["read"], "days": 31 }));
     assert_eq!(longer["state"], "failed", "{longer}");
     assert_eq!(longer["error"]["reason"], "token-gives-more");
-    let shorter = approve(29, "shorter");
+    let (_, shorter) = approve(json!({ "name": "shorter", "scopes": ["read"], "days": 29 }));
     assert_eq!(shorter["state"], "done", "{shorter}");
+    let (shown, plain) = approve(json!({ "name": "plain", "scopes": ["read"] }));
+    assert_eq!(plain["state"], "done", "{plain}");
+    assert_eq!(shown["token-ends"], asker_ends, "{shown}");
     let tokens = query(at, &ada, "token.list").json()["tokens"].clone();
     let names: Vec<&str> = (tokens.as_array().unwrap().iter())
         .map(|token| token["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["administers", "shorter"], "{tokens}");
+    assert_eq!(names, ["administers", "plain", "shorter"], "{tokens}");
+    assert_eq!(tokens[1]["expires"], asker_ends, "{tokens}");
 }
 
 /// A token made under the name of a revoked one is another token: it is not shown what the revoked one asked for, nor

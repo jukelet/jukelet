@@ -245,6 +245,16 @@ impl Users {
         Ok((made, secret))
     }
 
+    /// When the token `name` of the user `user` ends, in seconds since 1970; none for a token that is none or ended at
+    /// `now`.
+    pub fn token_ends(&self, user: &str, name: &str, now: u64) -> Result<Option<u64>, Refused> {
+        self.read_sessions(|_, sessions| {
+            (sessions.tokens.values())
+                .find(|token| token.user == user && token.name == name && token.alive(now))
+                .map(|token| token.expires)
+        })
+    }
+
     /// The tokens that have not ended at `now`, of the user `user` or, for none, of every user, in the order of their
     /// users and names.
     pub fn tokens(&self, user: Option<&str>, now: u64) -> Result<Vec<Token>, Refused> {
