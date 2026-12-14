@@ -1574,3 +1574,94 @@ fn a_tile_put_first_free_leaves_the_paging_keys() {
         .unwrap();
     assert!(six.cells.is_empty(), "{:?}", six.cells);
 }
+
+/// A refusal does not tell of a tile `screen.get` shows as `private`: a cell it takes is taken by "a tile", a place
+/// before or after it is answered as one before or after a tile there is not, and its key is in use without saying
+/// whose. Asked with the token of a member who may not see the profile.
+#[test]
+fn a_refusal_does_not_tell_of_a_private_tile() {
+    let written = WRITTEN
+        .replace(
+            "  leo:\n",
+            "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+        )
+        .replace(
+            "        \"3x2\": { one: [1, 1] }\n    placements:\n",
+            "        \"3x2\": { one: [1, 1], papa: [1, 2] }\n    placements:\n      papa: { order: 20, label: Papa, action: say.time, behaviours: { profiles: { dad: { core.next: group } } } }\n",
+        );
+    assert!(written.contains("papa: [1, 2]"));
+    let folder = folder("private-refused");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let token = member
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let time = || {
+        Some(TileContent::Action(ActionStep {
+            action: "say.time".into(),
+            with: None,
+        }))
+    };
+    let refused = |node: &mut Node, at: Option<TilePosition>, tile: Option<&str>| {
+        let mut add = add("grid", time(), Some("Time"));
+        add.at = at;
+        add.tile = tile.map(key);
+        node.tile_add(&token, &add).unwrap_err()
+    };
+
+    let taken = refused(
+        &mut node,
+        Some(TilePosition::Cell(GridCell {
+            variant: "3x2".into(),
+            row: 1,
+            column: 2,
+        })),
+        None,
+    );
+    assert_eq!(taken.reason.as_deref(), Some("cell-taken"));
+    assert_eq!(
+        taken.message,
+        "a tile is at row 1, column 2 of the variant 3x2"
+    );
+
+    // The key the caller gave is said back, as of a tile there is not.
+    let after_private = refused(&mut node, Some(TilePosition::After(key("papa"))), None);
+    let after_missing = refused(&mut node, Some(TilePosition::After(key("ghost"))), None);
+    assert_eq!(
+        (
+            after_private.kind,
+            after_private.reason,
+            after_private.message
+        ),
+        (
+            after_missing.kind,
+            after_missing.reason,
+            after_missing.message.replace("ghost", "papa")
+        )
+    );
+
+    let key_taken = refused(&mut node, None, Some("papa"));
+    assert_eq!(key_taken.reason.as_deref(), Some("key-taken"));
+    assert_eq!(key_taken.message, "this key is in use; choose another");
+    assert_eq!(home(&folder), written);
+}

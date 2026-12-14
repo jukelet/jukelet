@@ -109,11 +109,13 @@ impl Node {
         let slot_takes =
             |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
         let grids = self.grids();
+        // What a call does is the same for whoever asks it; a refusal is the caller's own.
         let context = Context {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
             grids: &grids,
+            private: &|_, _| false,
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
         let mut edits = compiled.edits;
@@ -154,11 +156,18 @@ impl Node {
         let slot_takes =
             |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
         let grids = self.grids();
+        // The tiles `screen.get` shows this caller as `private`: a refusal does not name one, and an edit that names
+        // one, as a renumbering of the order or a variant of a fixed layout does, is left out of the answer as an edit
+        // of a hidden profile is.
+        let private = commands::private_tiles(&written.merged, &|profile| hidden.contains(profile));
+        let is_private =
+            |screen: &str, tile: &str| private.contains(&(screen.to_owned(), tile.to_owned()));
         let context = Context {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
             grids: &grids,
+            private: &is_private,
         };
         let Compiled {
             key,
@@ -185,9 +194,6 @@ impl Node {
         // what it removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the
         // caller may not see.
         crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
-        // The tiles `screen.get` shows this caller as `private`: an edit that names one, as a renumbering of the order
-        // or a variant of a fixed layout does, is left out of the answer as an edit of a hidden profile is.
-        let private = commands::private_tiles(&written.merged, &|profile| hidden.contains(profile));
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
