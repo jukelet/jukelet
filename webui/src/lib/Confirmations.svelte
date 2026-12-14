@@ -50,6 +50,21 @@
     administration: "change screens, cards and the jukebox's setup",
   };
 
+  /** A gesture on a key, in the household's words. */
+  const GESTURES: Record<string, string> = {
+    press: "Press",
+    "long-press": "Long-press",
+    "double-press": "Double-press",
+  };
+
+  /** What kind of plugin a restart makes anew, in the household's words. */
+  const KINDS: Record<string, string> = {
+    source: "music source",
+    output: "speaker",
+    surface: "button deck",
+    integration: "integration",
+  };
+
   /** What a call would do, in the household's words. */
   function described(confirmation: api.Confirmation): string {
     const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
@@ -65,8 +80,10 @@
         return `End the mode on ${field("station")}`;
       case "counters.reset":
         return `Reset today's count of “${field("counter")}” for ${field("profile")}, so the limit allows more`;
-      case "surface.press":
-        return `Press key ${field("key")} of ${field("surface")}, which starts or ends a mode`;
+      case "surface.press": {
+        const gesture = GESTURES[text(given.gesture) ?? "press"] ?? "Press";
+        return `${gesture} key ${field("key")} of ${field("surface")}, which starts or ends a mode`;
+      }
       case "scene.run":
         return `Run the scene “${field("scene")}” on ${field("station")}`;
       case "history.delete": {
@@ -86,21 +103,31 @@
         return `Make a new token “${field("name")}” for ${confirmation.user}, which may ${may}, ${as}, ${lasting}`;
       }
       case "token.revoke":
-        return `Revoke the token “${field("name")}”`;
+        return `Revoke ${text(given.user) ?? confirmation.user}'s token “${field("name")}”`;
       case "user.remove":
         return `Remove ${field("name")}, who will no longer sign in`;
       case "user.set-role":
         return `Make ${field("name")} ${field("role")}`;
       case "account.sign-out":
         return `Sign the account “${field("account")}” of ${field("source")} out`;
-      case "plugin.restart":
-        return `Start ${field("name")} anew`;
+      case "plugin.restart": {
+        const kind = KINDS[text(given.kind) ?? ""] ?? "plugin";
+        const station = text(given.station);
+        return `Start the ${kind} “${field("name")}”${station ? ` of ${station}` : ""} anew`;
+      }
       case "node.clear-state-replaced":
         return "Forget that the jukebox replaced its damaged memory";
-      case "config.change":
-      case "config.undo":
       case "config.revert":
+        return `Take back the change “${field("step")}” of the household's settings`;
       case "config.restore":
+        return `Put the household's settings back as they were before the change “${field("before")}”`;
+      case "config.undo": {
+        const session = text(given.session);
+        return `Take back ${confirmation.user}'s last change of the household's settings${
+          session ? ` made in “${session}”` : ""
+        }`;
+      }
+      case "config.change":
         return "Change the household's settings: rules, limits, modes, scenes or profiles";
       case "config.history-delete":
         return "Delete the history of the household's settings";

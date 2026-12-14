@@ -125,6 +125,34 @@ describe("what waits for a person to confirm it", () => {
     expect(within(waiting).getByText("Delete what leo listened to, all of it")).toBeTruthy();
   });
 
+  it("names whose token, which plugin and station, which gesture and which change a call acts on", async () => {
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("7777777777777777", "token.revoke", { user: "bob", name: "kitchen" }),
+              confirmation("8888888888888888", "token.revoke", { name: "helper" }),
+              confirmation("9999999999999999", "plugin.restart", { kind: "output", name: "speaker", station: "hall" }),
+              confirmation("aaaaaaaaaaaaaaaa", "surface.press", { surface: "deck", key: 3, gesture: "long-press" }),
+              confirmation("bbbbbbbbbbbbbbbb", "config.revert", { step: "chg_made-up" }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    expect(within(waiting).getByText("Revoke bob's token “kitchen”")).toBeTruthy();
+    expect(within(waiting).getByText("Revoke ada's token “helper”")).toBeTruthy();
+    expect(within(waiting).getByText("Start the speaker “speaker” of hall anew")).toBeTruthy();
+    expect(within(waiting).getByText("Long-press key 3 of deck, which starts or ends a mode")).toBeTruthy();
+    expect(
+      within(waiting).getByText("Take back the change “chg_made-up” of the household's settings"),
+    ).toBeTruthy();
+  });
+
   it("says when nothing waits, and what became of those that ended", async () => {
     node({
       "confirmation.list": [
