@@ -1226,6 +1226,85 @@ rules:
     assert!((whole.origins.iter()).any(|origin| origin.document.ends_with("ola.yaml")));
 }
 
+/// What `config.get` leaves out for a caller, as a profile's alone that it may not be told of, is not changed by it
+/// either: an edit at such an entry, or within it, is refused as at a key in use, the same for a rule and a screen,
+/// and nothing is written. The household's administrator changes it, and the member changes what it sees.
+#[test]
+fn what_is_left_out_for_a_caller_is_not_changed_by_it() {
+    use jukelet_api::error::ErrorKind;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let household = written().replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories, screens: [stories] }\n  ola: { name: Ola, home: ola-audiobooks, \
+         screens: [ola-audiobooks, stories], visibility: private }\n",
+    );
+    let folder = folder("change-owned", &household);
+    std::fs::write(
+        folder.join("ola.yaml"),
+        r#"schema: 1
+screens:
+  ola-audiobooks:
+    name: Audiobooks
+    placements:
+      ola-crime: { item: { source: catalogue, path: album }, order: 10 }
+rules:
+  ola-bedtime:
+    scope: { profile: ola }
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }
+  evening:
+    scope: household
+    when: { time: "19:00" }
+    then:
+      - { do: play, with: { item: { source: catalogue, path: trojka }, profile: active } }
+"#,
+    )
+    .unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let before = std::fs::read_to_string(folder.join("ola.yaml")).unwrap();
+    let edits = [
+        set(&["rules", "ola-bedtime"], json!({ "scope": "household" })),
+        set(
+            &["rules", "ola-bedtime", "scope", "profile"],
+            json!("family"),
+        ),
+        Edit::Drop {
+            path: ["rules", "ola-bedtime", "then"].map(String::from).to_vec(),
+        },
+        set(&["screens", "ola-audiobooks", "name"], json!("Mine")),
+        Edit::Drop {
+            path: ["screens", "ola-audiobooks"].map(String::from).to_vec(),
+        },
+    ];
+    for edit in edits {
+        let refused = node
+            .change_configuration(&member, &change(core::slice::from_ref(&edit)))
+            .unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Conflict, "{edit:?}");
+        assert_eq!(refused.reason.as_deref(), Some("taken"), "{edit:?}");
+        assert_eq!(refused.message, "this key is in use; choose another");
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("ola.yaml")).unwrap(),
+        before
+    );
+    // What the member sees, it changes; the administrator changes Ola's screen.
+    let evening = set(&["rules", "evening", "when", "time"], json!("20:00"));
+    node.change_configuration(&member, &change(&[evening]))
+        .unwrap();
+    let renamed = set(&["screens", "ola-audiobooks", "name"], json!("Books"));
+    node.change_configuration(&Caller::local(), &change(&[renamed]))
+        .unwrap();
+}
+
 /// Validation refuses a profile keyed `private`, the word the node writes in place of one a caller may not be told of;
 /// documents not valid yet may still have one, as a person wrote them, and an administrator reads them as written:
 /// the rule written for it is shown, not taken for a hidden profile's.

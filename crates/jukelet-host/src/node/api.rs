@@ -1148,6 +1148,7 @@ impl Node {
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
         crate::permissions::check::<Change>(caller, None)?;
         crate::permissions::may_edit(caller, &change.edits, self.private_for(caller))?;
+        self.refuse_left_out(caller, &change.edits)?;
         let author = Author {
             who: Some(audit::who(caller)),
             how: StepKind::Change,
@@ -1428,40 +1429,9 @@ impl Node {
         let current = configuration.current(self);
         self.configuration = Some(configuration);
         let mut current = current?;
-        // A profile is private where the node runs it so or the documents now make it so, as an edit not applied yet.
-        let written_private: BTreeSet<String> = (current.configuration.get("profiles"))
-            .and_then(serde_json::Value::as_object)
-            .map(|profiles| {
-                (profiles.iter())
-                    .filter(|(_, profile)| profile["visibility"] == "private")
-                    .map(|(key, _)| key.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (written_private, profiles, hidden) = self.hidden_in(caller, &current.configuration);
         let running_private = self.private_for(caller);
         let private = |profile: &str| running_private(profile) || written_private.contains(profile);
-        // The profiles the documents have, and those the node runs: one a file no longer has may still be named by a
-        // rule there.
-        let mut profiles: BTreeSet<String> = (current.configuration.get("profiles"))
-            .and_then(serde_json::Value::as_object)
-            .map(|profiles| profiles.keys().cloned().collect())
-            .unwrap_or_default();
-        profiles.extend(self.config().profiles.keys().map(ToString::to_string));
-        let hidden: BTreeSet<String> = (profiles.iter())
-            // A key that is no profile's key, as in documents not valid yet, is told only to a caller that sees every
-            // profile.
-            .filter(|key| match key.parse() {
-                Ok(profile) => {
-                    let grants = caller.grants();
-                    self.hidden_from(caller, &profile)
-                        || (written_private.contains(key.as_str())
-                            && !grants.see_profiles.allows(&profile)
-                            && !grants.activate_private.allows(&profile))
-                }
-                Err(_) => caller.grants().see_profiles != crate::caller::Access::Every,
-            })
-            .cloned()
-            .collect();
         let hidden: BTreeSet<String> = match assistant {
             false => hidden,
             true => {
@@ -1517,6 +1487,83 @@ impl Node {
         // The document of a value withheld is said, as a person edits it there.
         crate::config::withheld::withhold_documents(&mut current.origins, &gone, &hidden, &[]);
         Ok(current)
+    }
+
+    /// The profiles `configuration`, the household's documents as they are now, has or the node runs, and of them those
+    /// `caller` may not be told of, with those the documents make private: a profile is private where the node runs it
+    /// so or the documents now make it so, as an edit not applied yet; and one a file no longer has may still be named
+    /// by a rule there. Answers (made private by the documents, every profile, hidden ones).
+    fn hidden_in(
+        &self,
+        caller: &Caller,
+        configuration: &serde_json::Map<String, serde_json::Value>,
+    ) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
+        let written_private: BTreeSet<String> = (configuration.get("profiles"))
+            .and_then(serde_json::Value::as_object)
+            .map(|profiles| {
+                (profiles.iter())
+                    .filter(|(_, profile)| profile["visibility"] == "private")
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut profiles: BTreeSet<String> = (configuration.get("profiles"))
+            .and_then(serde_json::Value::as_object)
+            .map(|profiles| profiles.keys().cloned().collect())
+            .unwrap_or_default();
+        profiles.extend(self.config().profiles.keys().map(ToString::to_string));
+        let hidden: BTreeSet<String> = (profiles.iter())
+            // A key that is no profile's key, as in documents not valid yet, is told only to a caller that sees every
+            // profile.
+            .filter(|key| match key.parse() {
+                Ok(profile) => {
+                    let grants = caller.grants();
+                    self.hidden_from(caller, &profile)
+                        || (written_private.contains(key.as_str())
+                            && !grants.see_profiles.allows(&profile)
+                            && !grants.activate_private.allows(&profile))
+                }
+                Err(_) => caller.grants().see_profiles != crate::caller::Access::Every,
+            })
+            .cloned()
+            .collect();
+        (written_private, profiles, hidden)
+    }
+
+    /// Refuses `edits` where one is at, or within, an entry that `config.get` leaves out for `caller` as a profile's
+    /// alone that the caller may not be told of ([`crate::config::withheld::owned`]): a change there would overwrite
+    /// or delete what the caller cannot see. The refusal is the one of a key in use, the same for a rule and a screen,
+    /// so that it tells no more than that the key is taken. Every operation that edits the household's documents for a
+    /// caller asks this first, as `config.change` does.
+    pub(super) fn refuse_left_out(
+        &mut self,
+        caller: &Caller,
+        edits: &[jukelet_api::config::Edit],
+    ) -> Result<(), Error> {
+        let Some(mut configuration) = self.configuration.take() else {
+            return Ok(());
+        };
+        let current = configuration.current(self);
+        self.configuration = Some(configuration);
+        let current = current?;
+        let (_, _, hidden) = self.hidden_in(caller, &current.configuration);
+        if hidden.is_empty() {
+            return Ok(());
+        }
+        let owned =
+            crate::config::withheld::owned(&current.configuration, &|key| hidden.contains(key));
+        let path = |edit: &jukelet_api::config::Edit| match edit {
+            jukelet_api::config::Edit::Set { path, .. }
+            | jukelet_api::config::Edit::Drop { path } => path.clone(),
+        };
+        if (edits.iter().map(path)).any(|path| owned.iter().any(|entry| path.starts_with(entry))) {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: "this key is in use; choose another".into(),
+                reason: Some("taken".into()),
+            });
+        }
+        Ok(())
     }
 
     /// Which profiles count as private for what `caller` may edit: those the configuration makes private, as the core
