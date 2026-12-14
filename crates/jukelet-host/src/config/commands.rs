@@ -1133,7 +1133,17 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
     let key = command.tile.to_string();
     let profile = command.profile.to_string();
     tile(written, &screen_key, &key)?;
-    let (mut list, _) = profile_screens(written, &profile)?;
+    let (mut list, listed) = profile_screens(written, &profile)?;
+    if !listed {
+        // The tiles a profile hides are written in its list of screens; a list made up of today's screens would keep
+        // it from every screen made later, which the profile now sees (`docs/config-schema.md`, `profiles`).
+        return Err(refused(
+            "screens-list-needed",
+            format!(
+                "the profile '{profile}' sees every screen; give it a list of its screens first"
+            ),
+        ));
+    }
     let entry = (list.iter_mut())
         .find(|entry| {
             entry.as_str() == Some(&screen_key)
@@ -1185,8 +1195,6 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
     })
 }
 
-/// The keys that lead to a behaviour's value at a place of the cascade (`docs/config-schema.md`, "Behaviours as
-/// built").
 /// Refuses a place of a behaviour whose screen, or the tile of it, there is not, rather than make it blank where the
 /// value is written; a tile the caller is shown as `private` is one there is not.
 fn place_is_there(
@@ -1207,6 +1215,8 @@ fn place_is_there(
     Ok(())
 }
 
+/// The keys that lead to a behaviour's value at a place of the cascade (`docs/config-schema.md`, "Behaviours as
+/// built").
 pub fn behaviour_path(behaviour: &str, place: &BehaviourPlace) -> Result<Vec<String>, Error> {
     let BehaviourPlace {
         profile,

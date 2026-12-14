@@ -565,7 +565,8 @@ fn a_tile_is_changed_bound_hidden_and_removed() {
     };
     node.tile_show_for(&local, &show).unwrap();
     assert!(!home(&folder).contains("hidden-placements"));
-    // A profile without a list of screens is given the list of every screen it has now.
+    // A profile without a list of screens sees every screen, those made later too: it is not given a list of today's
+    // screens, which would keep it from them, but asked for one.
     let family = node
         .tile_hide_for(
             &local,
@@ -575,8 +576,12 @@ fn a_tile_is_changed_bound_hidden_and_removed() {
                 ..hide.clone()
             },
         )
-        .unwrap();
-    assert!(family.patch.contains("screens"), "{}", family.patch);
+        .unwrap_err();
+    assert_eq!(family.reason.as_deref(), Some("screens-list-needed"));
+    assert_eq!(
+        family.message,
+        "the profile 'family' sees every screen; give it a list of its screens first"
+    );
 
     // A tile a profile hides is taken out of its list as it is removed, which the configuration would refuse otherwise.
     node.tile_hide_for(&local, &hide).unwrap();
