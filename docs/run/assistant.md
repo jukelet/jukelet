@@ -173,12 +173,14 @@ texts are not cut, and it is about 60 kB whole and at most about 16 kB a section
 ## Be told what plays
 
 An assistant can watch what an output plays, as the resource `jukelet://queries/playback.now-playing?output=<output>`,
-and is told each time it changes: something starts, stops, pauses or goes on. It is told only that the resource changed,
-by its address, and reads it again to learn what plays, with every care above: a private profile's session reads
-`private` there too. An assistant that opens with `initialize` watches with `resources/subscribe` on the node's machine
-only; one of 2026-07-28 watches with `subscriptions/listen` both ways, which over the local network keeps a stream of
-events open from the node until the assistant closes it, or until its token ends or is revoked. Nothing else is watched
-yet, and an assistant is not told when what it is offered changes: it asks again.
+and is told each time what a read of it shows changes: something starts, stops, pauses or goes on, or another item
+plays. It is told only that the resource changed, by its address, and reads it again to learn what plays, with every
+care above: a private profile's session reads `private` there too, and of it an assistant is told only when it starts,
+pauses, goes on or stops, not when it plays another item. An assistant that opens with `initialize` watches with
+`resources/subscribe` on the node's machine only; one of 2026-07-28 watches with `subscriptions/listen` both ways, which
+over the local network keeps a stream of events open from the node until the assistant closes it, or until its token
+ends or is revoked. Nothing else is watched yet, and an assistant is not told when what it is offered changes: it asks
+again.
 
 ## Who it is to the node
 

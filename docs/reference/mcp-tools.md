@@ -110,9 +110,9 @@ A query that takes fields is also a resource template, its fields after `?`:
 
 What an output plays can be watched: `jukelet mcp` takes `resources/subscribe` and `subscriptions/listen`, the
 node's `/mcp` takes `subscriptions/listen` and answers it with an event stream. The resource watched is
-`jukelet://queries/playback.now-playing?output=<output>`; when what the output plays changes, the assistant is told
-`notifications/resources/updated` with that address alone, and reads it again. No other resource is watched, and
-no change of a list is told.
+`jukelet://queries/playback.now-playing?output=<output>`; when what a read of it shows changes, the assistant is
+told `notifications/resources/updated` with that address alone, and reads it again. No other resource is watched,
+and no change of a list is told.
 
 ## Not offered
 

@@ -3,9 +3,11 @@
 //! A client asks to be told with `resources/subscribe` of the revisions with `initialize`, or with
 //! `subscriptions/listen` of 2026-07-28, naming the resource of `playback.now-playing` for an output,
 //! `jukelet://queries/playback.now-playing?output=<output>`. When the output's playback changes, as the node's event
-//! stream says, the client is sent `notifications/resources/updated` with that address alone, and reads the resource
-//! again, which every guard of a read holds: a notice names no profile, no item and nothing that plays, so it tells a
-//! client nothing of a private profile's session that a read would not.
+//! stream says, the resource is read under every guard of a read, and where the read shows other than when the
+//! client was last told, or began to watch, the client is sent `notifications/resources/updated` with that address
+//! alone, and reads the resource again. A notice names no profile, no item and nothing that plays, and is sent only
+//! when a read changed: of a private profile's session, which a read shows as its state and `private`, a client is
+//! told when it starts, pauses or stops, not when it plays another item.
 //!
 //! This module keeps what is watched; the transport follows the node's stream and sends the notices: `jukelet mcp`
 //! on standard output, the node over Streamable HTTP on the event stream that answers `subscriptions/listen`.
@@ -46,25 +48,33 @@ pub fn uri_of(output: &str) -> String {
     format!("{}{WATCHED_QUERY}?{fields}", super::catalogue::RESOURCES)
 }
 
-/// What one client watches: each resource by the address it gave, and the output it is of.
+/// A resource watched: the output it is of, and what a read of it showed when the client was last told of it, or
+/// when it began to watch it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub output: String,
+    pub view: Value,
+}
+
+/// What one client watches: each resource by the address it gave.
 #[derive(Debug, Default)]
 pub struct Watched {
     /// By `resources/subscribe`, of the revisions with `initialize`.
-    subscribed: BTreeMap<String, String>,
+    subscribed: BTreeMap<String, Entry>,
     /// By `subscriptions/listen`, each by the id of its request, in the order they came.
-    listens: Vec<(Value, BTreeMap<String, String>)>,
+    listens: Vec<(Value, BTreeMap<String, Entry>)>,
 }
 
 /// What a client watches, shared by the server that takes its requests and what follows the node's stream for it.
 pub type Shared = Arc<Mutex<Watched>>;
 
 impl Watched {
-    /// Watches `uri`, of `output`, for `resources/subscribe`; false where as many are watched as may be.
-    pub fn subscribe(&mut self, uri: &str, output: String) -> bool {
+    /// Watches `uri` for `resources/subscribe`; false where as many are watched as may be.
+    pub fn subscribe(&mut self, uri: &str, entry: Entry) -> bool {
         if !self.subscribed.contains_key(uri) && self.subscribed.len() >= AT_MOST {
             return false;
         }
-        self.subscribed.insert(uri.to_owned(), output);
+        self.subscribed.insert(uri.to_owned(), entry);
         true
     }
 
@@ -73,9 +83,8 @@ impl Watched {
         self.subscribed.remove(uri);
     }
 
-    /// Takes a listen of the request `id`, watching `resources`, each address with its output; one of the same id
-    /// is replaced.
-    pub fn listen(&mut self, id: &Value, resources: BTreeMap<String, String>) {
+    /// Takes a listen of the request `id`, watching `resources` by their addresses; one of the same id is replaced.
+    pub fn listen(&mut self, id: &Value, resources: BTreeMap<String, Entry>) {
         self.cancel(id);
         self.listens.push((id.clone(), resources));
     }
@@ -92,15 +101,22 @@ impl Watched {
         self.listens.iter().map(|(id, _)| id.clone()).collect()
     }
 
+    fn entries(&self) -> impl Iterator<Item = (&String, &Entry)> {
+        (self.subscribed.iter()).chain(self.listens.iter().flat_map(|(_, watched)| watched.iter()))
+    }
+
     /// The outputs whose playback is watched.
     pub fn outputs(&self) -> BTreeSet<String> {
-        (self.subscribed.values())
-            .chain(
-                self.listens
-                    .iter()
-                    .flat_map(|(_, watched)| watched.values()),
-            )
-            .cloned()
+        (self.entries())
+            .map(|(_, entry)| entry.output.clone())
+            .collect()
+    }
+
+    /// The resources watched of what `output` plays.
+    pub fn uris_of(&self, output: &str) -> BTreeSet<String> {
+        (self.entries())
+            .filter(|(_, entry)| entry.output == output)
+            .map(|(uri, _)| uri.clone())
             .collect()
     }
 
@@ -109,18 +125,27 @@ impl Watched {
         self.subscribed.is_empty() && self.listens.is_empty()
     }
 
-    /// The notices to send now that what `output` plays changed: one for each resource of it that is watched, each
-    /// in its listen's words or in those of `resources/subscribe`.
-    pub fn changed(&self, output: &str) -> Vec<Value> {
+    /// The notices to send now that reads of the resources of `views` show what they hold: one for each resource
+    /// watched whose read shows other than when its watcher was last told, each in its listen's words or in those of
+    /// `resources/subscribe`. A change that a read does not show, as another item of a session the read names only
+    /// as `private`, is not told.
+    pub fn changed(&mut self, views: &BTreeMap<String, Value>) -> Vec<Value> {
         let mut notices = Vec::new();
-        for (uri, watched) in &self.subscribed {
-            if watched == output {
+        let differs = |uri: &String, entry: &mut Entry| match views.get(uri) {
+            Some(view) if *view != entry.view => {
+                entry.view = view.clone();
+                true
+            }
+            _ => false,
+        };
+        for (uri, entry) in &mut self.subscribed {
+            if differs(uri, entry) {
                 notices.push(notice(json!({ "uri": uri })));
             }
         }
-        for (id, resources) in &self.listens {
-            for (uri, watched) in resources {
-                if watched == output {
+        for (id, resources) in &mut self.listens {
+            for (uri, entry) in resources {
+                if differs(uri, entry) {
                     let params = json!({ "_meta": { SUBSCRIPTION_ID: id }, "uri": uri });
                     notices.push(notice(params));
                 }
@@ -130,14 +155,33 @@ impl Watched {
     }
 }
 
+/// What a transport does when what `output` plays may have changed: reads each resource watched of it with `seen`,
+/// outside the lock, and gives the notices of those whose read changed ([`Watched::changed`]).
+pub fn told(watched: &Shared, output: &str, seen: &mut dyn FnMut(&str) -> Value) -> Vec<Value> {
+    let uris = watched
+        .lock()
+        .map(|watched| watched.uris_of(output))
+        .unwrap_or_default();
+    if uris.is_empty() {
+        return Vec::new();
+    }
+    let views: BTreeMap<String, Value> = (uris.into_iter())
+        .map(|uri| (uri.clone(), seen(&uri)))
+        .collect();
+    watched
+        .lock()
+        .map(|mut watched| watched.changed(&views))
+        .unwrap_or_default()
+}
+
 /// A notification of the server with `params`, that a resource changed.
 fn notice(params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "method": UPDATED, "params": params })
 }
 
 /// The notice that the listen of the request `id` is taken, with the resources it watches.
-pub fn acknowledged(id: &Value, resources: &BTreeMap<String, String>) -> Value {
-    let uris: Vec<&String> = resources.keys().collect();
+pub fn acknowledged<'a>(id: &Value, resources: impl Iterator<Item = &'a String>) -> Value {
+    let uris: Vec<&String> = resources.collect();
     json!({
         "jsonrpc": "2.0",
         "method": ACKNOWLEDGED,
@@ -156,28 +200,6 @@ pub fn ended(id: &Value) -> Value {
         "id": id,
         "result": { "resultType": "complete", "_meta": { SUBSCRIPTION_ID: id } },
     })
-}
-
-/// What an output plays, as each change of it is told: the last state told of each output, so that a change is told
-/// once and the state a stream gives when it is subscribed to, or again after it was lost, is told only where it
-/// differs from what was told before.
-#[derive(Debug, Default)]
-pub struct Played(BTreeMap<String, Value>);
-
-impl Played {
-    /// Whether `playing`, the playback of `output` as the stream gives it, is a change to tell: it differs from the
-    /// last state of `output` taken, which is not a change where none was taken yet.
-    pub fn changed(&mut self, output: &str, playing: Value) -> bool {
-        match self.0.insert(output.to_owned(), playing.clone()) {
-            Some(before) => before != playing,
-            None => false,
-        }
-    }
-
-    /// Forgets the outputs no longer watched, so that one watched again starts anew.
-    pub fn keep_only(&mut self, outputs: &BTreeSet<String>) {
-        self.0.retain(|output, _| outputs.contains(output));
-    }
 }
 
 #[cfg(test)]
@@ -210,69 +232,111 @@ mod tests {
         );
     }
 
+    fn entry(output: &str, view: Value) -> Entry {
+        Entry {
+            output: output.into(),
+            view,
+        }
+    }
+
     #[test]
     fn a_change_is_told_to_each_that_watches_it_in_its_own_words() {
         let mut watched = Watched::default();
         let tab = "jukelet://queries/playback.now-playing?output=browser/tab";
         let kitchen = "jukelet://queries/playback.now-playing?output=speaker/kitchen";
-        assert!(watched.subscribe(tab, "browser/tab".into()));
+        let silent = json!({ "now": null });
+        assert!(watched.subscribe(tab, entry("browser/tab", silent.clone())));
         let resources = BTreeMap::from([
-            (tab.to_owned(), "browser/tab".to_owned()),
-            (kitchen.to_owned(), "speaker/kitchen".to_owned()),
+            (tab.to_owned(), entry("browser/tab", silent.clone())),
+            (kitchen.to_owned(), entry("speaker/kitchen", silent.clone())),
         ]);
-        watched.listen(&json!(7), resources.clone());
+        assert_eq!(
+            acknowledged(&json!(7), resources.keys())["params"]["notifications"]["resourceSubscriptions"],
+            json!([tab, kitchen])
+        );
+        watched.listen(&json!(7), resources);
         assert_eq!(
             watched.outputs(),
             BTreeSet::from(["browser/tab".to_owned(), "speaker/kitchen".to_owned()])
         );
         assert_eq!(
-            watched.changed("browser/tab"),
+            watched.uris_of("browser/tab"),
+            BTreeSet::from([tab.to_owned()])
+        );
+        let playing = json!({ "now": { "state": "playing", "title": "Radio" } });
+        let views = BTreeMap::from([(tab.to_owned(), playing.clone())]);
+        let notices = watched.changed(&views);
+        assert_eq!(
+            notices,
             [
                 json!({ "jsonrpc": "2.0", "method": UPDATED, "params": { "uri": tab } }),
                 json!({ "jsonrpc": "2.0", "method": UPDATED,
                         "params": { "_meta": { SUBSCRIPTION_ID: 7 }, "uri": tab } }),
             ]
         );
-        assert_eq!(watched.changed("speaker/kitchen").len(), 1);
-        assert!(watched.changed("speaker/hall").is_empty());
         // A notice names the resource and nothing else.
-        for notice in watched.changed("browser/tab") {
+        for notice in &notices {
             let params = notice["params"].as_object().unwrap();
             assert!(
                 params.keys().all(|key| key == "uri" || key == "_meta"),
                 "{notice}"
             );
         }
-        assert_eq!(
-            acknowledged(&json!(7), &resources)["params"]["notifications"]["resourceSubscriptions"],
-            json!([tab, kitchen])
-        );
+        // Told once: the same read again is no change.
+        assert!(watched.changed(&views).is_empty());
+        let kitchen_views = BTreeMap::from([(kitchen.to_owned(), playing)]);
+        assert_eq!(watched.changed(&kitchen_views).len(), 1);
 
         assert!(watched.cancel(&json!(7)));
         assert!(!watched.cancel(&json!(7)));
         watched.unsubscribe(tab);
         assert!(watched.is_empty());
-        assert!(watched.changed("browser/tab").is_empty());
+        assert!(watched.changed(&views).is_empty());
+    }
+
+    /// What a read shows of a private profile's session is its state: another item, its title or its position in it
+    /// is no change to tell, while a pause is.
+    #[test]
+    fn only_a_change_that_a_read_shows_is_told() {
+        let watched = Shared::default();
+        let tab = uri_of("browser/tab");
+        let private = json!({ "now": { "state": "playing", "owner": "private" } });
+        let taken =
+            (watched.lock().unwrap()).subscribe(&tab, entry("browser/tab", private.clone()));
+        assert!(taken);
+        let mut shown = private.clone();
+        let mut seen = |_: &str| shown.clone();
+        // Another item of the session: the node says it changed, the read shows the same.
+        assert!(told(&watched, "browser/tab", &mut seen).is_empty());
+        assert!(told(&watched, "speaker/hall", &mut seen).is_empty());
+        shown = json!({ "now": { "state": "paused", "owner": "private" } });
+        let mut seen = |_: &str| shown.clone();
+        assert_eq!(told(&watched, "browser/tab", &mut seen).len(), 1);
+        assert!(told(&watched, "browser/tab", &mut seen).is_empty());
+    }
+
+    /// A change made while a client began to watch is told where the read it began with does not show it yet.
+    #[test]
+    fn a_change_after_the_first_read_is_told() {
+        let watched = Shared::default();
+        let tab = uri_of("browser/tab");
+        let first = json!({ "now": null });
+        assert!((watched.lock().unwrap()).subscribe(&tab, entry("browser/tab", first.clone())));
+        let mut seen = |_: &str| first.clone();
+        assert!(told(&watched, "browser/tab", &mut seen).is_empty());
+        let mut seen = |_: &str| json!({ "now": { "state": "playing" } });
+        assert_eq!(told(&watched, "browser/tab", &mut seen).len(), 1);
     }
 
     #[test]
     fn subscriptions_are_bounded() {
         let mut watched = Watched::default();
+        let at = |n: &str| entry(&format!("out/{n}"), Value::Null);
         for n in 0..AT_MOST {
-            assert!(watched.subscribe(&uri_of(&format!("out/{n}")), format!("out/{n}")));
+            assert!(watched.subscribe(&uri_of(&format!("out/{n}")), at(&n.to_string())));
         }
-        assert!(!watched.subscribe(&uri_of("out/more"), "out/more".into()));
+        assert!(!watched.subscribe(&uri_of("out/more"), at("more")));
         // One watched already is watched again.
-        assert!(watched.subscribe(&uri_of("out/0"), "out/0".into()));
-    }
-
-    #[test]
-    fn the_first_state_of_an_output_is_no_change() {
-        let mut played = Played::default();
-        assert!(!played.changed("browser/tab", json!({ "now": null })));
-        assert!(!played.changed("browser/tab", json!({ "now": null })));
-        assert!(played.changed("browser/tab", json!({ "now": { "state": "playing" } })));
-        played.keep_only(&BTreeSet::new());
-        assert!(!played.changed("browser/tab", json!({ "now": null })));
+        assert!(watched.subscribe(&uri_of("out/0"), at("0")));
     }
 }

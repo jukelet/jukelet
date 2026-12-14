@@ -667,22 +667,43 @@ impl Server {
         }
     }
 
-    /// Whether the resource `uri` may be watched, and the output it is of: it is the resource of what an output plays
-    /// ([`subscriptions::output_of`]), whose query is offered, and the node answers that query for the output now, as
-    /// a read of it would be answered. Nothing of the answer is given; a node that refuses says why.
-    fn watchable(&mut self, uri: &str) -> Result<String, Unwatched> {
+    /// Whether the resource `uri` may be watched, the output it is of, and what a read of it shows now: it is the
+    /// resource of what an output plays ([`subscriptions::output_of`]), whose query is offered, and the node answers
+    /// that query for the output now, as a read of it would be answered. Nothing of the answer is given to the
+    /// client; it is what a later change is told against. A node that refuses says why.
+    fn watchable(&mut self, uri: &str) -> Result<subscriptions::Entry, Unwatched> {
         let output = subscriptions::output_of(uri).ok_or(Unwatched::NotFound)?;
         let offered = self.offered().map_err(Unwatched::Unlisted)?;
         if !(offered.iter()).any(|tool| tool.operation == "playback.now-playing") {
             return Err(Unwatched::NotFound);
         }
+        let view = self.view(&output).map_err(Unwatched::Refused)?;
+        Ok(subscriptions::Entry { output, view })
+    }
+
+    /// What a read of what `output` plays shows the client: the answer of `playback.now-playing` under every guard
+    /// of a read ([`private`]), so that a session of a profile no station offers is its state alone.
+    fn view(&mut self, output: &str) -> Result<Value, Problem> {
         let mut fields = Map::new();
-        fields.insert("output".into(), Value::String(output.clone()));
-        let argument = catalogue::query_string(&fields)
-            .map_err(|said| Unwatched::Refused(Problem::from(said)))?;
-        (self.ask)(&Asked::Query("playback.now-playing".into(), argument))
-            .map_err(Unwatched::Refused)?;
-        Ok(output)
+        fields.insert("output".into(), Value::String(output.to_owned()));
+        let argument = catalogue::query_string(&fields).map_err(Problem::from)?;
+        let asked = Asked::Query("playback.now-playing".into(), argument);
+        match self.ask_guarded("playback.now-playing", &fields, &asked) {
+            Ok(answer) => Ok(answer),
+            Err(Guarded::Refused(problem)) => Err(problem),
+            Err(Guarded::Withheld(why)) => Err(Problem::from(why.to_owned())),
+        }
+    }
+
+    /// What a read of the watched resource `uri` shows now, as a transport compares it with what it showed when the
+    /// client was last told ([`subscriptions::Watched::changed`]): a change is told only where this differs, so a
+    /// client learns nothing from a notice that its read would not show. A refusal is shown by its words.
+    pub fn seen(&mut self, uri: &str) -> Value {
+        let Some(output) = subscriptions::output_of(uri) else {
+            return Value::Null;
+        };
+        self.view(&output)
+            .unwrap_or_else(|problem| json!({ "refused": problem_text(&problem) }))
     }
 
     /// `resources/subscribe` and `resources/unsubscribe` of the revisions with `initialize`: what an output plays is
@@ -712,13 +733,13 @@ impl Server {
             }
             return answered(id, era, Map::new());
         }
-        let output = match self.watchable(uri) {
-            Ok(output) => output,
+        let entry = match self.watchable(uri) {
+            Ok(entry) => entry,
             Err(unwatched) => return unwatched.failure(id, era, uri),
         };
         let taken = watched
             .lock()
-            .is_ok_and(|mut watched| watched.subscribe(uri, output));
+            .is_ok_and(|mut watched| watched.subscribe(uri, entry));
         if !taken {
             let message = format!(
                 "at most {} resources are watched at once; unsubscribe from one first",
@@ -761,8 +782,8 @@ impl Server {
         let mut resources = std::collections::BTreeMap::new();
         for uri in uris {
             match self.watchable(&uri) {
-                Ok(output) => {
-                    resources.insert(uri, output);
+                Ok(entry) => {
+                    resources.insert(uri, entry);
                 }
                 // A token the node does not say the operations of is refused the listen, as a list is.
                 Err(Unwatched::Unlisted(problem)) => return unlisted(id, &problem),
@@ -772,10 +793,11 @@ impl Server {
         let Some(watch) = &self.watch else {
             return failure(id, METHOD_NOT_FOUND, "nothing is watched here", None);
         };
+        let acknowledgement = subscriptions::acknowledged(id, resources.keys());
         if let Ok(mut watched) = watch.watched.lock() {
-            watched.listen(id, resources.clone());
+            watched.listen(id, resources);
         }
-        subscriptions::acknowledged(id, &resources)
+        acknowledgement
     }
 
     /// Asks the node as [`Self::ask_patiently`] does, and gives what an assistant may be told of the answer: a
@@ -2113,8 +2135,12 @@ mod tests {
         assert_eq!(early["result"], json!({}));
     }
 
-    /// A node over which what plays on the speaker may be read, and nothing else is there.
+    /// A node over which what plays on the speaker may be read, with the profiles its station offers, and nothing
+    /// else is there.
     fn playing_speaker(asked: &Asked) -> Result<Value, Problem> {
+        if let Some(answer) = offering(asked) {
+            return answer;
+        }
         match asked {
             Asked::Query(query, argument) if query == "playback.now-playing" => {
                 match argument.as_str() {
@@ -2154,8 +2180,12 @@ mod tests {
             .answer(&plain(2, "resources/subscribe", json!({ "uri": SPEAKER })))
             .unwrap();
         assert_eq!(subscribed["result"], json!({}), "{subscribed}");
+        // What the read showed when it was taken is no change; what plays after it is.
+        let mut unchanged = |uri: &str| server.seen(uri);
+        assert!(subscriptions::told(&watched, "speaker", &mut unchanged).is_empty());
+        let mut playing = |_: &str| json!({ "output": "speaker", "now": { "state": "playing" } });
         assert_eq!(
-            watched.lock().unwrap().changed("speaker"),
+            subscriptions::told(&watched, "speaker", &mut playing),
             [
                 json!({ "jsonrpc": "2.0", "method": subscriptions::UPDATED, "params": { "uri": SPEAKER } })
             ]
@@ -2245,6 +2275,47 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+    }
+
+    /// F-MCP-4, F-PRF-3: while the speaker plays a session of a profile no station offers, what is compared is what a
+    /// read shows, its state and `private`: another item, or its title, is not told, so a client cannot count or time
+    /// what the profile listens to; a pause is, as a read shows it.
+    #[test]
+    fn a_private_profile_s_next_item_is_not_told() {
+        let now = Rc::new(RefCell::new(
+            json!({ "state": "playing", "owner": "dad", "title": "First" }),
+        ));
+        let playing = now.clone();
+        let (server, _) = serving(move |asked| {
+            offering(asked).unwrap_or_else(|| match asked {
+                Asked::Query(name, _) if name == "playback.now-playing" => {
+                    Ok(json!({ "output": "speaker", "now": *playing.borrow() }))
+                }
+                _ => Ok(Value::Null),
+            })
+        });
+        let watched = subscriptions::Shared::default();
+        let mut server = server.watching(watched.clone(), false);
+        let listen = json!({ "notifications": { "resourceSubscriptions": [SPEAKER] } });
+        let acknowledged = server
+            .answer(&modern(1, "subscriptions/listen", listen))
+            .unwrap();
+        assert_eq!(
+            acknowledged["params"]["notifications"]["resourceSubscriptions"],
+            json!([SPEAKER])
+        );
+        *now.borrow_mut() = json!({ "state": "playing", "owner": "dad", "title": "Second" });
+        let mut seen = |uri: &str| server.seen(uri);
+        assert!(subscriptions::told(&watched, "speaker", &mut seen).is_empty());
+        *now.borrow_mut() = json!({ "state": "paused", "owner": "dad", "title": "Second" });
+        let told = subscriptions::told(&watched, "speaker", &mut seen);
+        assert_eq!(told.len(), 1);
+        assert!(!told[0].to_string().contains("dad"), "{told:?}");
+        // The family's session is read whole, so its next item is told.
+        *now.borrow_mut() = json!({ "state": "playing", "owner": "family", "title": "Third" });
+        assert_eq!(subscriptions::told(&watched, "speaker", &mut seen).len(), 1);
+        *now.borrow_mut() = json!({ "state": "playing", "owner": "family", "title": "Fourth" });
+        assert_eq!(subscriptions::told(&watched, "speaker", &mut seen).len(), 1);
     }
 
     /// A transport that sends nothing of its own accord says that nothing is watched, and takes no subscription.
