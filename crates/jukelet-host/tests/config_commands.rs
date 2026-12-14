@@ -957,3 +957,63 @@ fn a_tile_of_a_pack_is_changed_whole() {
         }))
     );
 }
+
+/// What a pack says and the household took away is not made anew under its key: the new would be merged with what the
+/// pack says. A key made from a label passes it over, and one given is refused.
+#[test]
+fn a_key_a_pack_has_is_not_given_to_something_new() {
+    let (mut node, _home) = start_with_pack("pack-keys");
+    let local = Caller::local();
+    node.tile_remove(
+        &local,
+        &RemoveTile {
+            screen: key("tales/stories"),
+            tile: key("wolf"),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let made = node
+        .tile_add(&local, &add("tales/stories", None, Some("Wolf")))
+        .unwrap();
+    assert_eq!(made.key, "wolf-2");
+    let mut given = add("tales/stories", None, Some("Wolf"));
+    given.tile = Some(key("wolf"));
+    assert_eq!(
+        node.tile_add(&local, &given).unwrap_err().reason.as_deref(),
+        Some("key-taken")
+    );
+
+    node.screen_remove(
+        &local,
+        &RemoveScreen {
+            screen: key("tales/more"),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let refused = node
+        .screen_create(
+            &local,
+            &CreateScreen {
+                screen: Some(key("tales/more")),
+                name: "More".into(),
+                template: None,
+                layout: None,
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("key-taken"),
+        "{}",
+        refused.message
+    );
+}

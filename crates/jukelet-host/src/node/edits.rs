@@ -165,8 +165,8 @@ impl Node {
         caller: &Caller,
         command: &CreateScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<CreateScreen>(caller, asked!(command), |written, _| {
-            commands::create_screen(written, command)
+        self.edit::<CreateScreen>(caller, asked!(command), |written, context| {
+            commands::create_screen(written, command, context)
         })
     }
 
