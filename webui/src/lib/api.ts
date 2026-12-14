@@ -33,6 +33,7 @@ export type SignInBegun = Schemas["SignInBegun"];
 export type SignInCompleted = Schemas["SignInCompleted"];
 export type SignInFinished = Schemas["SignInFinished"];
 export type CompleteSignIn = Schemas["CompleteSignIn"];
+export type Confirmation = Schemas["Confirmation"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {
@@ -250,3 +251,14 @@ export const setPassword = (name: string, password: string, current?: string): P
     "user.set-password",
     current === undefined ? { name, password } : { name, password, "current-password": current },
   );
+
+/**
+ * The calls of programs with a token that wait for a person to confirm them, and what became of those answered or
+ * expired: a signed-in user's own tokens', or every user's for one that may administer the node.
+ */
+export const confirmations = (): Promise<Confirmation[]> =>
+  query<Schemas["Confirmations"]>("confirmation.list").then((answer) => answer.confirmations);
+/** Approves a call that waits: the node makes it now, exactly as it was asked, and answers what became of it. */
+export const approve = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.approve", { id });
+/** Denies a call that waits: the node never makes it. */
+export const deny = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.deny", { id });

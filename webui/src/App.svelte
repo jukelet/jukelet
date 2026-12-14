@@ -2,10 +2,11 @@
   // The page of the node: whom the node takes the browser for decides what it shows. A node without users is set up
   // first; on the local network a person signs in; a signed-in person, or a browser of the node's own machine where
   // nobody needs to sign in, sees the jukebox, and an administrator also the accounts at music services and the people
-  // who sign in. What needs someone's attention on the node is shown above each view. A service's sign-in comes back
+  // who sign in. A signed-in person also sees what programs with a token ask a person to confirm. What needs someone's attention on the node is shown above each view. A service's sign-in comes back
   // to `/accounts/finish`, which completes it once an administrator is signed in: the address is kept until then.
   import { onMount } from "svelte";
   import Accounts from "./lib/Accounts.svelte";
+  import Confirmations from "./lib/Confirmations.svelte";
   import * as api from "./lib/api";
   import type { Session } from "./lib/api";
   import { answerAt } from "./lib/finish";
@@ -16,10 +17,10 @@
   import Setup from "./lib/Setup.svelte";
   import SignIn from "./lib/SignIn.svelte";
 
-  type View = "jukebox" | "accounts" | "people" | "password";
+  type View = "jukebox" | "confirm" | "accounts" | "people" | "password";
 
-  const viewOf = (hash: string): View =>
-    hash === "#accounts" || hash === "#people" || hash === "#password" ? (hash.slice(1) as View) : "jukebox";
+  const VIEWS = ["#confirm", "#accounts", "#people", "#password"];
+  const viewOf = (hash: string): View => (VIEWS.includes(hash) ? (hash.slice(1) as View) : "jukebox");
 
   let session: Session | undefined = $state();
   let problem: string | undefined = $state();
@@ -76,6 +77,8 @@
   const views = $derived(
     [
       { view: "jukebox", name: "Jukebox", shown: true },
+      // Only a person signed in answers what a program with a token asks for.
+      { view: "confirm", name: "To confirm", shown: session?.caller === "user" },
       { view: "accounts", name: "Accounts", shown: administrator },
       { view: "people", name: "People", shown: administrator },
       { view: "password", name: "Your password", shown: session?.caller === "user" && !administrator },
@@ -122,7 +125,9 @@
       <p class="muted small" role="alert">{problem}</p>
     {/if}
     <Health administers={administrator} />
-    {#if view === "accounts" && administrator}
+    {#if view === "confirm" && session.caller === "user"}
+      <Confirmations />
+    {:else if view === "accounts" && administrator}
       <Accounts {answer} />
     {:else if view === "people" && administrator}
       <People me={session.user ?? undefined} />

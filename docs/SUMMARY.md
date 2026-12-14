@@ -17,6 +17,7 @@
 - [Getting started]()
 - [Everyday use](use/everyday.md)
 - [When something needs attention](use/needs-attention.md)
+- [Confirm what an assistant asks](use/confirm.md)
 - [The panel]()
 - [When something does not work]()
 
