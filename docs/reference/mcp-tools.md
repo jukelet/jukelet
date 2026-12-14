@@ -21,6 +21,7 @@ token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` 
 | `config_schema` | reads | The JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults. | optional: `section` | any |
 | `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` | read + control |
 | `history_list` | reads | What a profile listened to, oldest first, a play to an entry. | `profile`; optional: `after`, `from`, `to` | read |
+| `history_status` | reads | What the node keeps of a profile's history and statistics: whether it records them now, the household's switches and periods, the oldest household date of the plays it still keeps and of their totals, and the first dates the household keeps as of the present date, before which the node erases what it holds at its next trim. | `profile` | read |
 | `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – | any |
 | `node_overview` | reads | The surfaces and outputs of the node, for a client that does not know their names yet. | – | any |
 | `playback_next` | changes | The next entry of the list what plays on an output came from, as the station's key of next does: for the session's owner, from where `core.resume` says, past the entries the output does not play. | `output` | control |
@@ -41,6 +42,8 @@ token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` 
 | `station_blocked` | reads | The interactions a station blocked: wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence. | `station`; optional: `after` | read |
 | `station_mode` | reads | The mode active on a station, if one is, and the modes of the configuration, which can be started there. | `station` | any |
 | `station_profile` | reads | Which profile is active on a station, and which can be chosen there. | `station` | any |
+| `statistics_listening` | reads | How long a profile listened on each household date of a period, and how many plays started on it, for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them and both in the period, at most 366 of them; `from` after `to` is refused. | `from`, `profile`, `to` | read |
+| `statistics_top` | reads | What a profile played most in a period: its items, the artists of those items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays or by the time heard (`by`, plays without it). | `from`, `profile`, `to`; optional: `by`, `limit` | read |
 | `surface_press` | changes | A key of a surface was pressed, by someone who sees its screen elsewhere. | `key`, `surface`; optional: `gesture` | control |
 | `surface_screen` | reads | What a surface shows now. | `surface` | any |
 | `tree_list` | reads | What a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them. | `tree`; optional: `cursor`, `limit`, `node`, `profile`, `station`, `via` | any |
@@ -61,6 +64,7 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/behaviour.explain{?behaviour,item,item-type,placement,profile,screen,station}`
 - `jukelet://queries/config.schema{?section}`
 - `jukelet://queries/history.list{?after,from,profile,to}`
+- `jukelet://queries/history.status{?profile}`
 - `jukelet://queries/playback.now-playing{?output}`
 - `jukelet://queries/profile.favourites{?profile}`
 - `jukelet://queries/rules.explain{?item,profile,station}`
@@ -71,6 +75,8 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/station.blocked{?after,station}`
 - `jukelet://queries/station.mode{?station}`
 - `jukelet://queries/station.profile{?station}`
+- `jukelet://queries/statistics.listening{?from,profile,to}`
+- `jukelet://queries/statistics.top{?by,from,limit,profile,to}`
 - `jukelet://queries/surface.screen{?surface}`
 - `jukelet://queries/tree.list{?cursor,limit,node,profile,station,tree,via}`
 

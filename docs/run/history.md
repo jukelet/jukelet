@@ -61,7 +61,13 @@ Every quarter of an hour, and as it stops, the node adds what was played to each
 many plays started and how long they were heard, in all and for each item, artist and series. A play counts to the day
 it started on, also when it ends after midnight. One with no end recorded counts no time, and one from before the node
 knew the time counts to no day. A day names at most 100 items, 100 artists and 100 series; what comes after them that
-day counts as *other*. Nothing shows the totals yet.
+day counts as *other*. The API reads the totals for the panel's statistics and for an assistant, a profile at a time
+and for whoever may see its history: `statistics.listening` gives how many plays started on each day of a period of up
+to 366 days and how long they were heard, and `statistics.top` the items, artists and series played most, with what the
+rows past its limit and the days' *other* counted. Neither counts the plays of the last quarter of an hour, which are
+not in the totals yet, nor what a profile played while its history was not kept; a period that begins before the totals
+the household keeps says where they begin, and no day after today is given. `history.status` says whether a profile's
+history and statistics are kept, for how long the household keeps them, and the oldest day it still has of each.
 
 The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice, and it erases
 no play before the play counts in them. A backup put back with `jukeletd restore` holds the totals of the plays it

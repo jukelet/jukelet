@@ -240,6 +240,7 @@ of its own.
 | `favourite.set` | control-profile |
 | `history.delete` | edit-rules |
 | `history.list` | view-profile |
+| `history.status` | view-profile |
 | `node.clear-state-replaced` | administer |
 | `node.compatibility` | signed-in |
 | `node.overview` | signed-in |
@@ -275,6 +276,8 @@ of its own.
 | `station.start-mode` | override-restrictions |
 | `station.stop-mode` | override-restrictions |
 | `station.switch-profile` | control-playback |
+| `statistics.listening` | view-profile |
+| `statistics.top` | view-profile |
 | `surface.press` | control-playback |
 | `surface.screen` | signed-in |
 | `token.list` | signed-in |

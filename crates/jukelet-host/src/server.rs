@@ -237,6 +237,18 @@ enum Call {
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     HistoryDelete(jukelet_api::history::Delete, Reply),
+    HistoryStatus(
+        jukelet_api::history::Status,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    StatisticsListening(
+        jukelet_api::history::Listening,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    StatisticsTop(
+        jukelet_api::history::Top,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -790,6 +802,15 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         }
         Call::HistoryDelete(delete, answer) => {
             drop(answer.send(node.history_delete(caller, &delete).map(json)))
+        }
+        Call::HistoryStatus(query, answer) => {
+            drop(answer.send(node.history_status(caller, &query).map(json)))
+        }
+        Call::StatisticsListening(query, answer) => {
+            drop(answer.send(node.statistics_listening(caller, &query).map(json)))
+        }
+        Call::StatisticsTop(query, answer) => {
+            drop(answer.send(node.statistics_top(caller, &query).map(json)))
         }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
         Call::NowPlaying(query, answer) => {
@@ -1504,6 +1525,25 @@ async fn query(
         },
         jukelet_api::history::List::NAME => match read::<jukelet_api::history::List>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::HistoryList(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::Status::NAME => match read::<jukelet_api::history::Status>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::HistoryStatus(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::Listening::NAME => {
+            match read::<jukelet_api::history::Listening>(&uri) {
+                Ok(query) => {
+                    answer(&api, caller, |reply| {
+                        Call::StatisticsListening(query, reply)
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+        }
+        jukelet_api::history::Top::NAME => match read::<jukelet_api::history::Top>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::StatisticsTop(query, reply)).await,
             Err(error) => Err(error),
         },
         Compatibility::NAME => match read::<Compatibility>(&uri) {

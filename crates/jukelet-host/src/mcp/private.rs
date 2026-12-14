@@ -124,6 +124,9 @@ pub const RULES: &[(&str, Rule)] = &[
         Rule::NamesNone("the program's schema of the configuration, the same in every household"),
     ),
     ("history.list", Rule::AboutProfile),
+    ("history.status", Rule::AboutProfile),
+    ("statistics.listening", Rule::AboutProfile),
+    ("statistics.top", Rule::AboutProfile),
     (
         "node.compatibility",
         Rule::NamesNone("outputs and the forms of items they play"),

@@ -964,6 +964,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/history.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `history.status`: what the node keeps of a profile's history and statistics (F-STAT-1, F-STAT-5, F-STAT-6): whether it records them now, the household's switches and periods, the oldest household date of the plays it still keeps and of their totals, and the first dates the household keeps as of the present date, before which the node erases what it holds at its next trim
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["history.status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/node.compatibility": {
         parameters: {
             query?: never;
@@ -1236,6 +1256,46 @@ export interface paths {
          * @description Who may call it: A signed-in caller of any role, a guest too.
          */
         get: operations["station.profile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/statistics.listening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `statistics.listening`: how long a profile listened on each household date of a period, and how many plays started on it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them and both in the period, at most 366 of them; `from` after `to` is refused
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["statistics.listening"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/statistics.top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays or by the time heard (`by`, plays without it)
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["statistics.top"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2261,6 +2321,36 @@ export interface components {
             /** Format: uint64 */
             "heard-ms": number;
         };
+        /** @description The first household dates the household keeps. */
+        HistoryKeepsFrom: {
+            detail: string;
+            today: string;
+            totals: string;
+        };
+        /** @description What the node keeps of a profile's history. */
+        HistoryKept: {
+            /** @description Whether the node records what the profile listens to now. */
+            history: components["schemas"]["HistoryRecording"];
+            /** @description The household's switches: history and statistics are kept for no profile while they are off. */
+            household: components["schemas"]["HistorySwitches"];
+            /**
+             * @description The first household dates of plays and of totals that the household keeps as of the present date; missing
+             *     while the node does not know that date.
+             */
+            "keeps-from"?: components["schemas"]["HistoryKeepsFrom"] | null;
+            /** @description The household date of the oldest play the history keeps; missing where it keeps none with a date. */
+            "oldest-play"?: string | null;
+            /** @description The oldest household date with totals; missing where there are none. */
+            "oldest-totals"?: string | null;
+            profile: string;
+            /**
+             * @description How long the household keeps plays (`detail`) and their totals (`totals`), as the configuration writes a
+             *     period: `90d`, `3y`, or `none` for plays kept only until the totals are made of them.
+             */
+            retention: components["schemas"]["HistoryRetention"];
+            /** @description Whether the node counts what the profile does now (presses, refused presses, locks and the counts of limits). */
+            statistics: components["schemas"]["StatisticsCounting"];
+        };
         /**
          * @description `history.list`: what a profile listened to, oldest first, a play to an entry. A play starts when its item was first
          *     heard and ends when it stopped, was replaced, the profile's history was switched off or the node shut down. Its
@@ -2338,6 +2428,25 @@ export interface components {
         };
         /** @description Whether the node records a profile's history (F-STAT-6). */
         HistoryRecording: "recorded" | "not-recorded";
+        /** @description The household's periods of retention. */
+        HistoryRetention: {
+            detail: string;
+            totals: string;
+        };
+        /**
+         * @description `history.status`: what the node keeps of a profile's history and statistics (F-STAT-1, F-STAT-5, F-STAT-6): whether
+         *     it records them now, the household's switches and periods, the oldest household date of the plays it still keeps
+         *     and of their totals, and the first dates the household keeps as of the present date, before which the node erases
+         *     what it holds at its next trim. Who may ask is as for `history.list`.
+         */
+        HistoryStatus: {
+            profile: string;
+        };
+        /** @description The household's switches of history and statistics. */
+        HistorySwitches: {
+            history: boolean;
+            statistics: boolean;
+        };
         /**
          * @description What a plugin instance is to the node.
          * @enum {string}
@@ -3463,6 +3572,147 @@ export interface components {
             station: string;
             /** @description Its attached surfaces that can be named in the API, in the order of their names. */
             surfaces: string[];
+        };
+        /** @description Plays and how long they were heard, in milliseconds, pauses and announcements left out. */
+        StatisticsCount: {
+            /** Format: uint64 */
+            "heard-ms": number;
+            /** Format: uint64 */
+            plays: number;
+        };
+        /** @description Whether the node counts a profile's statistics. */
+        StatisticsCounting: "counted" | "not-counted";
+        /** @description How many plays started on a household date and how long they were heard. */
+        StatisticsDay: {
+            date: string;
+            /** Format: uint64 */
+            "heard-ms": number;
+            /** Format: uint64 */
+            plays: number;
+        };
+        /** @description How long a profile listened, day by day. */
+        StatisticsListened: {
+            /** @description The sum of the days given. */
+            all: components["schemas"]["StatisticsCount"];
+            /**
+             * @description Each date of the period, oldest first, from the first one kept to the last one that is not after the present
+             *     date; a date with no plays counts none.
+             */
+            days: components["schemas"]["StatisticsDay"][];
+            /**
+             * @description The first date of the period whose totals the household still keeps, where the period begins before it: the
+             *     totals of the dates before it have been erased, or are erased at the node's next trim. Missing where the period
+             *     begins within what the household keeps, and where the node does not know the present date.
+             */
+            "kept-from"?: string | null;
+            profile: string;
+            /** @description Whether the node records the profile's history now, of which the totals are made. */
+            state: components["schemas"]["HistoryRecording"];
+            /**
+             * Format: uint64
+             * @description How many dates' totals the node could not read; they are missing from `days` and from `all`. Missing where it
+             *     read every one.
+             */
+            unreadable?: number | null;
+        };
+        /**
+         * @description `statistics.listening`: how long a profile listened on each household date of a period, and how many plays started
+         *     on it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them
+         *     and both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node
+         *     keeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long
+         *     period.
+         *
+         *     What it does not count: plays recorded since the node last added to the totals, which it does every quarter of an
+         *     hour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node
+         *     first read a clock, which have no date; and what the profile played while its history was not kept, as nothing is
+         *     recorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those
+         *     whose totals the household keeps (`kept-from`) are not given, nor the dates after the present one.
+         *
+         *     The totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:
+         *     a profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only
+         *     a caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a
+         *     profile the household does not have.
+         */
+        StatisticsListening: {
+            from: string;
+            profile: string;
+            to: string;
+        };
+        /**
+         * @description What a ranking puts first: the most plays, or the most time heard; the other, and then the key, decides a tie.
+         * @enum {string}
+         */
+        StatisticsRankBy: "plays" | "heard";
+        /** @description What a profile played most. */
+        StatisticsRanked: {
+            /** @description Every play of the period. */
+            all: components["schemas"]["StatisticsCount"];
+            artists: components["schemas"]["StatisticsRankedItems"];
+            items: components["schemas"]["StatisticsRankedItems"];
+            /** @description As in `statistics.listening`. */
+            "kept-from"?: string | null;
+            profile: string;
+            series: components["schemas"]["StatisticsRankedSeries"];
+            /** @description Whether the node records the profile's history now, of which the totals are made. */
+            state: components["schemas"]["HistoryRecording"];
+            /**
+             * Format: uint64
+             * @description As in `statistics.listening`.
+             */
+            unreadable?: number | null;
+        };
+        /** @description An item, or an artist, with its title where the node knows it now. */
+        StatisticsRankedItem: {
+            /** Format: uint64 */
+            "heard-ms": number;
+            item: string;
+            /** Format: uint64 */
+            plays: number;
+            title?: string | null;
+        };
+        /**
+         * @description The items, or the artists, played most: the rows ranked; `rest`, what the rows past the limit counted; and
+         *     `other`, what the days counted without naming it. The rows, `rest` and `other` together count every play of the
+         *     kind.
+         */
+        StatisticsRankedItems: {
+            other: components["schemas"]["StatisticsCount"];
+            rest: components["schemas"]["StatisticsCount"];
+            rows: components["schemas"]["StatisticsRankedItem"][];
+        };
+        /** @description A series, by its key, with its name where the configuration still has it. */
+        StatisticsRankedOneSeries: {
+            /** Format: uint64 */
+            "heard-ms": number;
+            name?: string | null;
+            /** Format: uint64 */
+            plays: number;
+            series: string;
+        };
+        /** @description The series played most, as [`RankedItems`]. */
+        StatisticsRankedSeries: {
+            other: components["schemas"]["StatisticsCount"];
+            rest: components["schemas"]["StatisticsCount"];
+            rows: components["schemas"]["StatisticsRankedOneSeries"][];
+        };
+        /**
+         * @description `statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those
+         *     items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays
+         *     or by the time heard (`by`, plays without it). The period, what is not counted and who may ask are as for
+         *     `statistics.listening`.
+         *
+         *     The totals of a day name at most a hundred items, a hundred artists and a hundred series; the plays of those the
+         *     day met after them count to the day's `other` of their kind, which no row holds. A row sums only the days that
+         *     named it, so on a day of much variety an item may count less than it was played. A play of an item without an
+         *     artist, or that is in no series, counts to no row and to no `other` of that kind.
+         */
+        StatisticsTop: {
+            by?: components["schemas"]["StatisticsRankBy"] | null;
+            from: string;
+            /** Format: uint32 */
+            limit?: number | null;
+            profile: string;
+            to: string;
         };
         /**
          * @description `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start.
@@ -6083,6 +6333,55 @@ export interface operations {
             };
         };
     };
+    "history.status": {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryKept"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "node.compatibility": {
         parameters: {
             query?: never;
@@ -6733,6 +7032,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Profiles"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "statistics.listening": {
+        parameters: {
+            query: {
+                from: string;
+                profile: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsListened"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "statistics.top": {
+        parameters: {
+            query: {
+                by?: components["schemas"]["StatisticsRankBy"] | null;
+                from: string;
+                limit?: number | null;
+                profile: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsRanked"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
