@@ -9,6 +9,11 @@
 //! The stream is opened once something is watched and closed once nothing is. It gives the state of each output when
 //! it is subscribed to, which is read like a change: a change made after the client began to watch and before the
 //! stream was open, or while a broken stream was opened again, is told late rather than not at all.
+//!
+//! The stations are read again on each change of a station's profiles, as a change of the configuration that adds a
+//! station may change those of another, and every [`STATIONS_AGAIN`] while something is watched, as no event of a
+//! station followed says that another was added; a station added is followed from then on, and the state the stream
+//! gives of it then is read like a change too.
 
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_host::mcp::subscriptions::{Shared, told};
@@ -25,6 +30,9 @@ const GLANCE: Duration = Duration::from_millis(200);
 
 /// How long the program waits for the node to open the stream, and before it tries again after it broke.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+/// How often the stations are read again while something is watched, for one added since.
+const STATIONS_AGAIN: Duration = Duration::from_secs(45);
 
 type Socket = tungstenite::WebSocket<TcpStream>;
 
@@ -59,6 +67,10 @@ pub fn follow(
 ) {
     let mut socket: Option<Socket> = None;
     let mut subscribed: BTreeSet<String> = BTreeSet::new();
+    // The stations followed, and when they were last read; none where they are to be read again.
+    let mut stations: Option<BTreeSet<String>> = None;
+    let mut followed: BTreeSet<String> = BTreeSet::new();
+    let mut looked = std::time::Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let outputs = watched
             .lock()
@@ -75,6 +87,7 @@ pub fn follow(
             None => match connect(node, bearer) {
                 Ok(opened) => {
                     subscribed.clear();
+                    stations = None;
                     socket.insert(opened)
                 }
                 Err(()) => {
@@ -83,15 +96,26 @@ pub fn follow(
                 }
             },
         };
-        if outputs != subscribed {
-            // The stations as they are when the stream is opened or what is watched changes.
-            let stations = (reader.stations().into_iter())
-                .filter_map(|station| station.parse().ok())
-                .map(|station| Topic::Station { station });
+        // The stations as they are when the stream is opened, when what is watched changes, after a change of a
+        // station's profiles, and every while.
+        let stale = looked.elapsed() >= STATIONS_AGAIN;
+        let now = match stations.take() {
+            Some(known) if outputs == subscribed && !stale => known,
+            _ => {
+                looked = std::time::Instant::now();
+                reader.stations().into_iter().collect()
+            }
+        };
+        stations = Some(now.clone());
+        if outputs != subscribed || now != followed {
             let topics: Vec<Topic> = (outputs.iter())
                 .filter_map(|output| output.parse().ok())
                 .map(|output| Topic::Playback { output })
-                .chain(stations)
+                .chain(
+                    (now.iter())
+                        .filter_map(|station| station.parse().ok())
+                        .map(|station| Topic::Station { station }),
+                )
                 .collect();
             let subscribe = Subscribe {
                 topics,
@@ -103,6 +127,7 @@ pub fn follow(
                 continue;
             }
             subscribed = outputs;
+            followed = now;
         }
         match open.read() {
             Ok(tungstenite::Message::Text(text)) => {
@@ -112,10 +137,14 @@ pub fn follow(
                 // What is watched may have changed since; the notices are of what is watched now.
                 let outputs: BTreeSet<String> = match message.event {
                     Event::PlaybackChanged { playing } => [playing.output.to_string()].into(),
-                    Event::ProfileChanged { .. } => watched
-                        .lock()
-                        .map(|watched| watched.outputs())
-                        .unwrap_or_default(),
+                    Event::ProfileChanged { .. } => {
+                        // A station may have been added with it.
+                        stations = None;
+                        watched
+                            .lock()
+                            .map(|watched| watched.outputs())
+                            .unwrap_or_default()
+                    }
                     _ => continue,
                 };
                 let mut seen = |uri: &str| reader.seen(uri);
