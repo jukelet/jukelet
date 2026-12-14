@@ -133,6 +133,27 @@ pub(super) fn too_large() -> Response {
     })
 }
 
+/// Whether a call is over: what came of it is known, so it may give way to a new call. A call that waits is not, nor one
+/// that was approved and is being made, whose answer is still to be kept.
+fn over(state: State) -> bool {
+    matches!(
+        state,
+        State::Done | State::Failed | State::Denied | State::Expired
+    )
+}
+
+/// Makes room for one more call in `kept`: what came of calls that are over gives way, the oldest first; calls that
+/// wait or are being made do not. Answers whether there is room.
+fn make_room(kept: &mut Vec<Kept>) -> bool {
+    while kept.len() >= KEPT_MOST {
+        match kept.iter().position(|call| over(call.state)) {
+            Some(oldest) => drop(kept.remove(oldest)),
+            None => return false,
+        }
+    }
+    true
+}
+
 /// Ends what waited too long, and forgets what came of a call kept long enough, as `now` says; answers what ended, for
 /// the audit trail.
 fn tidy(kept: &mut Vec<Kept>, now: Instant, unix: u64) -> Vec<(String, String)> {
@@ -144,8 +165,11 @@ fn tidy(kept: &mut Vec<Kept>, now: Instant, unix: u64) -> Vec<(String, String)> 
             ended.push((call.id.clone(), call.operation.clone()));
         }
     }
+    // A call being made is kept until what came of it is known, however long that takes.
     kept.retain(|call| {
-        (call.decided_at()).is_none_or(|decided| now.saturating_duration_since(decided) < KEPT)
+        !over(call.state)
+            || (call.decided_at())
+                .is_none_or(|decided| now.saturating_duration_since(decided) < KEPT)
     });
     ended
 }
@@ -238,22 +262,16 @@ pub(super) async fn hold(
                 reason: Some("too-many-pending".into()),
             });
         }
-        // What came of answered calls gives way to a new call, the oldest first; calls that wait do not.
-        while kept.len() >= KEPT_MOST {
-            match kept.iter().position(|call| call.state != State::Pending) {
-                Some(oldest) => drop(kept.remove(oldest)),
-                None => {
-                    return Err(Error {
-                        kind: ErrorKind::Conflict,
-                        message: format!(
-                            "{KEPT_MOST} calls wait for a person already: a person answers them first"
-                        ),
-                        reason: Some("too-many-pending".into()),
-                    });
-                }
-            }
+        match make_room(kept) {
+            true => Ok(()),
+            false => Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "{KEPT_MOST} calls wait for a person, or are being made, already: a person answers them first"
+                ),
+                reason: Some("too-many-pending".into()),
+            }),
         }
-        Ok(())
     };
     if let Err(full) = room(&mut api.confirmations.lock()) {
         return respond(&full);
@@ -556,6 +574,36 @@ mod tests {
         assert_eq!(kept.len(), 1);
         tidy(&mut kept, start + PENDING + KEPT, 2);
         assert!(kept.is_empty());
+    }
+
+    /// A call that was approved and is being made does not give way to a new one, nor is it forgotten while it is made,
+    /// so that what comes of it, as the secret of a token it makes, is kept; what came of a call that is over gives way.
+    #[test]
+    fn a_call_being_made_keeps_its_place() {
+        let start = Instant::now();
+        let mut kept: Vec<Kept> = (0..KEPT_MOST - 1)
+            .map(|n| call(&format!("w{n}"), State::Pending, start))
+            .collect();
+        let mut making = call("making", State::Approved, start);
+        making.decided = Some((start, 0));
+        kept.insert(0, making);
+        assert!(!make_room(&mut kept));
+        assert_eq!(kept.len(), KEPT_MOST);
+        assert!(kept.iter().any(|call| call.id == "making"));
+        tidy(
+            &mut kept,
+            start + PENDING.min(KEPT) - Duration::from_secs(1),
+            0,
+        );
+        tidy(&mut kept, start + KEPT + KEPT, 0);
+        assert!(kept.iter().any(|call| call.id == "making"));
+
+        let mut kept: Vec<Kept> = (0..KEPT_MOST - 1)
+            .map(|n| call(&format!("w{n}"), State::Pending, start))
+            .collect();
+        kept.insert(1, call("done", State::Done, start));
+        assert!(make_room(&mut kept));
+        assert!(!kept.iter().any(|call| call.id == "done"));
     }
 
     /// Only the token that asked is given what the call answered, and another token of its user does not see it.
