@@ -23,8 +23,11 @@ pub struct SettingsDocument {
     pub feeds: Vec<Feed>,
     /// How often a feed is read again: a whole number and `s`, `m` or `h`, as `30m` or `2h`, of at least five
     /// minutes.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = INTERVAL), extend("default" = "1h")))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "String", regex(pattern = INTERVAL), extend("default" = "1h"))
+    )]
     pub every: Option<String>,
 }
 

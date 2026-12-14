@@ -9,7 +9,7 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
-use serde::de::DeserializeOwned;
+use serde::de::{Deserialize, DeserializeOwned, Deserializer};
 use serde_json::{Map, Value};
 
 /// The settings of an instance as the configuration writes them, after the host filled in the secrets they name.
@@ -29,4 +29,13 @@ pub fn read<T: DeserializeOwned>(settings: &Settings) -> Result<T, String> {
             _ => format!("'{path}': {said}"),
         }
     })
+}
+
+/// Reads a setting that may be left out, as `#[serde(default, deserialize_with = "settings::present")]` on a field of
+/// type `Option<T>`: a setting written is read as `T`, so one written without a value, null as `directory:` is in
+/// YAML, is refused as a value of the wrong type, and not taken for one left out.
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }

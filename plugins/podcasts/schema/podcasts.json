@@ -11,10 +11,7 @@
         },
         "name": {
           "description": "The name the feed is shown under in place of the title it gives itself.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "url": {
           "description": "The address of the feed, `http` or `https`.",
@@ -36,10 +33,7 @@
       "default": "1h",
       "description": "How often a feed is read again: a whole number and `s`, `m` or `h`, as `30m` or `2h`, of at least five\nminutes.",
       "pattern": "^[0-9]+[smh]$",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "feeds": {
       "description": "The RSS feeds of the podcasts, each the item `feed/<key>`, whose children are its episodes, the newest first.",

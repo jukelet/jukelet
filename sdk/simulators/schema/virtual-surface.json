@@ -14,10 +14,7 @@
       "default": "deck",
       "description": "The device's name, a word of lower-case letters, digits and hyphens, so that two virtual surfaces of a node can\nbe told apart.",
       "pattern": "^[a-z0-9][a-z0-9-]*$",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "rows": {
       "description": "How many rows of keys the device has.",

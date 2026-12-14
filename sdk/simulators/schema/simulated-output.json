@@ -8,10 +8,7 @@
       "format": "uint16",
       "maximum": 1000,
       "minimum": 1,
-      "type": [
-        "integer",
-        "null"
-      ]
+      "type": "integer"
     }
   },
   "title": "Settings of the plugin `simulated-output`",

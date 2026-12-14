@@ -21,8 +21,8 @@ pub struct SettingsDocument {
     pub stations: Vec<Station>,
     /// Whether the stations of a radio-browser directory are offered: `true`, `false`, or the `https` address of a
     /// radio-browser server to read them from, without a query.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "DirectoryChoice", extend("default" = true)))]
     pub directory: Option<DirectoryChoice>,
 }
 

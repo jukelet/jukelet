@@ -22,8 +22,8 @@ pub struct SourceSettings {
     #[cfg_attr(feature = "schema", schemars(regex(pattern = "^[A-Za-z0-9]+$")))]
     pub client_id: String,
     /// The redirect address registered for the app, exactly as registered, where it is not the project's.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("default" = REDIRECT)))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("default" = REDIRECT)))]
     pub redirect: Option<String>,
     /// Whether the market of the household's accounts has audiobooks.
     #[serde(default)]

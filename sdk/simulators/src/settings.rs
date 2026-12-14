@@ -26,8 +26,8 @@ pub const MOST_KEYS: u8 = 16;
 pub struct SimulatedOutputSettings {
     /// How many times as fast as real time the position moves while the device plays, for tests that need progress.
     /// Without it the position stays where it started.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = FASTEST)))]
+    #[serde(default, deserialize_with = "settings::present")]
+    #[cfg_attr(feature = "schema", schemars(with = "u16", range(min = 1, max = FASTEST)))]
     pub speed: Option<u16>,
 }
 
@@ -63,10 +63,14 @@ pub struct VirtualSurfaceSettings {
     pub size: u16,
     /// The device's name, a word of lower-case letters, digits and hyphens, so that two virtual surfaces of a node can
     /// be told apart.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "settings::present")]
     #[cfg_attr(
         feature = "schema",
-        schemars(regex(pattern = "^[a-z0-9][a-z0-9-]*$"), extend("default" = "deck"))
+        schemars(
+            with = "String",
+            regex(pattern = "^[a-z0-9][a-z0-9-]*$"),
+            extend("default" = "deck")
+        )
     )]
     pub id: Option<String>,
 }

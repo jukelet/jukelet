@@ -98,7 +98,8 @@ impl Judge {
 /// Feeds settings to the plugin's reader `read`, the type it reads them into and the checks it makes of them, and to
 /// the schema `schema` it declares for them, and panics, as a test does, where the two disagree: each of `taken` is read
 /// and follows the schema, each of `refused` is refused by both. Of every settings taken, each setting misspelt, its
-/// name without its last letter, is refused by both, and so is a setting no plugin has, `colour`.
+/// name without its last letter, is refused by both, and so is each setting written as null and a setting no plugin
+/// has, `colour`. The settings taken name every optional setting at least once, so that each is written as null.
 ///
 /// What the plugin refuses of a value beyond its shape, as an address it cannot reach, the schema may take; such
 /// settings are in neither list.
@@ -120,6 +121,12 @@ pub fn check<T>(
         (judge.judge(settings))
             .unwrap_or_else(|error| panic!("the schema takes {settings}: {error}"));
     }
+    if let Some(Value::Object(properties)) = schema.get("properties") {
+        for name in properties.keys() {
+            let named = taken.iter().any(|settings| settings.get(name).is_some());
+            assert!(named, "a settings taken names '{name}'");
+        }
+    }
     let mut misspelt = Vec::new();
     for settings in taken {
         let map = map(settings);
@@ -133,6 +140,11 @@ pub fn check<T>(
             wrong.remove(name);
             wrong.insert(wrong_name, value.clone());
             misspelt.push(Value::Object(wrong));
+            // A setting written without a value, as `directory:` in YAML, is null: refused, not taken for one
+            // left out.
+            let mut empty = map.clone();
+            empty.insert(name.clone(), Value::Null);
+            misspelt.push(Value::Object(empty));
         }
         let mut wrong = map.clone();
         wrong.insert("colour".into(), json!("blue"));

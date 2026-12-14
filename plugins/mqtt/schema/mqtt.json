@@ -6,10 +6,7 @@
     "base": {
       "default": "jukelet",
       "description": "The topic every topic of the node's state and commands begins with, also the node's client identifier at the\nbroker: two nodes on one broker need two. Levels of ASCII letters, digits, `-` and `_`, separated by `/`.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "broker": {
       "description": "The broker, as `mqtt://<host>` or `mqtt://<host>:<port>` (1883 without a port): a host name, an IPv4 address,\nor an IPv6 address in brackets. MQTT over TLS is not supported yet.",
@@ -19,10 +16,7 @@
     "discovery": {
       "default": "homeassistant",
       "description": "The prefix of Home Assistant's discovery, as Home Assistant is set up to read it.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "password": {
       "anyOf": [
@@ -48,10 +42,7 @@
     },
     "user": {
       "description": "The user the node signs in to the broker as; none for a broker that lets anyone in.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     }
   },
   "required": [

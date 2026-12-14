@@ -42,14 +42,7 @@
   "description": "The settings of the radio source: stations named here, and the stations of a radio-browser directory.",
   "properties": {
     "directory": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Directory"
-        },
-        {
-          "type": "null"
-        }
-      ],
+      "$ref": "#/$defs/Directory",
       "default": true,
       "description": "Whether the stations of a radio-browser directory are offered: `true`, `false`, or the `https` address of a\nradio-browser server to read them from, without a query."
     },
