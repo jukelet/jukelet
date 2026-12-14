@@ -251,9 +251,10 @@ impl Operation for UpdateScreen {
     type Output = Edited;
 }
 
-/// `screen.remove`: take a screen out of the library, with its tiles. It is refused, with where, while anything
-/// still needs the screen: a profile's home or list of screens, or a tile that opens it; those are changed first. A
-/// screen that a pack or the defaults have is removed with the removal marker, so that it stays away.
+/// `screen.remove`: take a screen out of the library, with its tiles. The lists that attach it, a profile's `screens`
+/// and a mode's, give it up in the same step. It is refused (`screen-in-use`, which says what needs it) while it is a
+/// profile's home, a mode's only screen, opened by a tile of another screen or pressed by a rule; those are changed
+/// first. A screen that a pack or the defaults have is removed with the removal marker, so that it stays away.
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.

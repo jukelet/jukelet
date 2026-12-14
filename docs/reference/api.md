@@ -294,8 +294,10 @@ template and makes a screen without variants fixed is refused (`template-and-lay
 `screen.get` shows a tile that names such a profile, as its behaviours for one do, as `private` with its order alone,
 and each other tile with the profiles it names.
 `tile.hide-for` and `tile.show-for` change the profile's list of screens, which needs the permission to manage profiles;
-a `tile.remove` of a tile that a profile hides takes it out of the profile's list as part of its step, which needs no
-more than the removal. A `cell` is a key of a fixed layout's variant, its grid written as `8x4`; on a screen laid out
+`tile.hide-for` for a profile without one is refused (`screens-list-needed`). A `tile.remove` of a tile that a profile
+hides takes it out of the profile's list as part of its step, which needs no more than the removal, and so does a
+`screen.remove` of the profiles' and modes' lists of screens; a screen that is a profile's home, a mode's only screen,
+opened by another screen's tile or pressed by a rule is refused (`screen-in-use`). A `cell` is a key of a fixed layout's variant, its grid written as `8x4`; on a screen laid out
 automatically it is refused (`not-fixed`). With a token, `screen.remove` and `tile.remove` wait for a signed-in person
 to confirm them (`confirmation-pending`), and so does a command that makes a key do `profile.switch`, `mode.start`,
 `mode.stop` or `http.request`, or changes what such a key is given (as `tile.bind`, `tile.add` or `tile.update` may),
