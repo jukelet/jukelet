@@ -172,8 +172,10 @@ lines. A change is checked as a whole, as a person's change in the files is, and
 wrong is refused with the place and the reason, and changes nothing. The files keep their comments and the way they were
 written. Each change is one step of the history of the configuration under the token's name, and the assistant can take
 back its own last step, as "undo that". Its token needs `administration` for this, and a token's change of who sees a
-tile needs a person's confirmation; its changes need a node that reads its configuration from files. A change that would
-name a profile no station offers is made, and the assistant is told only that its answer is not given.
+tile needs a person's confirmation; its changes need a node that reads its configuration from files. A change whose words
+name a profile no station offers is refused before the node is asked; one that changes such a profile, as taking away
+a tile that it hides, is made, and the assistant is told only that its answer is not given. The lines of a change
+that name such a profile read `private`.
 
 The rest is not offered, whatever the token may: writing the configuration's documents directly, reading what it
 overrides, setting the node up, managing or listing users, reading the audit trail, signing accounts in, switching
