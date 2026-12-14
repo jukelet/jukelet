@@ -11,7 +11,7 @@
   import { t } from "./i18n.svelte";
   let { operations = [], onshown }: {
     operations?: string[];
-    onshown?: (value: Pick<Shown, "screen" | "columns"> | undefined) => void;
+    onshown?: (value: Pick<Shown, "screen" | "columns"> & {empty?:number} | undefined) => void;
   } = $props();
   let choices = $state<{name:string; output:string}[]>([]);
   let surface: string | undefined = $state();
@@ -76,6 +76,13 @@
 
   function press(key: number, gesture: api.Gesture): void {
     problem = undefined;
+    if (shown && shown.page === 0 && !shown.screen.startsWith("@") && shown.keys[key]?.text === ""
+        && keeps && operations.includes("config.get") && operations.includes("config.change")
+        && [3,5,8].includes(shown.columns)) {
+      onshown?.({screen:shown.screen,columns:shown.columns,empty:key});
+      window.location.hash = "screens";
+      return;
+    }
     if (surface) {
       api.press(surface, key, gesture).catch(say);
     }

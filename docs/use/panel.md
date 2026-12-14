@@ -8,16 +8,26 @@ device has two halves. Choose **Left** for columns 1 to 4 or **Right** for colum
 
 ## Arrange buttons
 
-On a node that keeps configuration files, open **Screens** and choose a screen. From the remote, **Customize**
-opens the current screen if it can be edited. For devices with three, five or eight columns, the editor starts
-at that width. **Preview columns** changes
-only the editor. Auto uses the number of buttons to choose a width. Select 8 for a Stream Deck XL.
-The editor shows the order of your buttons. The device may also show controls such as the current track.
+Open **Editor** on a node that keeps configuration files. **Customize** on the remote opens the current screen
+if you can edit it. Follow the buttons marked › to open child screens. Tap a name in the path to go back.
+**Find a screen** searches screen names and the names of their parents. To change a shortcut itself,
+choose **Edit shortcuts** before selecting the button.
 
-1. Select a button. Tap its new position number, use **Move earlier** or **Move later**, or drag it into place.
-   The buttons in between shift by one place.
-2. To rename it, type a label and leave the field.
-3. If search is available, choose a source, enter a title and select a result to add it.
+For devices with three, five or eight columns, the editor starts at the width of the remote.
+**Preview columns** changes the editor view. Auto uses the saved grid if there is just one supported
+layout, or estimates the width from the number of buttons.
+Choose 8 for a Stream Deck XL. The editor shows placements and template slots. A profile, paging or a dynamic
+screen can change what appears on the device.
+
+1. To fill a free position, tap **+**. You can also tap an empty key on the first page of a library screen
+   on the remote. A template can reserve a key even when it looks empty, for example **Back** at home.
+2. Select a source and search for a track. Tap the result to assign it. You can also enter a file path relative
+   to the music folder, a Spotify URI or an item identifier. To replace a track, select its button and choose
+   the new track. Its custom label and icon stay in place.
+3. To rename a button, type a label and leave the field.
+4. Tap a position number or drag a button. In an automatic layout, other buttons shift to make room.
+   Filling a specific empty position pins the button to that row and column for the chosen grid size.
+   In a pinned layout, moving onto another button swaps their positions.
 
 Changes apply immediately. **Undo** takes back your last edit in this visit to the editor.
 **Changes** lets an administrator review recent changes and revert a step for everyone.

@@ -57,5 +57,31 @@ test("the two halves of an XL keep the physical key numbers", async ({page}) => 
   await buttons.last().click();
   await expect.poll(() => pressed).toEqual([27,31]);
   await expect(buttons.first()).toHaveAccessibleName("Key 5");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("the remote and management share a frame and an empty key opens its own editor", async ({page}) => {
+  await page.setViewportSize({width:1440,height:850});
+  await page.route("**/queries/session.status",async route => {
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({response,json:{...session,operations:["config.get","config.change","node.devices"]}});
+  });
+  await page.route("**/queries/node.overview",async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),"keeps-changes":true}});
+  });
+  await page.route("**/queries/config.get",route => route.fulfill({json:{
+    configuration:{sources:{files:{plugin:"local-files"}},screens:{tunes:{placements:{}}}},origins:[],revision:"1",
+  }}));
+  await page.goto("/");
+  const main = page.locator("main");
+  const width = await main.evaluate(el => el.clientWidth);
+  await page.locator('a[href="#tools"]').click();
+  await expect(page.getByRole("heading",{name:"Manage"})).toBeVisible();
+  expect(await main.evaluate(el => el.clientWidth)).toBe(width);
+  await page.locator('a[href="#"]').click();
+  await page.getByRole("button",{name:"Empty key"}).first().click();
+  await expect(page.getByRole("heading",{name:"Add music to button 5"})).toBeVisible();
+  await expect(page.getByLabel("File path or item identifier")).toBeVisible();
 });

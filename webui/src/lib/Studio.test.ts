@@ -65,3 +65,70 @@ it("opens the selected device screen at its width even with just one placement",
   expect(await screen.findByText("Radio")).toBeTruthy();
   expect(screen.getByText("Right · 5–8")).toBeTruthy();
 });
+
+it("assigns an empty button in the selected row and column in one change",async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{home:{}},sources:{music:{plugin:"spotify"}}},revision:"a",origins:[],
+  });
+  const edit = vi.spyOn(api,"editScreen").mockResolvedValue();
+  render(Studio,{history:false,operations:["config.change"],preview:{screen:"home",columns:8,empty:17}});
+  await fireEvent.input(await screen.findByLabelText("Spotify URI"),{target:{value:"spotify:track:example"}});
+  await fireEvent.click(screen.getByText("Assign track"));
+  await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+  const edits = edit.mock.calls[0]![0];
+  expect(edits[0]).toMatchObject({set:{value:{item:{source:"music",uri:"spotify:track:example"}}}});
+  expect(edits[2]).toMatchObject({set:{path:["screens","home","layout","variants","8x4",expect.any(String)],value:[3,2]}});
+});
+
+it("replaces only the item of a pinned placement",async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{sources:{files:{plugin:"local-files"}},screens:{home:{
+      layout:{mode:"fixed",variants:{"3x2":{song:[2,2]}}},
+      placements:{song:{label:"Song",item:{source:"files",path:"Old.wav"}}}
+    }}},revision:"a",origins:[],
+  });
+  const edit = vi.spyOn(api,"editScreen").mockResolvedValue();
+  render(Studio,{history:false,operations:["config.change"]});
+  await fireEvent.click(await screen.findByText("Song"));
+  const field = screen.getByLabelText("File path or item identifier") as HTMLInputElement;
+  expect(field.value).toBe("Old.wav");
+  await fireEvent.input(field,{target:{value:"New.wav"}});
+  await fireEvent.click(screen.getByText("Replace track"));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith([{set:{
+    path:["screens","home","placements","song","item"],value:{source:"files",path:"New.wav"}
+  }}],expect.any(String)));
+});
+
+it("follows screen buttons, searches by the parent and lets the shortcut itself be edited",async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{
+      home:{name:"Start",placements:{link:{screen:"albums"}}},
+      albums:{name:"Albums",placements:{disc:{screen:"disc"}}},
+      disc:{name:"Disc one",placements:{loop:{screen:"home"}}},
+    }},revision:"a",origins:[],
+  });
+  const edit = vi.spyOn(api,"editScreen");
+  render(Studio,{history:false,operations:["config.change"]});
+  await fireEvent.click(await screen.findByText("Albums"));
+  await fireEvent.click(screen.getByText("Disc one"));
+  await fireEvent.click(screen.getByRole("button",{name:"Albums"}));
+  await fireEvent.click(screen.getByText("Edit shortcuts"));
+  await fireEvent.click(screen.getByText("Disc one"));
+  expect(screen.getByLabelText("Button label")).toBeTruthy();
+  await fireEvent.click(screen.getByText("Find a screen"));
+  await fireEvent.input(screen.getByRole("searchbox"),{target:{value:"albums disc"}});
+  expect(screen.getByText("Start › Albums")).toBeTruthy();
+  expect(edit).not.toHaveBeenCalled();
+});
+
+it("retains a sparse XL layout on a direct visit without a remote preview", async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{home:{
+      layout:{mode:"fixed",variants:{"8x4":{song:[3,2]}}},
+      placements:{song:{label:"Song"}}
+    }}},revision:"a",origins:[],
+  });
+  render(Studio,{history:false,operations:["config.change"]});
+  await fireEvent.click(await screen.findByText("Song"));
+  expect(screen.getByText("18").getAttribute("aria-pressed")).toBe("true");
+});

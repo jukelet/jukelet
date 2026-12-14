@@ -5,6 +5,7 @@
   // who sign in. A signed-in person also sees what programs with a token ask a person to confirm. What needs someone's attention on the node is shown above each view. A service's sign-in comes back
   // to `/accounts/finish`, which completes it once an administrator is signed in: the address is kept until then.
   import { onMount } from "svelte";
+  import NavIcon from "./lib/NavIcon.svelte";
   import Accounts from "./lib/Accounts.svelte";
   import Confirmations from "./lib/Confirmations.svelte";
   import * as api from "./lib/api";
@@ -37,7 +38,7 @@
   let problem: string | undefined = $state();
   // What a service sent back to `/accounts/finish`, until the page completes the sign-in with it.
   let answer = $state(answerAt(window.location));
-  let preview = $state<Pick<api.Shown, "screen" | "columns">>();
+  let preview = $state<Pick<api.Shown, "screen" | "columns"> & {empty?:number}>();
   let view: View = $state(answerAt(window.location) ? "accounts" : viewOf(window.location.hash));
 
   const administrator = $derived(
@@ -106,7 +107,7 @@
   );
 </script>
 
-<main class:wide={view === "jukebox" || view === "screens"}>
+<main>
   <header>
     <!-- Focusable from the page's code, as where the focus goes when what had it is gone. -->
     <h1 tabindex="-1">Jukelet</h1>
@@ -144,7 +145,7 @@
       <nav aria-label="Views">
         {#each views as each (each.view)}
           <a href={each.view === "jukebox" ? "#" : `#${each.view}`} aria-current={view === each.view ? "page" : undefined}>
-            {t(each.view)}
+            <NavIcon view={each.view} /> {t(each.view === "screens" ? "editor" : each.view)}
           </a>
         {/each}
       </nav>
@@ -178,12 +179,11 @@
 
 <style>
   main {
-    max-width: 48rem;
+    max-width: 82rem;
     margin: 0 auto;
     padding: 1.5rem 1.25rem;
   }
 
-  main.wide { max-width: 82rem; }
   header > div { display:flex; gap:.35rem; }
   header select { padding-inline:.5rem; font-size:.875rem; }
   header {
@@ -218,6 +218,10 @@
   }
 
   nav a {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:.45rem;
     text-decoration: none;
     padding:.75rem 1rem; font-weight:600; color:var(--text); font-size:.9rem; border-radius:.8rem;
 
@@ -234,6 +238,11 @@
     h1 { font-size:1.6rem; }
     nav { width:100%; }
     nav a { padding:.65rem .6rem; flex:auto; text-align:center; }
+  }
+  nav a[aria-current="page"] :global(svg) { color:var(--accent); }
+  @media(max-width:540px) {
+    nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+    nav a { flex-direction:column; gap:.2rem; font-size:.8rem; padding:.45rem .1rem; }
   }
   .who {
     display: flex;
