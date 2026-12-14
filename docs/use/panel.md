@@ -14,8 +14,9 @@ if you can edit it. Follow the buttons marked › to open child screens. Tap a n
 choose **Edit shortcuts** before selecting the button.
 
 For devices with three, five or eight columns, the editor starts at the width of the remote.
-**Preview columns** changes the editor view. Auto uses the saved grid if there is just one supported
-layout, or estimates the width from the number of buttons.
+**Preview columns** changes the editor view. Auto keeps the device grid when you open another screen. If you open the
+editor directly, it uses the first available surface. Without a device, Auto uses a single supported saved grid
+or estimates the width from the number of buttons.
 Choose 8 for a Stream Deck XL. The editor shows placements and template slots. A profile, paging or a dynamic
 screen can change what appears on the device.
 

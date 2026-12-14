@@ -85,3 +85,29 @@ test("the remote and management share a frame and an empty key opens its own edi
   await expect(page.getByRole("heading",{name:"Add music to button 5"})).toBeVisible();
   await expect(page.getByLabel("File path or item identifier")).toBeVisible();
 });
+
+test("a direct editor visit keeps the XL grid across screens with fewer tracks", async ({page}) => {
+  await page.route("**/queries/session.status",async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),operations:[
+      "config.get","config.change","node.overview","surface.screen",
+    ]}});
+  });
+  await page.route("**/queries/surface.screen?*",route => route.fulfill({json:{columns:8,rows:4}}));
+  await page.route("**/queries/config.get",route => route.fulfill({json:{
+    configuration:{screens:{
+      home:{name:"Start",placements:{songs:{screen:"songs"}}},
+      songs:{name:"Songs",placements:Object.fromEntries(Array.from({length:15},(_,i)=>["song-"+i,{order:i}]))},
+    }},origins:[],revision:"1",
+  }}));
+  await page.goto("/#screens");
+  const cells = page.locator(".deck > *");
+  await expect(cells).toHaveCount(32);
+  await page.getByRole("button",{name:"Songs",exact:true}).click();
+  await expect(page.locator(".trail strong")).toHaveText("Songs");
+  await expect(cells).toHaveCount(32);
+  await page.getByLabel("Preview columns").selectOption("5");
+  await expect(cells).toHaveCount(15);
+  await page.getByLabel("Preview columns").selectOption("0");
+  await expect(cells).toHaveCount(32);
+});

@@ -16,6 +16,7 @@
   import Halves from "./Halves.svelte";
   let right = $state(false);
   let columns = $state(0);
+  let deviceWidth = $state(0);
   let selected = $state("");
   import {map, previewGrid, screenPaths} from "./placement";
   let empty = $state(-1);
@@ -71,7 +72,7 @@
     if (saved.mode !== "fixed" || grids.length !== 1) return 0;
     return grids[0] === "8x4" ? 8 : grids[0] === "5x3" ? 5 : grids[0] === "3x2" ? 3 : 0;
   });
-  const width = $derived(columns || savedWidth || (keys.length > 15 ? 8 : keys.length > 6 ? 5 : 3));
+  const width = $derived(columns || deviceWidth || savedWidth || (keys.length > 15 ? 8 : keys.length > 6 ? 5 : 3));
   const rows = $derived(width === 8 ? 4 : width === 5 ? 3 : 2);
   const layout = $derived(previewGrid(config?.configuration ?? {},screen,width,rows,keys));
   const sources = $derived(map(config?.configuration.sources));
@@ -179,20 +180,32 @@
     if (!allowed(path) || !value.trim() || label(selected) === value) return;
     void refresh(() => api.editScreen([{set:{path,value:value.trim()}}],session));
   }
-  onMount(() => {
-    if (preview && !history) {
-      if (!preview.screen.startsWith("@")) screen = preview.screen;
-      if ([3,5,8].includes(preview.columns)) columns = preview.columns;
-    }
+  async function initialize() {
     const requested = preview;
-    void refresh().then(() => {
-      const index = requested?.empty;
-      if (requested?.screen === screen && index != null && layout.cells[index] === "" && !layout.reserved.has(index)) {
-        right = index%8 >= 4;
-        choose("",index);
+    if (!history) {
+      if (requested && !requested.screen.startsWith("@")) screen = requested.screen;
+      let size = requested?.columns;
+      // Direct links and reloads bypass the remote and its stream subscription.
+      if (!size && operations.includes("node.overview") && operations.includes("surface.screen")) {
+        try {
+          const node = await api.overview();
+          const surface = node["station-details"]?.find(s => s.surfaces.length)?.surfaces[0] ?? node.surfaces[0];
+          if (surface) size = (await api.screen(surface)).columns;
+        } catch {
+          // Offline devices can still be edited using the saved grid or a manual width.
+          size = undefined;
+        }
       }
-    });
-  });
+      if (size && [3,5,8].includes(size)) deviceWidth = size;
+    }
+    await refresh();
+    const index = requested?.empty;
+    if (requested?.screen === screen && index != null && layout.cells[index] === "" && !layout.reserved.has(index)) {
+      right = index%8 >= 4;
+      choose("",index);
+    }
+  }
+  onMount(() => { void initialize(); });
 </script>
 
 <h2>{t(history ? "history" : "editor")}</h2>
@@ -251,7 +264,7 @@
     {/if}
     <label>{t("columns")}
       <select bind:value={columns} onchange={() => {if (empty >= 0) choose(); right = false;}}>
-        <option value={0}>Auto</option>
+        <option value={0}>Auto · {width} × {rows}</option>
         {#each [3,5,8] as count}<option value={count}>{count}</option>{/each}
       </select>
     </label>
