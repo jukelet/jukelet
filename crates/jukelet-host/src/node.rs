@@ -337,6 +337,11 @@ pub trait Configuration {
     ) -> Result<(), jukelet_api::error::Error>;
     /// Deletes every step of the history; a node that keeps it begins it again from the documents as they are.
     fn delete_history(&mut self, node: &Node) -> Result<(), jukelet_api::error::Error>;
+    /// The folder of the household's documents, within which the name of a document is judged for whether it names a
+    /// profile, without the folder's own path; nothing where it is not known, and then only a document's file name is.
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// Who made a step of the history of the configuration, and how (ADR 0044).

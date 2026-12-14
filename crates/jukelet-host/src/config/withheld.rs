@@ -278,23 +278,41 @@ pub fn leave_out(
 }
 
 /// Leaves out of `origins` those that `gone` says are of what is left out, and says no document's name where it could
-/// name a profile the caller may not be told of: where the document's path has the key of one of `untold` as a part of
+/// name a profile the caller may not be told of: where the document's name has the key of one of `untold` as a part of
 /// its own ([`names`]), as `dad.yaml` and `profiles/dad/` have, and where the value is withheld (`withheld`, a path
-/// within an entry).
+/// within an entry). A document's name is its path within `folder`, the folder of the household's documents, without
+/// its extension; of a document elsewhere, as a pack's, or where the folder is not known, its file name without the
+/// extension. The folders the documents lie in, as `/home/<someone>/` or `/etc/jukelet/`, are the machine's, and a
+/// key that is a word of them, as `home`, would otherwise withhold every document and so tell that it is a key.
 pub fn withhold_documents(
     origins: &mut Vec<jukelet_api::config::Origin>,
     gone: &dyn Fn(&[String]) -> bool,
     untold: &BTreeSet<String>,
     withheld: &[Vec<String>],
+    folder: Option<&std::path::Path>,
 ) {
     origins.retain(|origin| !gone(&origin.path));
     for origin in origins.iter_mut() {
         let masked = (withheld.iter()).any(|path| path.len() > 1 && origin.path.starts_with(path));
-        let named = untold.iter().any(|key| names(&origin.document, key));
+        let name = document_name(&origin.document, folder);
+        let named = untold.iter().any(|key| names(&name, key));
         if masked || named {
             origin.document = WITHHELD_DOCUMENT.to_owned();
             origin.line = None;
             origin.column = None;
+        }
+    }
+}
+
+/// What of a document's path is judged for whether it names a profile ([`withhold_documents`]): its path within
+/// `folder`, or else its file name, without the extension either way.
+fn document_name(document: &str, folder: Option<&std::path::Path>) -> String {
+    let path = std::path::Path::new(document);
+    let within = folder.and_then(|folder| path.strip_prefix(folder).ok());
+    match within {
+        Some(within) => within.with_extension("").display().to_string(),
+        None => {
+            (path.file_stem()).map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
         }
     }
 }
@@ -778,6 +796,59 @@ mod tests {
         assert_eq!(rules, ["everyone", "family-quiet"]);
     }
 
+    /// A document's name is judged within the folder of the household's documents, not by the folders of the machine
+    /// it lies in: a hidden profile keyed `home` hides `home.yaml` and `profiles/home/…`, and not every document under
+    /// `/home/`; a document elsewhere, or where the folder is not known, is judged by its file name.
+    #[test]
+    fn a_document_is_named_within_the_folder_of_the_household() {
+        let origin = |document: &str| jukelet_api::config::Origin {
+            path: vec!["screens".into(), "stories".into()],
+            layer: "files".into(),
+            document: document.into(),
+            line: Some(3),
+            column: Some(1),
+        };
+        let written = [
+            "/home/made-up/jukelet/household.yaml",
+            "/home/made-up/jukelet/home.yaml",
+            "/home/made-up/jukelet/profiles/home/screens.yaml",
+            "/home/made-up/jukelet/yaml.yaml",
+            "/etc/jukelet/packs/home/stories.yaml",
+            "/etc/jukelet/packs/radio/home.yaml",
+        ];
+        let judged = |untold: &[&str], folder: Option<&str>| -> Vec<bool> {
+            let mut origins: Vec<_> = written.iter().map(|document| origin(document)).collect();
+            let untold: BTreeSet<String> = untold.iter().map(|key| (*key).to_owned()).collect();
+            withhold_documents(
+                &mut origins,
+                &|_| false,
+                &untold,
+                &[],
+                folder.map(std::path::Path::new),
+            );
+            (origins.iter())
+                .map(|origin| origin.document == WITHHELD_DOCUMENT)
+                .collect()
+        };
+        let folder = Some("/home/made-up/jukelet");
+        assert_eq!(
+            judged(&["home"], folder),
+            [false, true, true, false, false, true]
+        );
+        for key in ["etc", "made-up", "jukelet", "packs"] {
+            assert_eq!(judged(&[key], folder), [false; 6], "{key}");
+        }
+        assert_eq!(
+            judged(&["yaml"], folder),
+            [false, false, false, true, false, false]
+        );
+        // Without the folder, each document is judged by its file name.
+        assert_eq!(
+            judged(&["home"], None),
+            [false, true, false, false, false, true]
+        );
+    }
+
     /// A screen that a placement of an untold profile's own screen opens is that profile's too, however deep; one that
     /// a shared screen opens is not a told profile's for that, as the core hides such a placement where the profile
     /// does not see the screen, and the placement that opens it reads `private`.
@@ -874,7 +945,8 @@ mod tests {
             origin("/home/jana/jukelet/ana.yaml"),
         ];
         let untold: BTreeSet<String> = ["ana".to_owned()].into();
-        withhold_documents(&mut origins, &|_| false, &untold, &[]);
+        let folder = std::path::Path::new("/home/jana/jukelet");
+        withhold_documents(&mut origins, &|_| false, &untold, &[], Some(folder));
         let documents: Vec<&str> = origins
             .iter()
             .map(|origin| origin.document.as_str())

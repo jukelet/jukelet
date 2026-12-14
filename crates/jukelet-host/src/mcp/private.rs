@@ -490,7 +490,9 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     withheld::withhold_untold(document, &told, &mut withheld_paths);
     if answer.get("origins").is_some() {
         let mut origins = origins_of(answer);
-        withheld::withhold_documents(&mut origins, &gone, &untold_keys, &withheld_paths);
+        // The bridge does not know the folder of the household's documents, so it judges their file names; the node judged
+        // their paths within it already, asked for an assistant.
+        withheld::withhold_documents(&mut origins, &gone, &untold_keys, &withheld_paths, None);
         answer["origins"] = json!(origins);
     }
     if let Some(fields) = answer.as_object_mut() {

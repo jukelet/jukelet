@@ -650,6 +650,10 @@ impl Configuration for Changes {
         Ok(())
     }
 
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.editor.borrow().folder())
+    }
+
     fn delete_history(&mut self, node: &Node) -> Result<(), Refused> {
         let keep = node.config().configuration_history;
         self.editor.borrow_mut().delete_history(keep)?;
