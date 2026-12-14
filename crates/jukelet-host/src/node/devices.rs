@@ -16,7 +16,8 @@ use std::time::Duration;
 /// How long what a search found is answered before a call searches again.
 const SEARCH_AGAIN: Duration = Duration::from_secs(60);
 
-/// How long a search may run before the node stops waiting for it and says that it did not end.
+/// How long a search may run before the answer stops saying `searching` and says that it has not ended. No other
+/// search of the plugin begins until it ends, and what it finds then is taken.
 const SEARCH_AT_MOST: Duration = Duration::from_secs(30);
 
 /// What a search answers.
@@ -25,36 +26,33 @@ type Answer = Result<Vec<FoundDevice>, String>;
 /// What searched for the devices of a plugin the configuration has no instance of.
 #[derive(Default)]
 pub(super) struct Searched {
-    /// What the last search that ended found, or why it failed, and when it began, by the node's running time.
-    last: Option<(Answer, Duration)>,
-    /// The search under way, and when it began.
-    running: Option<(mpsc::Receiver<Answer>, Duration)>,
+    /// What the last search that ended found, or why it failed.
+    last: Option<Answer>,
+    /// When the last search began, by the node's running time.
+    began: Option<Duration>,
+    /// The answer of the search under way, which its thread sends as it ends.
+    running: Option<mpsc::Receiver<Answer>>,
 }
 
 impl Searched {
-    /// Takes what the search under way found, once it ended or ran too long.
-    fn take(&mut self, now: Duration) {
-        let Some((answer, began)) = &self.running else {
+    /// Takes what the search under way found, once it ended, however late.
+    fn take(&mut self) {
+        let Some(answer) = &self.running else {
             return;
         };
         let ended = match answer.try_recv() {
             Ok(found) => found,
-            Err(mpsc::TryRecvError::Empty) if now.saturating_sub(*began) < SEARCH_AT_MOST => return,
-            Err(mpsc::TryRecvError::Empty) => Err(format!(
-                "the search did not end within {} s",
-                SEARCH_AT_MOST.as_secs()
-            )),
+            Err(mpsc::TryRecvError::Empty) => return,
             // The thread ended without an answer: the search panicked.
             Err(mpsc::TryRecvError::Disconnected) => Err("the search failed".to_owned()),
         };
-        self.last = Some((ended, *began));
+        self.last = Some(ended);
         self.running = None;
     }
 
-    /// Begins a search unless one runs or what the last found is recent.
+    /// Begins a search unless one has not ended or the last began within [`SEARCH_AGAIN`].
     fn begin(&mut self, search: &super::DeviceSearch, now: Duration) {
-        let recent = (self.last.as_ref())
-            .is_some_and(|(_, began)| now.saturating_sub(*began) < SEARCH_AGAIN);
+        let recent = (self.began).is_some_and(|began| now.saturating_sub(began) < SEARCH_AGAIN);
         if self.running.is_some() || recent {
             return;
         }
@@ -63,16 +61,42 @@ impl Searched {
         let begun = std::thread::Builder::new()
             .name("device search".into())
             .spawn(move || drop(send.send(search())));
+        self.began = Some(now);
         match begun {
-            Ok(_) => self.running = Some((answer, now)),
-            Err(error) => self.last = Some((Err(format!("the search cannot begin: {error}")), now)),
+            Ok(_) => self.running = Some(answer),
+            Err(error) => self.last = Some(Err(format!("the search cannot begin: {error}"))),
+        }
+    }
+
+    /// Whether a search runs that has not run longer than [`SEARCH_AT_MOST`].
+    fn searching(&self, now: Duration) -> bool {
+        self.running.is_some() && !self.overdue(now)
+    }
+
+    /// Whether the search under way has run longer than [`SEARCH_AT_MOST`].
+    fn overdue(&self, now: Duration) -> bool {
+        self.running.is_some()
+            && (self.began).is_some_and(|began| now.saturating_sub(began) >= SEARCH_AT_MOST)
+    }
+
+    /// Why the search did not find what it was to, if it did not.
+    fn reason(&self, now: Duration) -> Option<String> {
+        if self.overdue(now) {
+            return Some(format!(
+                "the search did not end within {} s",
+                SEARCH_AT_MOST.as_secs()
+            ));
+        }
+        match &self.last {
+            Some(Err(reason)) => Some(reason.clone()),
+            _ => None,
         }
     }
 
     /// What the last search found, if it found something.
     fn found(&self) -> &[FoundDevice] {
         match &self.last {
-            Some((Ok(found), _)) => found,
+            Some(Ok(found)) => found,
             _ => &[],
         }
     }
@@ -215,14 +239,12 @@ impl Node {
                 }
                 Finding::Search(search) => {
                     let searched = self.searches.entry(key.clone()).or_default();
-                    searched.take(now);
+                    searched.take();
                     searched.begin(search, now);
-                    searched.take(now);
+                    searched.take();
                     listed.found_by = FoundBy::Search;
-                    listed.searching = searched.running.is_some();
-                    if let Some((Err(reason), _)) = &searched.last {
-                        listed.reason = Some(reason.clone());
-                    }
+                    listed.searching = searched.searching(now);
+                    listed.reason = searched.reason(now);
                     let mut found: Vec<&FoundDevice> = searched.found().iter().collect();
                     found.sort_by(|one, other| one.id.cmp(&other.id));
                     found.dedup_by(|one, other| one.id == other.id);

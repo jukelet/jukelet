@@ -490,3 +490,50 @@ fn a_plugin_that_cannot_be_searched_proposes_no_instance() {
         "an instance without its settings would be refused"
     );
 }
+
+#[test]
+fn a_search_that_has_not_ended_is_not_made_again_and_its_late_answer_is_taken() {
+    let plugins = Simulators::default();
+    plugins
+        .speakers
+        .lock()
+        .unwrap()
+        .push(("kitchen".into(), "Kitchen".into()));
+    let search = searched(&plugins);
+    search.released.store(false, Ordering::SeqCst);
+    let (mut node, _plugins) = start(HOUSEHOLD, plugins);
+    node.devices(&Caller::local()).unwrap();
+    node.advance(Duration::from_secs(30));
+    node.devices(&Caller::local()).unwrap();
+
+    node.advance(Duration::from_secs(60));
+    node.devices(&Caller::local()).unwrap();
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        search.runs.load(Ordering::SeqCst),
+        1,
+        "no search begins while one has not ended"
+    );
+
+    search.released.store(true, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(5);
+    let found = loop {
+        let seen = node.devices(&Caller::local()).unwrap().plugins;
+        let found = plugin(&seen, "found-output").clone();
+        if !found.devices.is_empty() || Instant::now() > until {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let ids: Vec<&str> = (found.devices.iter())
+        .map(|device| device.id.as_str())
+        .collect();
+    assert_eq!(
+        (ids, found.reason.as_deref()),
+        (vec!["kitchen"], None),
+        "what the late search found is listed"
+    );
+}
