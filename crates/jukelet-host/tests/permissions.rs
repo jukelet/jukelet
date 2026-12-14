@@ -1181,8 +1181,21 @@ fn a_browser_signs_in_and_out_and_its_session_is_its_cookie() {
         anti_forgery: session["anti-forgery"].as_str().unwrap().to_owned(),
     };
     let cookie = format!("Cookie: jukelet-session={}", bob.cookie);
-    let status = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "");
-    assert_eq!(status.json(), session);
+    let mut status = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "").json();
+    // It also names what the user may call, which signing in does not.
+    let operations = status
+        .as_object_mut()
+        .unwrap()
+        .remove("operations")
+        .unwrap();
+    assert!(
+        operations
+            .as_array()
+            .unwrap()
+            .contains(&json!("surface.press")),
+        "{operations}"
+    );
+    assert_eq!(status, session);
 
     // A command of the session needs its anti-forgery token and the node's own origin.
     let origin = format!("Origin: http://{at}");

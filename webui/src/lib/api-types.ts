@@ -2808,6 +2808,14 @@ export interface components {
             /** @description The session's anti-forgery token: every command of the session sends it in the header `jukelet-anti-forgery`. */
             "anti-forgery"?: string | null;
             caller: components["schemas"]["SessionCaller"];
+            /**
+             * @description The operations the caller may call, by name, in the order of their names, as far as their permission says
+             *     before a call is read: what the caller's grants give and, for a call made with a token, what a token may call
+             *     without a person's confirmation. One that names a profile, a station or a section of the configuration may
+             *     still be refused for what it names. Given by `session.status` alone, and not to a caller who has not signed
+             *     in.
+             */
+            operations?: string[] | null;
             /** @description The signed-in user's role. */
             role?: components["schemas"]["Role"] | null;
             /** @description Whether the node has no user yet: `setup.finish` makes the first, an administrator. */

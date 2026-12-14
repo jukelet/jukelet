@@ -11,6 +11,7 @@
 use crate::user::Role;
 use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
+use alloc::vec::Vec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +97,13 @@ pub struct Session {
     pub anti_forgery: Option<String>,
     /// Whether the node has no user yet: `setup.finish` makes the first, an administrator.
     pub setup_needed: bool,
+    /// The operations the caller may call, by name, in the order of their names, as far as their permission says
+    /// before a call is read: what the caller's grants give and, for a call made with a token, what a token may call
+    /// without a person's confirmation. One that names a profile, a station or a section of the configuration may
+    /// still be refused for what it names. Given by `session.status` alone, and not to a caller who has not signed
+    /// in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operations: Option<Vec<String>>,
 }
 
 /// Whom the node takes a caller for.

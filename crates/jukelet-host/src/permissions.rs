@@ -119,6 +119,16 @@ pub fn permit(
     }
 }
 
+/// The operations of the API that `caller` may call, by name, in the order of their names: each that [`permit`]
+/// lets it call, so as far as the operation's permission says before the call is read. `session.status` answers them,
+/// so that a program that calls with a token, as an assistant's bridge, offers only what the token may call.
+pub fn callable(caller: &Caller, setup_needed: Option<bool>) -> Vec<&'static str> {
+    (OPERATIONS.iter())
+        .filter(|(name, (_, permission))| permit(caller, name, *permission, setup_needed).is_ok())
+        .map(|(name, _)| *name)
+        .collect()
+}
+
 /// The refusal of what a person confirms first to a caller that calls with a token.
 fn confirmation_needed(what: &str) -> Error {
     not_permitted(

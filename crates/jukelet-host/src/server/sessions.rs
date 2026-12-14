@@ -9,6 +9,7 @@
 use super::access::{self, Access, Asked, Busy, Tried};
 use super::{Api, Ask, Call, UserCall, answer, ask, failure, respond};
 use crate::caller::Caller;
+use crate::permissions;
 use crate::users::{Refused, User, valid_name};
 use axum::body::Bytes;
 use axum::http::HeaderValue;
@@ -271,6 +272,7 @@ pub(super) async fn sign_out(api: &Api, asked: &Asked) -> Response {
                 role: None,
                 anti_forgery: None,
                 setup_needed,
+                operations: None,
             })
             .into_response(),
             &access::no_session_cookie(asked.secure),
@@ -285,6 +287,12 @@ pub(super) async fn status(api: &Api, caller: &Caller, asked: &Asked) -> Respons
         Ok(needed) => needed,
         Err(error) => return respond(&error),
     };
+    // Someone who has not signed in is told only that: what it may call, it may call before signing in.
+    let operations = (!caller.is_anonymous()).then(|| {
+        (permissions::callable(caller, Some(setup_needed)).into_iter())
+            .map(str::to_owned)
+            .collect()
+    });
     let session = match (&asked.user, &asked.token) {
         (Some(user), Some(token)) => signed_in(user, token, setup_needed),
         // A program that calls with a token is its user, and has no session to protect from forgery.
@@ -301,9 +309,14 @@ pub(super) async fn status(api: &Api, caller: &Caller, asked: &Asked) -> Respons
             role: None,
             anti_forgery: None,
             setup_needed,
+            operations: None,
         },
     };
-    Json(session).into_response()
+    Json(Session {
+        operations,
+        ..session
+    })
+    .into_response()
 }
 
 /// `setup.finish`, as the node answers it; a wrong code counts as a failed try of the sender, and the first
@@ -415,6 +428,7 @@ fn signed_in(user: &User, token: &str, setup_needed: bool) -> Session {
         role: Some(user.role.into()),
         anti_forgery: Some(crate::users::anti_forgery(token)),
         setup_needed,
+        operations: None,
     }
 }
 
