@@ -41,6 +41,10 @@ pub struct Editor {
     packs: Option<PathBuf>,
     /// The steps made since the node started while the history is not kept, oldest first.
     remembered: Vec<Entry>,
+    /// The key of the revisions this editor answers, random for each: a revision tells a client of the API whether
+    /// the documents changed, and is no digest of them that a guess at a value it is not shown could be checked
+    /// against.
+    revisions: [u8; 32],
 }
 
 /// A change made: the layers as they are now, for whoever watches the files, and what runs of them.
@@ -53,6 +57,7 @@ impl Editor {
             files: files.into(),
             packs: None,
             remembered: Vec::new(),
+            revisions: revision_key(),
         }
     }
 
@@ -620,13 +625,16 @@ impl Editor {
             configuration,
             origins,
             withheld: Vec::new(),
-            revision: revision((layers.documents.iter()).map(|document| {
-                (
-                    document.layer.name(),
-                    document.name.as_str(),
-                    document.text.as_str(),
-                )
-            })),
+            revision: revision(
+                &self.revisions,
+                (layers.documents.iter()).map(|document| {
+                    (
+                        document.layer.name(),
+                        document.name.as_str(),
+                        document.text.as_str(),
+                    )
+                }),
+            ),
             step,
         })
     }
@@ -697,21 +705,39 @@ fn values(path: Vec<String>, value: &Value, found: &mut Vec<Vec<String>>) {
     }
 }
 
-/// What the documents of every layer are, the household's, the packs' and the defaults': a digest of each one's layer,
-/// name and text, in the order of their layers and names, as 32 hexadecimal digits. Each part follows its length, so
-/// that no two sets of documents are digested alike.
-fn revision<'a>(documents: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
+/// A key for the revisions of an editor, from the system's random bytes.
+fn revision_key() -> [u8; 32] {
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).expect("the system gives random bytes");
+    key
+}
+
+/// What the documents of every layer are, the household's, the packs' and the defaults': an HMAC-SHA-256 under `key`
+/// of each one's layer, name and text, in the order of their layers and names, cut to 32 hexadecimal digits. Each part
+/// follows its length, so that no two sets of documents are digested alike. It changes with a document the caller is
+/// not shown too, and with the key, so a node's revisions are new after it starts again.
+fn revision<'a>(
+    key: &[u8; 32],
+    documents: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> String {
     use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
     let mut documents: Vec<_> = documents.into_iter().collect();
     documents.sort_unstable();
-    let mut digest = Sha256::new();
+    let mut padded = [0u8; BLOCK];
+    padded[..key.len()].copy_from_slice(key);
+    let mut inner = Sha256::new();
+    inner.update(padded.map(|byte| byte ^ 0x36));
     for (layer, name, text) in documents {
         for part in [layer, name, text] {
-            digest.update((part.len() as u64).to_le_bytes());
-            digest.update(part.as_bytes());
+            inner.update((part.len() as u64).to_le_bytes());
+            inner.update(part.as_bytes());
         }
     }
-    (digest.finalize().iter().take(16))
+    let mut outer = Sha256::new();
+    outer.update(padded.map(|byte| byte ^ 0x5c));
+    outer.update(inner.finalize());
+    (outer.finalize().iter().take(16))
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
@@ -762,30 +788,51 @@ fn utc(millis: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::revision;
+    use super::{revision, revision_key};
 
     /// The revision changes with a document of any layer: a pack put in place or a release's defaults too.
     #[test]
     fn the_revision_covers_every_layer() {
         let household = ("files", "/etc/jukelet/home.yaml", "schema: 1\n");
         let defaults = |text| ("defaults", "defaults.yaml", text);
-        let before = revision([household, defaults("schema: 1\n")]);
+        let key = revision_key();
+        let before = revision(&key, [household, defaults("schema: 1\n")]);
         assert_eq!(before.len(), 32);
-        assert_eq!(before, revision([defaults("schema: 1\n"), household]));
+        assert_eq!(before, revision(&key, [defaults("schema: 1\n"), household]));
         assert_ne!(
             before,
-            revision([household, defaults("schema: 1\nspeech: {}\n")])
+            revision(&key, [household, defaults("schema: 1\nspeech: {}\n")])
         );
         let pack = (
             "packs",
             "/var/lib/jukelet/packs/tales/screens.yaml",
             "schema: 1\n",
         );
-        assert_ne!(before, revision([household, defaults("schema: 1\n"), pack]));
+        assert_ne!(
+            before,
+            revision(&key, [household, defaults("schema: 1\n"), pack])
+        );
         // The same text in another layer is another set of documents.
         assert_ne!(
-            revision([("files", "a.yaml", "schema: 1\n")]),
-            revision([("packs", "a.yaml", "schema: 1\n")])
+            revision(&key, [("files", "a.yaml", "schema: 1\n")]),
+            revision(&key, [("packs", "a.yaml", "schema: 1\n")])
+        );
+    }
+
+    /// A revision is an HMAC under the editor's own key: no one who does not have the key can check a guess at a
+    /// document against it, and another editor's revisions of the same documents differ.
+    #[test]
+    fn the_revision_is_keyed() {
+        let documents = [("files", "home.yaml", "schema: 1\n")];
+        let key: [u8; 32] = core::array::from_fn(|index| index as u8);
+        // What Python's `hmac` module gives for the same key and the same parts, each after its length.
+        assert_eq!(
+            revision(&key, documents),
+            "98245a3e28d335b8e5f8c21a41b1ed08"
+        );
+        assert_ne!(
+            revision(&revision_key(), documents),
+            revision(&revision_key(), documents)
         );
     }
 }
