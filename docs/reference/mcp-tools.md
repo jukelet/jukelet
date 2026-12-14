@@ -24,6 +24,7 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 |---|---|---|---|---|---|
 | `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – | administration | – |
 | `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` | any | – |
+| `config_get` | reads | The configuration as the household's documents, the packs and the defaults say it now, merged, whole or one section, with where each value is written. | optional: `section` | administration | – |
 | `config_schema` | reads | The JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults. | optional: `section` | any | – |
 | `confirmation_list` | reads | The confirmations the caller may see, the oldest first. | optional: `id` | any | – |
 | `counters_reset` | changes | Sets a profile's count of a counter to 0 for today, as a user who allows one more does. | `counter`, `profile` | administration | destructive; a person confirms it first |
@@ -66,6 +67,7 @@ destructive changes what cannot be undone, and its annotation `destructiveHint` 
 A query that needs no field is also a resource:
 
 - `jukelet://queries/account.notices`
+- `jukelet://queries/config.get`
 - `jukelet://queries/config.schema`
 - `jukelet://queries/confirmation.list`
 - `jukelet://queries/node.compatibility`
@@ -73,9 +75,15 @@ A query that needs no field is also a resource:
 - `jukelet://queries/rules.explain`
 - `jukelet://queries/rules.log`
 
+Without a token, a part of a query's answer is a resource too; with one, the node shows the configuration's
+screens only, which a token may change without a person's confirmation:
+
+- `jukelet://queries/config.get?section=profiles`
+
 A query that takes fields is also a resource template, its fields after `?`:
 
 - `jukelet://queries/behaviour.explain{?behaviour,item,item-type,placement,profile,screen,station}`
+- `jukelet://queries/config.get{?section}`
 - `jukelet://queries/config.schema{?section}`
 - `jukelet://queries/confirmation.list{?id}`
 - `jukelet://queries/history.list{?after,from,profile,to}`
@@ -98,6 +106,14 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/surface.screen{?surface}`
 - `jukelet://queries/tree.list{?cursor,limit,node,profile,station,tree,via}`
 
+## Changes told
+
+What an output plays can be watched: `jukelet mcp` takes `resources/subscribe` and `subscriptions/listen`, the
+node's `/mcp` takes `subscriptions/listen` and answers it with an event stream. The resource watched is
+`jukelet://queries/playback.now-playing?output=<output>`; when what the output plays changes, the assistant is told
+`notifications/resources/updated` with that address alone, and reads it again. No other resource is watched, and
+no change of a list is told.
+
 ## Not offered
 
 An assistant that asks for one of these is told why, and the node is not asked.
@@ -110,7 +126,6 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
-| `config_get` | Its answer names the household's profiles, private ones among them for a caller that may see them, and an assistant is not told of those; the configuration is offered to an assistant with the resources the adapter on the network brings. |
 | `config_history` | Its steps hold values of the configuration as they are written, which can hold an address with a password. |
 | `config_history-delete` | A deletion of the history of the configuration cannot be undone, and a person confirms it outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |

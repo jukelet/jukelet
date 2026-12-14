@@ -663,7 +663,7 @@ fn main() -> ExitCode {
             &node,
             token.as_deref(),
             &mut std::io::stdin().lock(),
-            &mut std::io::stdout().lock(),
+            &mut std::io::stdout(),
         ),
         Err(problem) => {
             let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");

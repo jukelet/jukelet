@@ -9,10 +9,13 @@
 //! with a secret that is no token's, which the guard refuses and counts. An assistant on the node's machine without a
 //! token uses `jukelet mcp`.
 //!
-//! **What is served.** Each `POST` carries one JSON-RPC message. A request is answered with one JSON object, never with
-//! an event stream: each is answered whole, and nothing is sent of the server's own accord. A notification and a
-//! response of the client are taken with 202 and nothing else. `GET` and `DELETE` are answered 405, as revision
-//! 2026-07-28 asks: no stream is opened, and no session is made, kept or ended.
+//! **What is served.** Each `POST` carries one JSON-RPC message. A request is answered with one JSON object, as each
+//! is answered whole, but for `subscriptions/listen` of 2026-07-28: it is answered with an event stream that carries
+//! its acknowledgement and then a notice each time what an output it watches plays changes
+//! ([`crate::mcp::subscriptions`]), until the client closes it, or the node ends it once the token may no longer read.
+//! A notification and a response of the client are taken with 202 and nothing else. `GET` and `DELETE` are answered
+//! 405, as revision 2026-07-28 asks: no stream of `GET` is opened, so the revisions with `initialize`, whose notices
+//! went there, watch nothing here, and no session is made, kept or ended.
 //!
 //! **Revisions** ([`crate::mcp`]). A request of 2026-07-28 names its revision in `_meta`, and its headers
 //! `MCP-Protocol-Version`, `Mcp-Method` and, for a tool or a resource, `Mcp-Name` say the same; a header that is
@@ -24,19 +27,23 @@
 //! resource is the command or query of the API that `POST /api/v1/commands/{name}` or `GET /api/v1/queries/{name}`
 //! would be, with the same checks, the same answer and the same count in the audit trail.
 
-use super::{Api, Asked};
+use super::{Api, Asked, LookedAt};
 use crate::caller::Caller;
+use crate::mcp::subscriptions::{self, ACKNOWLEDGED};
 use crate::mcp::{
     Ask, Asked as Operation, HEADER_MISMATCH, INVALID_REQUEST, LEGACY, METHOD_NOT_FOUND, MODERN,
     PARSE_ERROR, PROTOCOL_VERSION, Problem, Server, UNSUPPORTED_PROTOCOL_VERSION, failure,
 };
 use axum::extract::{Extension, Path, State};
-use axum::http::header::{ACCEPT, ALLOW, CONTENT_TYPE, WWW_AUTHENTICATE};
+use axum::http::header::{ACCEPT, ALLOW, CACHE_CONTROL, CONTENT_TYPE, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use jukelet_api::VERSION;
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::stream::Event;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 /// The path of the endpoint.
 pub(super) const PATH: &str = "/mcp";
@@ -125,6 +132,13 @@ pub(super) async fn post(
         };
     };
     let method = method.as_str().unwrap_or_default().to_owned();
+    if method == "subscriptions/listen" && !accepts_events(headers.get(ACCEPT)) {
+        return refused(
+            StatusCode::NOT_ACCEPTABLE,
+            INVALID_REQUEST,
+            "a listen is answered with `text/event-stream`, which the request's `Accept` leaves out",
+        );
+    }
     let params = message.get("params").and_then(Value::as_object);
     let revision = params
         .and_then(|params| params.get("_meta"))
@@ -160,13 +174,17 @@ pub(super) async fn post(
         ..asked
     };
     let handle = tokio::runtime::Handle::current();
+    let watched = subscriptions::Shared::default();
+    let (listen_api, listen_caller, listen_asked) = (api.clone(), caller.clone(), asked.clone());
+    let kept = watched.clone();
     let served = tokio::task::spawn_blocking(move || {
         // The server asks the node as the API's routes do, on this blocking thread, while the server's own thread
         // drives what they wait for.
         let ask: Ask = Box::new(move |operation: &Operation| {
             handle.block_on(operate(&api, &caller, &asked, operation))
         });
-        let server = Server::with_token(ask);
+        // Only a listen of 2026-07-28 is watched: the revisions with `initialize` were told on the stream of `GET`.
+        let server = Server::with_token(ask).watching(kept, false);
         let mut server = match agreed {
             Some(version) => server.agreed(version),
             None => server,
@@ -175,6 +193,17 @@ pub(super) async fn post(
     })
     .await;
     match served {
+        Ok(Some(answer)) if answer["method"] == ACKNOWLEDGED => {
+            let id = answer["params"]["_meta"][subscriptions::SUBSCRIPTION_ID].clone();
+            listen(
+                listen_api,
+                listen_caller,
+                &listen_asked,
+                id,
+                watched,
+                answer,
+            )
+        }
         Ok(Some(answer)) => {
             let code = answer["error"]["code"].as_i64();
             let status = match code {
@@ -194,6 +223,111 @@ pub(super) async fn post(
             crate::mcp::INTERNAL_ERROR,
             "the request could not be answered",
         ),
+    }
+}
+
+/// How often a listen's stream says it is still open while nothing changes, as MCP asks of a long stream.
+const KEEP_ALIVE: Duration = Duration::from_secs(25);
+
+/// The answer to a listen whose `acknowledgement` the server made: an event stream with it first, then a notice of
+/// each change of what an output it watches plays, and a comment every [`KEEP_ALIVE`]. The node's changes are read
+/// as the API's stream reads them, and only that something changed is told, never what. The stream ends when the
+/// client closes it, as MCP's cancellation of a listen over HTTP is, and the node ends it with the listen's answer once
+/// the token it was opened with ends, is revoked or makes another caller, as the API's stream is closed then.
+fn listen(
+    api: Api,
+    caller: Caller,
+    asked: &Asked,
+    id: Value,
+    watched: subscriptions::Shared,
+    acknowledgement: Value,
+) -> Response {
+    let looked_at = LookedAt {
+        session: asked.token.clone(),
+        bearer: asked.bearer.as_deref().map(crate::users::Hashed::of),
+        moves: api.access.clock.moves(),
+    };
+    let (sender, receiver) = tokio::sync::mpsc::channel::<axum::body::Bytes>(16);
+    let _ = sender.try_send(event(&acknowledgement));
+    let mut changes = api.changes.subscribe();
+    tokio::spawn(async move {
+        let mut looked_at = looked_at;
+        let mut alive = tokio::time::interval(KEEP_ALIVE);
+        alive.tick().await;
+        let mut look = tokio::time::interval(super::SESSION_LOOKED_AT);
+        look.tick().await;
+        let mut moves = looked_at.moves.take();
+        let notices = |output: &str| {
+            watched
+                .lock()
+                .map(|watched| watched.changed(output))
+                .unwrap_or_default()
+        };
+        loop {
+            let told: Vec<Value> = tokio::select! {
+                () = sender.closed() => return,
+                _ = alive.tick() => {
+                    if sender.send(axum::body::Bytes::from_static(b":\n\n")).await.is_err() {
+                        return;
+                    }
+                    continue;
+                },
+                _ = look.tick() => match super::may_go_on(&api, &caller, &looked_at).await {
+                    true => continue,
+                    false => vec![subscriptions::ended(&id)],
+                },
+                () = super::moved(&mut moves) => match super::may_go_on(&api, &caller, &looked_at).await {
+                    true => continue,
+                    false => vec![subscriptions::ended(&id)],
+                },
+                change = changes.recv() => match change {
+                    Ok(message) => match &message.event {
+                        Event::PlaybackChanged { playing } => notices(&playing.output.to_string()),
+                        _ => continue,
+                    },
+                    // Changes were dropped while the stream fell behind: each output watched may have changed.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let outputs: BTreeSet<String> =
+                            watched.lock().map(|watched| watched.outputs()).unwrap_or_default();
+                        outputs.iter().flat_map(|output| notices(output)).collect()
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => vec![subscriptions::ended(&id)],
+                },
+            };
+            for message in &told {
+                if sender.send(event(message)).await.is_err() {
+                    return;
+                }
+            }
+            if told.iter().any(|message| message.get("result").is_some()) {
+                return;
+            }
+        }
+    });
+    let mut response = axum::body::Body::from_stream(Frames(receiver)).into_response();
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    response
+}
+
+/// A message as an event of the stream.
+fn event(message: &Value) -> axum::body::Bytes {
+    axum::body::Bytes::from(format!("event: message\ndata: {message}\n\n"))
+}
+
+/// The events of a listen's stream, as the task that follows the node sends them.
+struct Frames(tokio::sync::mpsc::Receiver<axum::body::Bytes>);
+
+impl futures_core::Stream for Frames {
+    type Item = Result<axum::body::Bytes, std::convert::Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(context).map(|frame| frame.map(Ok))
     }
 }
 
@@ -249,6 +383,20 @@ fn accepts_json(value: Option<&HeaderValue>) -> bool {
     value.split(',').any(|range| {
         let media = range.split(';').next().unwrap_or_default().trim();
         ["application/json", "application/*", "*/*"]
+            .iter()
+            .any(|taken| media.eq_ignore_ascii_case(taken))
+    })
+}
+
+/// Whether a client takes an event stream: it says so, or says nothing of what it takes.
+fn accepts_events(value: Option<&HeaderValue>) -> bool {
+    let Some(value) = value else { return true };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    value.split(',').any(|range| {
+        let media = range.split(';').next().unwrap_or_default().trim();
+        ["text/event-stream", "text/*", "*/*"]
             .iter()
             .any(|taken| media.eq_ignore_ascii_case(taken))
     })

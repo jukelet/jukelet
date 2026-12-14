@@ -67,9 +67,14 @@ fn signed_in(at: SocketAddr, name: &str) -> Vec<String> {
 
 /// The secret of a token that `person` makes signed in, with `scopes`.
 fn token(at: SocketAddr, person: &str, scopes: Value) -> String {
+    token_named(at, person, "assistant", scopes)
+}
+
+/// [`token`], named `name`: a user's tokens have names of their own.
+fn token_named(at: SocketAddr, person: &str, name: &str, scopes: Value) -> String {
     let session = signed_in(at, person);
     let headers: Vec<&str> = session.iter().map(String::as_str).collect();
-    let body = json!({ "name": "assistant", "scopes": scopes }).to_string();
+    let body = json!({ "name": name, "scopes": scopes }).to_string();
     let made = request(at, "POST", "/api/v1/commands/token.make", &headers, &body);
     assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
     made.json()["secret"].as_str().unwrap().to_owned()
@@ -803,4 +808,380 @@ fn no_going_on_brings_back_a_private_session_the_output_let_go_of_over_http() {
     assert!(said.contains("session of a private profile"), "{resumed}");
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(playing()["now"].is_null(), "nothing plays again");
+}
+
+/// The household's node as [`serve_document`] makes it, with its documents in a folder of its own, which the API
+/// reads and changes (ADR 0044), so that `config.get` answers.
+fn serve_files(name: &str, document: String) -> Server {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("mcp")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), document).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", jukelet_host::caller::Role::Guest, "made-up password")
+        .unwrap();
+    Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let layers = jukelet_host::config::Layers::read(&folder).map_err(said)?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&layers.config().map_err(said)?, &plugins, None)?;
+        node.use_users(users);
+        let mut editor = jukelet_host::config::editor::Editor::new(&folder);
+        editor.start(true).map_err(|error| vec![error.message])?;
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// The household with Dad's private profile, which a rule names, and a request whose header grants access.
+fn household_with_dad() -> String {
+    let mut document = HOUSEHOLD.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        1,
+    );
+    document.push_str(
+        r#"http-requests:
+  lights-off:
+    method: POST
+    url: "https://hub.example/api/webhook/lights?token=made-up-0123456789"
+    headers:
+      Authorization: "Bearer made-up-0123456789"
+rules:
+  quiet-evenings:
+    scope: { profile: dad }
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }
+"#,
+    );
+    document
+}
+
+fn resource_uris(listed: &Value) -> Vec<String> {
+    (listed["result"]["resources"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listed}"))
+        .iter())
+    .map(|resource| resource["uri"].as_str().unwrap().to_owned())
+    .collect()
+}
+
+/// F-MCP-4 over HTTP: the configuration is a resource for a token that may edit it, which the node shows the screens
+/// alone, as a token changes only those without a person's confirmation, and no part of Dad's private profile or of
+/// what grants access; the section of the profiles is not listed to a token, and the node refuses it. A token of `read`
+/// and a guest's token are not offered the configuration and are refused a read as of a resource not there. The schema
+/// is a resource for every token.
+#[test]
+fn the_configuration_is_a_resource_over_http() {
+    let server = serve_files("configuration", household_with_dad());
+    let at = server.address();
+    let administrator = token(at, "ada", json!(["read", "control", "administration"]));
+    let reader = token_named(at, "ada", "reader", json!(["read"]));
+    let guest = token(at, "bob", json!(["read", "control"]));
+
+    let listed = call(at, &administrator, modern(1, "resources/list", json!({}))).json();
+    let uris = resource_uris(&listed);
+    for uri in [
+        "jukelet://queries/config.get",
+        "jukelet://queries/config.schema",
+    ] {
+        assert!(uris.contains(&uri.to_owned()), "{uri}: {uris:?}");
+    }
+    assert!(
+        !uris.iter().any(|uri| uri.contains("section=profiles")),
+        "{uris:?}"
+    );
+    let read = |secret: &str, id: u64, uri: &str| {
+        call(
+            at,
+            secret,
+            modern(id, "resources/read", json!({ "uri": uri })),
+        )
+        .json()
+    };
+    let answer = read(&administrator, 2, "jukelet://queries/config.get");
+    let text = answer["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{answer}"));
+    assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+    assert!(!text.contains("made-up-0123456789"), "{text}");
+    let given: Value = serde_json::from_str(text).unwrap();
+    let sections: Vec<&String> = given["configuration"].as_object().unwrap().keys().collect();
+    assert_eq!(sections, ["screens"], "{text}");
+    let profiles = read(
+        &administrator,
+        3,
+        "jukelet://queries/config.get?section=profiles",
+    );
+    assert!(profiles["error"].is_object(), "{profiles}");
+    assert!(!profiles.to_string().contains("Dad"), "{profiles}");
+    let schema = read(&administrator, 4, "jukelet://queries/config.schema");
+    assert!(
+        schema["result"]["contents"][0]["text"].is_string(),
+        "{schema}"
+    );
+
+    for (secret, who) in [(&reader, "read"), (&guest, "guest")] {
+        let uris = resource_uris(&call(at, secret, modern(5, "resources/list", json!({}))).json());
+        assert!(
+            !uris.iter().any(|uri| uri.contains("config.get")),
+            "{who}: {uris:?}"
+        );
+        assert!(
+            uris.contains(&"jukelet://queries/config.schema".to_owned()),
+            "{who}: {uris:?}"
+        );
+        let refused = read(secret, 6, "jukelet://queries/config.get");
+        assert_eq!(refused["error"]["code"], -32602, "{who}: {refused}");
+        assert!(!refused.to_string().contains("Rodzina"), "{who}: {refused}");
+    }
+}
+
+/// The protocol as `jukelet mcp` serves it without a token, asking the node at `at` over HTTP as the machine's local
+/// caller, which the node shows everything.
+fn local_assistant(at: SocketAddr) -> jukelet_host::mcp::Server {
+    use jukelet_host::mcp::{Asked, Problem};
+    jukelet_host::mcp::Server::new(Box::new(move |asked: &Asked| {
+        let reply = match asked {
+            Asked::Query(name, argument) => request(
+                at,
+                "GET",
+                &format!("/api/v1/queries/{name}{argument}"),
+                &[],
+                "",
+            ),
+            Asked::Command(name, body) => request(
+                at,
+                "POST",
+                &format!("/api/v1/commands/{name}"),
+                &["Content-Type: application/json"],
+                &body.to_string(),
+            ),
+        };
+        let body: Value = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
+        match reply.status {
+            200 => Ok(body),
+            status => Err(Problem {
+                kind: body["kind"].as_str().map(str::to_owned),
+                reason: body["reason"].as_str().map(str::to_owned),
+                message: body["message"].as_str().map(str::to_owned),
+                said: format!("status {status}"),
+            }),
+        }
+    }))
+}
+
+/// F-MCP-4, F-PRF-3: to an assistant on the node's machine, which the node shows the whole configuration, the
+/// configuration and its section of profiles are given without Dad's private profile, which a rule names as
+/// `private`, and without what grants access.
+#[test]
+fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
+    let server = serve_files("configuration-local", household_with_dad());
+    let at = server.address();
+    let mut assistant = local_assistant(at);
+    let message = |id: u64, method: &str, params: Value| modern(id, method, params).to_string();
+    let listed = assistant
+        .answer(&message(1, "resources/list", json!({})))
+        .unwrap();
+    let uris = resource_uris(&listed);
+    assert!(
+        uris.contains(&"jukelet://queries/config.get?section=profiles".to_owned()),
+        "{uris:?}"
+    );
+    for (id, uri) in [
+        (2, "jukelet://queries/config.get"),
+        (3, "jukelet://queries/config.get?section=profiles"),
+    ] {
+        let answer = assistant
+            .answer(&message(id, "resources/read", json!({ "uri": uri })))
+            .unwrap();
+        let text = answer["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answer}"));
+        assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+        assert!(!text.contains("made-up-0123456789"), "{text}");
+        let given: Value = serde_json::from_str(text).unwrap();
+        let profiles: Vec<&String> = (given["configuration"]["profiles"].as_object().unwrap())
+            .keys()
+            .collect();
+        assert_eq!(profiles, ["family"], "{text}");
+        if id == 2 {
+            let configuration = &given["configuration"];
+            assert_eq!(
+                configuration["rules"]["quiet-evenings"]["scope"]["profile"],
+                "private"
+            );
+            assert_eq!(
+                configuration["http-requests"]["lights-off"]["headers"]["Authorization"],
+                "[secret]"
+            );
+            assert!(
+                (given["origins"].as_array().unwrap().iter())
+                    .all(|origin| origin["path"][1] != "dad"),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// `POST /mcp` of a listen, whose answer is an event stream that stays open: the connection, to be read as it comes.
+fn open_listen(at: SocketAddr, secret: &str, message: &Value) -> std::net::TcpStream {
+    use std::io::Write;
+    let body = message.to_string();
+    let mut text = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {at}\r\nContent-Type: application/json\r\n\
+         Accept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for header in mirrored(secret, message) {
+        text.push_str(&format!("{header}\r\n"));
+    }
+    let mut stream = std::net::TcpStream::connect(at).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+        .unwrap();
+    stream
+        .write_all(format!("{text}\r\n{body}").as_bytes())
+        .unwrap();
+    stream
+}
+
+/// What came on a listen's connection within `wait`: its head, once, and the messages of its events.
+fn events(stream: &mut std::net::TcpStream, wait: std::time::Duration) -> (String, Vec<Value>) {
+    use std::io::Read;
+    let until = std::time::Instant::now() + wait;
+    let mut read = Vec::new();
+    let mut piece = [0; 4096];
+    while std::time::Instant::now() < until {
+        match stream.read(&mut piece) {
+            Ok(0) => break,
+            Ok(count) => read.extend_from_slice(&piece[..count]),
+            Err(_) => {}
+        }
+    }
+    let text = String::from_utf8_lossy(&read).into_owned();
+    let messages = (text.lines())
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect();
+    (text, messages)
+}
+
+/// F-MCP-4 over HTTP: `subscriptions/listen` is answered with an event stream, its acknowledgement first, then a notice
+/// of each change of what the output plays, by the resource's address alone: Dad's private session too, which a read
+/// then gives as `private`. A listen without `text/event-stream` in `Accept` is refused, and so is
+/// `resources/subscribe` of the revisions with `initialize`, whose notices went to the stream of `GET`.
+#[test]
+fn what_plays_is_told_over_http_without_naming_a_private_profile() {
+    let server = serve_document(Box::leak(household_with_dad().into_boxed_str()));
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control"]));
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    let listen = modern(
+        1,
+        "subscriptions/listen",
+        json!({ "notifications": { "resourceSubscriptions": [tab, "jukelet://queries/node.overview"] } }),
+    );
+
+    // Without an event stream in what it takes, a listen is refused.
+    let mut headers = mirrored(&secret, &listen);
+    headers.push("Accept: application/json".into());
+    let mut all: Vec<&str> = vec!["Content-Type: application/json"];
+    all.extend(headers.iter().map(String::as_str));
+    let refused = request(at, "POST", "/mcp", &all, &listen.to_string());
+    assert_eq!(refused.status, 406);
+
+    let mut stream = open_listen(at, &secret, &listen);
+    let (head, messages) = events(&mut stream, std::time::Duration::from_secs(1));
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/event-stream"), "{head}");
+    assert!(head.contains("x-accel-buffering: no"), "{head}");
+    assert_eq!(
+        messages,
+        [json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/subscriptions/acknowledged",
+            "params": {
+                "_meta": { "io.modelcontextprotocol/subscriptionId": 1 },
+                "notifications": { "resourceSubscriptions": [tab] },
+            },
+        })]
+    );
+
+    let local = |name: &str, body: Value| {
+        let reply = request(
+            at,
+            "POST",
+            &format!("/api/v1/commands/{name}"),
+            &["Content-Type: application/json"],
+            &body.to_string(),
+        );
+        assert_eq!(
+            reply.status,
+            200,
+            "{name}: {}",
+            String::from_utf8_lossy(&reply.body)
+        );
+    };
+    let told = |stream: &mut std::net::TcpStream| {
+        let (_, messages) = events(stream, std::time::Duration::from_secs(2));
+        assert!(!messages.is_empty(), "a change is told");
+        for message in &messages {
+            assert_eq!(
+                *message,
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/resources/updated",
+                    "params": { "_meta": { "io.modelcontextprotocol/subscriptionId": 1 }, "uri": tab },
+                })
+            );
+        }
+    };
+    // The family plays the radio, and it stops.
+    local("surface.press", json!({ "surface": "deck", "key": 1 }));
+    told(&mut stream);
+    local("playback.stop", json!({ "output": "browser/tab" }));
+    told(&mut stream);
+    // Dad plays: told the same, and a read says `private`.
+    local(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "dad" }),
+    );
+    local("surface.press", json!({ "surface": "deck", "key": 1 }));
+    told(&mut stream);
+    let read = call(
+        at,
+        &secret,
+        modern(2, "resources/read", json!({ "uri": tab })),
+    )
+    .json();
+    let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+    let playing: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(playing["now"]["owner"], "private", "{text}");
+    drop(stream);
+
+    // The revisions with `initialize` subscribe to nothing over HTTP.
+    let opened = send(
+        at,
+        &[format!("Authorization: Bearer {secret}")],
+        &json!({ "jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "c", "version": "1" } } }),
+    )
+    .json();
+    assert_eq!(opened["result"]["capabilities"]["resources"], json!({}));
+    let subscribe = send(
+        at,
+        &[
+            format!("Authorization: Bearer {secret}"),
+            "MCP-Protocol-Version: 2025-11-25".into(),
+        ],
+        &json!({ "jsonrpc": "2.0", "id": 4, "method": "resources/subscribe", "params": { "uri": tab } }),
+    )
+    .json();
+    assert_eq!(subscribe["error"]["code"], -32601, "{subscribe}");
 }
