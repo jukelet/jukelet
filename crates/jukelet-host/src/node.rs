@@ -2241,6 +2241,13 @@ impl Node {
         self.pump();
     }
 
+    /// How many entries of sources' trees the node keeps where they are, their titles and pictures for: those its
+    /// surfaces listed. For tests only, with the feature `test-support`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn entries_known(&self) -> usize {
+        self.entries_at.len()
+    }
+
     /// Gives the core the answers of the HTTP requests that came.
     fn take_requests(&mut self) {
         while let Ok(answer) = self.requests.1.try_recv() {
