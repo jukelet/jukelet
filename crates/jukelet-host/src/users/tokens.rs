@@ -25,7 +25,7 @@ pub const TOKENS_PER_USER: usize = 32;
 
 /// The hash a token is kept under, SHA-256 of its secret, for what keeps asking about the token without keeping its
 /// secret.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Hashed(String);
 
 impl Hashed {

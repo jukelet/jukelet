@@ -1139,6 +1139,50 @@ fn open_listen(at: SocketAddr, secret: &str, message: &Value) -> std::net::TcpSt
     stream
 }
 
+/// A token keeps a few listens open at once, each a stream the node holds open and reads for: one more is refused
+/// with a JSON-RPC error whose data names the reason, and nothing is streamed for it; another token's listen is not
+/// counted with them.
+#[test]
+fn a_token_keeps_a_few_listens_open_over_http() {
+    let server = serve_document(Box::leak(household_with_dad().into_boxed_str()));
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    let listen = |id: u64| {
+        modern(
+            id,
+            "subscriptions/listen",
+            json!({ "notifications": { "resourceSubscriptions": [tab] } }),
+        )
+    };
+    let wait = std::time::Duration::from_millis(500);
+    let mut open = Vec::new();
+    for id in 1..=4 {
+        let mut stream = open_listen(at, &secret, &listen(id));
+        let (head, messages) = events(&mut stream, wait);
+        assert!(head.contains("content-type: text/event-stream"), "{head}");
+        assert_eq!(messages.len(), 1, "{head}");
+        open.push(stream);
+    }
+    let mut refused = open_listen(at, &secret, &listen(5));
+    let (head, _) = events(&mut refused, wait);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let body: Value = serde_json::from_str(head.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["id"], 5, "{body}");
+    assert_eq!(body["error"]["code"], -32001, "{body}");
+    assert_eq!(
+        body["error"]["data"]["reason"], "too-many-listens",
+        "{body}"
+    );
+    // Another token listens beside them.
+    let other = token_named(at, "ada", "another", json!(["read"]));
+    let mut stream = open_listen(at, &other, &listen(1));
+    let (head, _) = events(&mut stream, wait);
+    assert!(head.contains("content-type: text/event-stream"), "{head}");
+    drop(open);
+}
+
 /// What came on a listen's connection within `wait`: its head, once, and the messages of its events.
 fn events(stream: &mut std::net::TcpStream, wait: std::time::Duration) -> (String, Vec<Value>) {
     use std::io::Read;
