@@ -13,8 +13,10 @@ use super::{Author, Configuration};
 use crate::audit;
 use crate::caller::Caller;
 use crate::config::commands::{self, Compiled, Context, Layered, Written};
+use crate::config::withheld::profiles_named;
 use jukelet_api::Operation;
 use jukelet_api::behaviour::{ClearBehaviour, SetBehaviour};
+use jukelet_api::config::Edit;
 use jukelet_api::config::{Change, Edited, StepKind};
 use jukelet_api::error::Error;
 use jukelet_api::screen::{
@@ -25,6 +27,8 @@ use jukelet_api::tile::{
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::layout::{Grid, Position};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// What every command that changes the configuration one thing at a time takes besides what it changes.
 struct Asked<'a> {
@@ -52,6 +56,17 @@ impl Node {
         self.with_configuration(|configuration: &mut Box<dyn Configuration>, node| {
             configuration.written(node)
         })
+    }
+
+    /// The keys of the household's profiles, of those the documents have and those the node runs, and of them those
+    /// `caller` may not be told of, as `config.get` leaves them out.
+    fn profiles_for(
+        &self,
+        caller: &Caller,
+        merged: &Written,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let (_, profiles, hidden) = self.hidden_in(caller, merged);
+        (profiles, hidden)
     }
 
     /// Where the node knows an item to be at its source, and which keys of a screen's grids the slots of its template
@@ -92,12 +107,19 @@ impl Node {
         };
         let Compiled { key, edits } = compile(&written.merged, &context)?;
         crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
-        let answer = |made: bool, step: Option<String>, patch: String| Edited {
-            key: key.clone(),
-            made,
-            step,
-            edits: edits.clone(),
-            patch,
+        let (profiles, hidden) = self.profiles_for(caller, &written.merged);
+        let answer = |made: bool, step: Option<String>, patch: String| {
+            let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
+            let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
+            Edited {
+                key: key.clone(),
+                made,
+                step,
+                edits: edits.clone(),
+                patch,
+                patch_withheld,
+                profiles,
+            }
         };
         if asked.dry_run {
             let patch = match edits.is_empty() {
@@ -156,7 +178,11 @@ impl Node {
         query: &GetScreen,
     ) -> Result<ScreenDetails, Error> {
         crate::permissions::check::<GetScreen>(caller, None)?;
-        commands::screen_details(&self.written()?.merged, &query.screen.to_string())
+        let written = self.written()?;
+        let (_, hidden) = self.profiles_for(caller, &written.merged);
+        commands::screen_details(&written.merged, &query.screen.to_string(), &|profile| {
+            hidden.contains(profile)
+        })
     }
 
     /// `screen.create`.
@@ -269,4 +295,83 @@ impl Node {
             commands::clear_behaviour(written, &command.behaviour, &command.place())
         })
     }
+}
+
+/// The profiles a change names: those its edits' values name and those the household's documents name in what the
+/// edits change, as [`profiles_named`] reads them, with the whole tile an edit inside one reaches, so that a change of a
+/// tile's label that switches to a profile names that profile; the keys after `profiles` in the edits' paths; and,
+/// of the household's `profiles` and the `hidden` ones, those a line of the patch has as a word.
+fn named_by(
+    edits: &[Edit],
+    merged: &Written,
+    patch: &str,
+    profiles: &BTreeSet<String>,
+    hidden: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    for edit in edits {
+        let path = match edit {
+            Edit::Set { path, value } => {
+                profiles_named(value, &mut named);
+                path
+            }
+            Edit::Drop { path } => path,
+        };
+        if let Some(at) = path.iter().position(|key| key == "profiles")
+            && let Some(profile) = path.get(at + 1)
+        {
+            named.insert(profile.clone());
+        }
+        // What the edit changes, and the whole tile where it changes something of one.
+        let reach = match path.as_slice() {
+            [screens, _, placements, _, ..]
+                if screens == "screens" && placements == "placements" =>
+            {
+                4
+            }
+            _ => path.len(),
+        };
+        let mut at = merged.get(path.first().map_or("", String::as_str));
+        for key in path.iter().take(reach).skip(1) {
+            at = at.and_then(|value| value.get(key));
+        }
+        if let Some(value) = at {
+            match path.as_slice() {
+                [section, profile] if section == "profiles" => {
+                    named.insert(profile.clone());
+                }
+                _ => profiles_named(value, &mut named),
+            }
+        }
+    }
+    let lines = (patch.lines())
+        .filter(|line| !line.starts_with("+++") && !line.starts_with("---"))
+        .filter(|line| line.starts_with('+') || line.starts_with('-'));
+    for line in lines {
+        let words =
+            line[1..].split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
+        named.extend(
+            words
+                .filter(|word| profiles.contains(*word) || hidden.contains(*word))
+                .map(str::to_owned),
+        );
+    }
+    named
+}
+
+/// A patch as a caller is given it: withheld where the change names a profile `hidden` says the caller may not be
+/// told of ([`named_by`]), with the profiles of the household it names otherwise.
+fn shown_patch(
+    patch: String,
+    named: BTreeSet<String>,
+    profiles: &BTreeSet<String>,
+    hidden: &BTreeSet<String>,
+) -> (String, bool, Vec<String>) {
+    if named.iter().any(|profile| hidden.contains(profile)) {
+        return (String::new(), true, Vec::new());
+    }
+    let named = named
+        .into_iter()
+        .filter(|profile| profiles.contains(profile));
+    (patch, false, named.collect())
 }

@@ -1493,7 +1493,7 @@ impl Node {
     /// `caller` may not be told of, with those the documents make private: a profile is private where the node runs it
     /// so or the documents now make it so, as an edit not applied yet; and one a file no longer has may still be named
     /// by a rule there. Answers (made private by the documents, every profile, hidden ones).
-    fn hidden_in(
+    pub(super) fn hidden_in(
         &self,
         caller: &Caller,
         configuration: &serde_json::Map<String, serde_json::Value>,

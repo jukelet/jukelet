@@ -1017,3 +1017,77 @@ fn a_key_a_pack_has_is_not_given_to_something_new() {
         refused.message
     );
 }
+
+/// A tile that has behaviours of a private profile is not told of to a member who may not see the profile: `screen.get`
+/// shows it as `private`, with its order alone, and the patch of a change of it is withheld, made as it is. Whoever
+/// may see the profile is told of both.
+#[test]
+fn a_tile_of_a_private_profile_is_not_told_of() {
+    let written = WRITTEN
+        .replace(
+            "  leo:\n",
+            "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+        )
+        .replace(
+            "      zebra:",
+            "      dad:\n        order: 15\n        label: Dad\n        icon: { emoji: \"🧔\" }\n        item: { source: streaming, path: tune }\n        behaviours: { profiles: { dad: { core.next: group } } }\n      zebra:",
+        );
+    let folder = folder("private-tile");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let music = GetScreen {
+        screen: key("music"),
+    };
+
+    let shown = node.screen_get(&member, &music).unwrap();
+    let tile = serde_json::to_value(&shown.tiles[1]).unwrap();
+    assert_eq!(tile, json!({ "tile": "private", "order": 15 }));
+    let seen = node.screen_get(&Caller::local(), &music).unwrap();
+    assert_eq!(seen.tiles[1].tile.to_string(), "dad");
+    assert_eq!(seen.tiles[1].label.as_deref(), Some("Dad"));
+    assert_eq!(seen.tiles[1].profiles, ["dad"]);
+
+    let relabel = UpdateTile {
+        screen: key("music"),
+        tile: key("dad"),
+        content: None,
+        label: Some("Daddy".into()),
+        icon: None,
+        unset: Vec::new(),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    let answer = node.tile_update(&member, &relabel).unwrap();
+    assert_eq!((answer.patch.as_str(), answer.patch_withheld), ("", true));
+    assert!(answer.profiles.is_empty());
+    let answer = node.tile_update(&Caller::local(), &relabel).unwrap();
+    assert!(answer.patch.contains("Daddy"), "{}", answer.patch);
+    assert!(!answer.patch_withheld);
+    assert_eq!(answer.profiles, ["dad"]);
+    let made = node
+        .tile_update(
+            &member,
+            &UpdateTile {
+                dry_run: false,
+                ..relabel
+            },
+        )
+        .unwrap();
+    assert_eq!((made.patch.as_str(), made.patch_withheld), ("", true));
+    assert!(made.step.is_some());
+    assert!(home(&folder).contains("label: Daddy"));
+}

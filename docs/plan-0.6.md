@@ -1301,9 +1301,14 @@ flowchart LR
   edits name a profile that no station offers is not given, also when the change was made, and the assistant is told so
   and that `config_undo` takes it back. A tile of `screen_get` whose action names such a profile, as `profile.switch`
   does, reads `private` there. A command whose arguments name such a profile anywhere, a `profile` in an action's `with`
-  or a binding's steps, or a key of a map `profiles`, is not asked of the node; the lines of an answer's patch that name
-  one read `private` (the review). Taken as recommended, to be put to the owner. Reasons: S-05's "undo that" needs it; a
-  private profile is not named to an assistant (F-MCP-7).
+  or a binding's steps, or a key of a map `profiles`, is not asked of the node (the review). The node says which
+  profiles a change names (`profiles`: in its edits, in the whole tile an edit reaches, and as a word of a line of its
+  patch) and withholds the patch (`patch-withheld`) from any caller who may not be told of one of them, as `config.get`
+  leaves them out; `screen.get` shows a tile that names one as `private` with its order alone, and each other tile
+  with the profiles it names. MCP does the same for a profile no station offers, so the API and MCP agree; this
+  replaced masking the lines of a patch that name one, which left a tile's key and label (the second review). Taken as
+  recommended, to be put to the owner. Reasons: S-05's "undo that" needs it; a private profile is not named to an
+  assistant (F-MCP-7); a tile's key and label are often the profile's.
 - **D599**, **Served by name:** the API serves the commands and the two queries by their names through
   `Node::operate`, with the body as JSON, instead of a variant of the server's calls for each. C5's confirmation of
   every `*.remove` and of `tile.bind` of `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for C5,

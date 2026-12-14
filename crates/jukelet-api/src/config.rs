@@ -401,6 +401,14 @@ pub struct Edited {
     /// The edits of the household's documents the command is made of, as `config.change` takes them.
     pub edits: Vec<Edit>,
     /// The lines of the household's documents that the change makes and takes away, as a unified diff without the
-    /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes.
+    /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
+    /// where it is withheld.
     pub patch: String,
+    /// Whether the patch is withheld: its lines name a profile the caller may not be told of. The change is made all
+    /// the same, and `config.undo` takes it back.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub patch_withheld: bool,
+    /// The household's profiles that the patch's lines name, of those the caller may be told of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
 }

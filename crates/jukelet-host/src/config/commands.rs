@@ -7,6 +7,7 @@
 //! and written into the household's documents in place. This module only reads and answers edits; it neither reads
 //! files nor validates more than it needs to say what it would change.
 
+use crate::config::withheld::{PRIVATE, profiles_named};
 use jukelet_api::behaviour::BehaviourPlace;
 use jukelet_api::config::Edit;
 use jukelet_api::error::{Error, ErrorKind};
@@ -24,6 +25,7 @@ use jukelet_core::config::{NewPlacement, ORDER_STEP, new_order};
 use jukelet_domain::id::ItemId;
 use jukelet_domain::layout::{Grid, Position};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// The configuration as written, merged from its layers.
 pub type Written = Map<String, Value>;
@@ -1191,8 +1193,14 @@ fn content_of(placement: &Map<String, Value>) -> Option<TileContent> {
     Some(content)
 }
 
-/// `screen.get`: a screen of the library and its tiles as written, in the screen's order.
-pub fn screen_details(written: &Written, key: &str) -> Result<ScreenDetails, Error> {
+/// `screen.get`: a screen of the library and its tiles as written, in the screen's order. A tile that names a profile
+/// `hidden` says the caller may not be told of is shown as `private`, with its order and nothing else of it: its key,
+/// label and icon would be the profile's as often as not.
+pub fn screen_details(
+    written: &Written,
+    key: &str,
+    hidden: &dyn Fn(&str) -> bool,
+) -> Result<ScreenDetails, Error> {
     let found = screen(written, key)?;
     let variants = variants(found);
     let tiles = (ordered(found).into_iter())
@@ -1213,7 +1221,22 @@ pub fn screen_details(written: &Written, key: &str) -> Result<ScreenDetails, Err
                     })
                 })
                 .collect();
+            let mut named = BTreeSet::new();
+            profiles_named(&Value::Object(placement.clone()), &mut named);
+            if named.iter().any(|profile| hidden(profile)) {
+                return Some(TileDetails {
+                    tile: PRIVATE.parse().ok()?,
+                    order: tile.order,
+                    label: None,
+                    icon: None,
+                    content: None,
+                    bound: Vec::new(),
+                    cells: Vec::new(),
+                    profiles: Vec::new(),
+                });
+            }
             Some(TileDetails {
+                profiles: named.into_iter().collect(),
                 tile: tile.key.parse().ok()?,
                 order: tile.order,
                 label: placement

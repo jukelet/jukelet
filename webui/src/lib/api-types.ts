@@ -2725,9 +2725,17 @@ export interface components {
             made: boolean;
             /**
              * @description The lines of the household's documents that the change makes and takes away, as a unified diff without the
-             *     lines around them, with their paths relative to the configuration's folder; empty where nothing changes.
+             *     lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
+             *     where it is withheld.
              */
             patch: string;
+            /**
+             * @description Whether the patch is withheld: its lines name a profile the caller may not be told of. The change is made all
+             *     the same, and `config.undo` takes it back.
+             */
+            "patch-withheld"?: boolean;
+            /** @description The household's profiles that the patch's lines name, of those the caller may be told of. */
+            profiles?: string[];
             /**
              * @description The step of the configuration's history the change is, which `config.undo` takes back; nothing for a dry run
              *     and for a change that changed nothing.
@@ -4970,6 +4978,11 @@ export interface components {
              * @description Where it comes in the screen's order; lower is earlier, and tiles of one order come by their keys.
              */
             order: number;
+            /**
+             * @description The profiles it names, as a key that switches to one does, or its behaviours for one. A tile that names a
+             *     profile the caller may not be told of is shown as `private`, with nothing of what it is or does.
+             */
+            profiles?: string[];
             tile: string;
         };
         /**

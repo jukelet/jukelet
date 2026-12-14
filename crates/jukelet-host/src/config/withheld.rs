@@ -220,6 +220,35 @@ const NAMES_A_PROFILE: [&str; 5] = [
     "favourites-of",
 ];
 
+/// The profiles a value of the configuration names, at any depth, by the rules [`withhold`] reads them with: a text
+/// of a member of [`NAMES_A_PROFILE`], or of a list of one, and the keys of a map `profiles`, as a screen's or a
+/// tile's behaviours for a profile are written.
+pub fn profiles_named(value: &Value, named: &mut BTreeSet<String>) {
+    fn walk(value: &Value, member: Option<&str>, named: &mut BTreeSet<String>) {
+        let names = member.is_some_and(|member| NAMES_A_PROFILE.contains(&member));
+        match value {
+            Value::String(text) if names => {
+                named.insert(text.clone());
+            }
+            Value::Array(values) => {
+                for value in values {
+                    walk(value, member, named);
+                }
+            }
+            Value::Object(map) => {
+                if member == Some("profiles") {
+                    named.extend(map.keys().cloned());
+                }
+                for (key, value) in map {
+                    walk(value, Some(key), named);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(value, None, named);
+}
+
 /// Whether `path` leads to the free-form settings of a plugin's instance, or into them: the only maps whose members
 /// a plugin names, and where it may take a password as plain text.
 fn settings(path: &[String]) -> bool {
