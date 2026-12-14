@@ -930,6 +930,20 @@ impl Navigation {
         Some(format!("{:?} {:?}", shown.trail.at, page.cells.get(key)))
     }
 
+    /// What the key the surface shows at `key` is set up as: its placement or its slot of the template, with its label,
+    /// icon and what it does as the screen gives them, and never what it shows now, which a widget's key changes as
+    /// what it shows changes (what plays, the active profile). None for another cell, a surface not attached or a page
+    /// that is not there.
+    pub(crate) fn set_up_as(&self, surface: SurfaceId, key: usize) -> Option<String> {
+        let shown = self.surfaces.get(&surface)?;
+        let (screen, page) = resolve(&self.screens, &shown.trail.at, shown.grid)?;
+        match page.cells.get(key)? {
+            Cell::Entry(index) => Some(format!("{:?}", screen.placements().get(*index)?)),
+            Cell::Slot(index) => Some(format!("{:?}", screen.slots().get(*index)?)),
+            _ => None,
+        }
+    }
+
     /// The words of the key the surface shows at `key`, as it was last drawn: its label, which for an item is the item's
     /// title where the placement gives none (F-ACT-9). None for a key drawn without words, as an icon alone.
     pub(crate) fn tile_name(&self, surface: SurfaceId, key: usize) -> Option<&str> {
