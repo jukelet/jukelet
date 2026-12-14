@@ -136,8 +136,9 @@ pub struct Current {
     /// The paths of the values that differ from what is written, as said above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<Vec<String>>,
-    /// What the household's documents are now, as a digest of their paths and texts: it changes with every change of
-    /// them, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.
+    /// What the documents of every layer are now, as a digest of their names and texts: it changes with every change
+    /// of what `configuration` is merged from, a person's edit of a file, a pack put in place and a release's defaults
+    /// too, so a client that kept it knows whether what it shows is stale.
     pub revision: String,
     /// The step of `config.history` that left the documents as they are now; missing while the node keeps no
     /// history, and while a person's edit of a file is not yet a step of it.

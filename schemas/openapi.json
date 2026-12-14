@@ -1074,7 +1074,7 @@
             "type": "array"
           },
           "revision": {
-            "description": "What the household's documents are now, as a digest of their paths and texts: it changes with every change of\nthem, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.",
+            "description": "What the documents of every layer are now, as a digest of their names and texts: it changes with every change\nof what `configuration` is merged from, a person's edit of a file, a pack put in place and a release's defaults\ntoo, so a client that kept it knows whether what it shows is stale.",
             "type": "string"
           },
           "step": {

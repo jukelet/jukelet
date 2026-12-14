@@ -1593,8 +1593,9 @@ export interface components {
              */
             origins: components["schemas"]["ConfigOrigin"][];
             /**
-             * @description What the household's documents are now, as a digest of their paths and texts: it changes with every change of
-             *     them, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.
+             * @description What the documents of every layer are now, as a digest of their names and texts: it changes with every change
+             *     of what `configuration` is merged from, a person's edit of a file, a pack put in place and a release's defaults
+             *     too, so a client that kept it knows whether what it shows is stale.
              */
             revision: string;
             /**
