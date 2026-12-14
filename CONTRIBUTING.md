@@ -313,3 +313,11 @@ this rule and carry no sign-off. They are the owner's own work and are licensed 
 ## Reporting bugs and proposing features
 
 Use the issue templates. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+
+### Try the panel from a phone
+
+With the WebUI built, run `cargo demo --lan --dir ./panel-demo --port 7917` on a trusted home network.
+Use a new folder. The demo creates a configuration with simulated devices and keeps its history and accounts.
+Open the computer's local network address on port 7917 from your phone. Use the setup code from the terminal.
+To reopen the same demo, run
+`cargo run -p jukeletd -- run ./panel-demo/demo.yaml --state ./panel-demo/state --port 7917`.

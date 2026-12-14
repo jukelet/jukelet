@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--made-up-service]
+Usage: jukeletd demo [--lan] [--port <port>] [--dir <folder>] [--require-sign-in] [--made-up-service]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--loopback]
                     [--media <address>:<port>] [--hooks <address>:<port>]
                     [--untrusted-clock]
@@ -87,6 +87,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  last one the node kept, moved on by the time it runs, and the household's day changes
                  only by that count. On Linux the node asks the kernel whether the clock is
                  synchronised; elsewhere it trusts the clock unless told this.
+  --lan          Start a persistent demo on the local network. Requires --dir with a new folder.
   --dir <folder> Where the demo keeps its sound files (default: a folder in the system's temporary directory).
   pin            Set the PIN of a profile whose configuration says `switch: { pin: required }`: four
                  digits, read from the first line of standard input, not shown when that is a
@@ -186,6 +187,7 @@ fn shown(problem: &dyn std::fmt::Display) -> String {
 #[derive(Debug, PartialEq)]
 enum Command {
     Demo {
+        lan: bool,
         port: u16,
         folder: Option<PathBuf>,
         /// Whether a caller of this machine signs in too.
@@ -263,10 +265,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("--version" | "-V") => Ok(Command::Version),
         Some("demo") => {
             let (mut port, mut folder, mut require_sign_in) = (7878, None, false);
+            let mut lan = false;
             let mut made_up_service = false;
             while let Some(option) = arguments.next() {
                 let mut value = || arguments.next().ok_or(format!("{option} needs a value"));
                 match option {
+                    "--lan" => lan = true,
                     "--require-sign-in" => require_sign_in = true,
                     "--made-up-service" => made_up_service = true,
                     "--port" => {
@@ -279,7 +283,14 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     other => return Err(format!("demo has no option '{other}'")),
                 }
             }
+            if lan && (folder.is_none() || made_up_service || require_sign_in) {
+                return Err(
+                    "--lan needs --dir and cannot use --made-up-service or --require-sign-in"
+                        .into(),
+                );
+            }
             Ok(Command::Demo {
+                lan,
                 port,
                 folder,
                 require_sign_in,
@@ -654,12 +665,18 @@ fn main() -> ExitCode {
         Ok(Command::Help) => print!("{USAGE}"),
         Ok(Command::Version) => println!("jukeletd {}", env!("CARGO_PKG_VERSION")),
         Ok(Command::Demo {
+            lan,
             port,
             folder,
             require_sign_in,
             made_up_service,
         }) => {
-            if let Err(problems) = demo::run(port, folder, require_sign_in, made_up_service) {
+            let result = if lan {
+                demo::network(port, folder.expect("checked by the parser"))
+            } else {
+                demo::run(port, folder, require_sign_in, made_up_service)
+            };
+            if let Err(problems) = result {
                 for problem in problems {
                     say(&problem);
                 }
@@ -1006,6 +1023,7 @@ mod tests {
         assert_eq!(
             command("demo"),
             Ok(Command::Demo {
+                lan: false,
                 port: 7878,
                 folder: None,
                 require_sign_in: false,
@@ -1015,6 +1033,7 @@ mod tests {
         assert_eq!(
             command("demo --dir /tmp/jukelet --port 0"),
             Ok(Command::Demo {
+                lan: false,
                 port: 0,
                 folder: Some("/tmp/jukelet".into()),
                 require_sign_in: false,
@@ -1024,6 +1043,7 @@ mod tests {
         assert_eq!(
             command("demo --require-sign-in --port 0"),
             Ok(Command::Demo {
+                lan: false,
                 port: 0,
                 folder: None,
                 require_sign_in: true,
@@ -1033,12 +1053,18 @@ mod tests {
         assert_eq!(
             command("demo --made-up-service --port 0"),
             Ok(Command::Demo {
+                lan: false,
                 port: 0,
                 folder: None,
                 require_sign_in: false,
                 made_up_service: true,
             })
         );
+        assert!(command("demo --lan").is_err());
+        assert!(matches!(
+            command("demo --lan --dir sample"),
+            Ok(Command::Demo { lan: true, .. })
+        ));
         assert_eq!(command("demo --port"), Err("--port needs a value".into()));
         assert_eq!(
             command("demo --port seventy"),

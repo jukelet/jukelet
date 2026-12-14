@@ -124,17 +124,24 @@ pub fn run(
     Ok(())
 }
 
-/// Writes the tunes, reads the configuration and starts a server with the node on this machine only, taking a caller of
-/// this machine as `local` says. The node keeps its users in memory, so that it starts without one each time and its
-/// setup can be tried; what it had to say on the console, its setup code, comes with the server. With
-/// `made_up_service`, the configuration has a Spotify source whose service is made up ([`crate::made_up`]).
-pub fn start(
-    port: u16,
-    folder: &Path,
-    pages: Pages,
-    local: Local,
-    made_up_service: bool,
-) -> Result<(Server, Vec<String>), Vec<String>> {
+/// A fresh folder keeps the network demo from loading plugins from an earlier run.
+pub fn network(port: u16, folder: PathBuf) -> Result<(), Vec<String>> {
+    std::fs::create_dir(&folder)
+        .map_err(|e| vec![format!("cannot create {}: {e}", folder.display())])?;
+    let folder = folder.canonicalize().map_err(|e| vec![e.to_string()])?;
+    let files = folder.join("demo.yaml");
+    std::fs::write(&files, prepare(&folder)?).map_err(|e| vec![e.to_string()])?;
+    crate::run::run(
+        &files,
+        Some(&folder.join("state")),
+        None,
+        (port, false),
+        (None, None),
+        false,
+    )
+}
+
+fn prepare(folder: &Path) -> Result<String, Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
         let file = media.join(name);
@@ -149,8 +156,23 @@ pub fn start(
         )]
     })?;
     // The folder goes into a YAML string in double quotes.
-    let mut configuration =
+    let configuration =
         CONFIGURATION.replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""));
+    Ok(configuration)
+}
+
+/// Writes the tunes, reads the configuration and starts a server with the node on this machine only, taking a caller of
+/// this machine as `local` says. The node keeps its users in memory, so that it starts without one each time and its
+/// setup can be tried; what it had to say on the console, its setup code, comes with the server. With
+/// `made_up_service`, the configuration has a Spotify source whose service is made up ([`crate::made_up`]).
+pub fn start(
+    port: u16,
+    folder: &Path,
+    pages: Pages,
+    local: Local,
+    made_up_service: bool,
+) -> Result<(Server, Vec<String>), Vec<String>> {
+    let mut configuration = prepare(folder)?;
     if made_up_service {
         configuration = with_made_up_service(&configuration)?;
     }
