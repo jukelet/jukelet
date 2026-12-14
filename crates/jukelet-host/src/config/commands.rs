@@ -520,12 +520,20 @@ fn place(
                 continue;
             };
             let taken = taken_cells(&tiles, moving);
-            let free = (0..grid.keys())
+            let keys: Vec<Position> = (0..grid.keys())
                 .filter_map(|index| grid.position(index))
-                .find(|position| {
-                    !taken.iter().any(|(_, taken)| taken == position)
-                        && !(context.slot_takes)(screen_key, grid, *position)
-                });
+                .filter(|position| !(context.slot_takes)(screen_key, grid, *position))
+                .collect();
+            // Where another tile of the screen has no key of the variant, the tiles flow to a second page, and the last
+            // two keys no slot takes page, as `first_variants` leaves them: the tile flows with the others there.
+            let overflows = (placements(screen).into_iter().flatten())
+                .any(|(other, _)| other != moving && !tiles.contains_key(other));
+            let usable = match overflows {
+                true => keys.len().saturating_sub(2),
+                false => keys.len(),
+            };
+            let free = (keys.into_iter().take(usable))
+                .find(|position| !taken.iter().any(|(_, taken)| taken == position));
             if let Some(free) = free {
                 placed
                     .cells

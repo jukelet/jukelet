@@ -1531,3 +1531,46 @@ fn the_edits_of_a_change_do_not_tell_of_a_private_tile() {
     told(&fixed);
     assert!(home(&folder).contains("papa: [1,3]"), "{}", home(&folder));
 }
+
+/// A tile put at the first free key of a fixed layout whose tiles already flow to a second page takes no key of the two
+/// that page: it flows with the others.
+#[test]
+fn a_tile_put_first_free_leaves_the_paging_keys() {
+    let written = WRITTEN.replace(
+        "        \"3x2\": { one: [1, 1] }\n    placements:\n      one: { order: 10, label: One, action: say.time }\n",
+        "        \"3x2\": { one: [1, 1], two: [1, 2], three: [1, 3], four: [2, 1] }\n    placements:\n      one: { order: 10, label: One, action: say.time }\n      two: { order: 20, label: Two, action: say.time }\n      three: { order: 30, label: Three, action: say.time }\n      four: { order: 40, label: Four, action: say.time }\n      five: { order: 50, label: Five, action: say.time }\n",
+    );
+    assert_ne!(written, WRITTEN);
+    let folder = folder("first-free-paged");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let time = Some(TileContent::Action(ActionStep {
+        action: "say.time".into(),
+        with: None,
+    }));
+    let mut six = add("grid", time, Some("Six"));
+    six.at = Some(TilePosition::FirstFree);
+    let made = node.tile_add(&Caller::local(), &six).unwrap();
+    assert!(
+        !(made.edits.iter()).any(|edit| format!("{edit:?}").contains("variants")),
+        "{:?}",
+        made.edits
+    );
+    let grid = node
+        .screen_get(
+            &Caller::local(),
+            &GetScreen {
+                screen: key("grid"),
+            },
+        )
+        .unwrap();
+    let six = (grid.tiles.iter())
+        .find(|tile| tile.tile.as_str() == "six")
+        .unwrap();
+    assert!(six.cells.is_empty(), "{:?}", six.cells);
+}
