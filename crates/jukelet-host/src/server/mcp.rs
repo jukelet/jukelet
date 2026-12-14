@@ -302,9 +302,14 @@ fn mirrored(
 type Unserved = (i64, String, Option<Value>);
 
 /// The revision a request of the revisions with `initialize` is served by, as its `MCP-Protocol-Version` header names
-/// it; nothing for `initialize` itself and for a ping before it, which need none. A request with no such header, or one
-/// that names a revision not spoken here, is not served.
+/// it; nothing for `initialize` itself, whatever its header says, and for a ping without one before it. A later request
+/// with no such header, or one that names a revision not spoken here, is not served.
 fn legacy(headers: &HeaderMap, method: &str) -> Result<Option<&'static str>, Unserved> {
+    // `initialize` negotiates the revision in its body, whatever a header says, as over standard input: a client that
+    // sends the header with every request, `initialize` too, is answered with a revision spoken here.
+    if method == "initialize" {
+        return Ok(None);
+    }
     let named = header(headers, PROTOCOL_VERSION_HEADER);
     if let Some(agreed) = named.and_then(|named| LEGACY.iter().find(|version| **version == named)) {
         return Ok(Some(agreed));
@@ -316,7 +321,7 @@ fn legacy(headers: &HeaderMap, method: &str) -> Result<Option<&'static str>, Uns
         );
         return Err((HEADER_MISMATCH, why, None));
     }
-    if named.is_none() && matches!(method, "initialize" | "ping") {
+    if named.is_none() && method == "ping" {
         return Ok(None);
     }
     let mut supported = vec![MODERN];

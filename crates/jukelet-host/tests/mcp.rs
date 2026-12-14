@@ -442,6 +442,35 @@ fn a_legacy_client_initialises_and_names_its_revision_in_each_request() {
     let mixed = send(at, &modern_header, &list);
     assert_eq!(mixed.status, 400);
     assert_eq!(mixed.json()["error"]["code"], -32020);
+    // A client that sends the header with `initialize` too, naming the revision it would speak, is answered with the
+    // newest spoken here, as over standard input, whatever the header says.
+    for (asked, header) in [
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("2025-03-26", MODERN),
+        ("2025-06-18", "2025-06-18"),
+    ] {
+        let mut opening = initialize.clone();
+        opening["params"]["protocolVersion"] = json!(asked);
+        let mut headers = bearer.clone();
+        headers.push(format!("MCP-Protocol-Version: {header}"));
+        let opened = send(at, &headers, &opening);
+        assert_eq!(
+            opened.status,
+            200,
+            "{asked}, {header}: {}",
+            String::from_utf8_lossy(&opened.body)
+        );
+        let agreed = match asked {
+            "2025-06-18" => "2025-06-18",
+            _ => "2025-11-25",
+        };
+        assert_eq!(
+            opened.json()["result"]["protocolVersion"],
+            agreed,
+            "{asked}, {header}"
+        );
+    }
     // A ping may come before `initialize`, without the header.
     let ping = json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" });
     assert_eq!(send(at, &bearer, &ping).json()["result"], json!({}));
