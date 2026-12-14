@@ -33,6 +33,21 @@ use std::time::{Duration, Instant};
 /// The identifier of the one device.
 pub const DEVICE: &str = "speaker";
 
+/// What the one device is called while the output has it.
+pub const DEVICE_NAME: &str = "Audio output";
+
+/// The name the system gives the machine's default sound device, or none while it has none: for a program that shows
+/// a household the device before it has an instance of the plugin. The device is not opened, so what plays on it is
+/// not disturbed.
+pub fn default_device() -> Option<String> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let device = rodio::cpal::default_host().default_output_device()?;
+    Some(match device.description() {
+        Ok(description) => description.to_string(),
+        Err(_) => String::new(),
+    })
+}
+
 /// The volume the output starts at, in per cent, unless the settings name another.
 pub const START_VOLUME: u8 = 30;
 
@@ -525,7 +540,7 @@ impl Output for LocalOutput {
     fn devices(&mut self) -> Result<Vec<Device>, Error> {
         let device = Device {
             id: DEVICE.into(),
-            name: "Audio output".into(),
+            name: DEVICE_NAME.into(),
             accepts: accepted(),
             volume: true,
             announce: AnnounceStrategies {
