@@ -171,8 +171,10 @@ anything: the assistant is told the lines it would add to the household's files 
 lines. A change is checked as a whole, as a person's change in the files is, and one that would leave the configuration
 wrong is refused with the place and the reason, and changes nothing. The files keep their comments and the way they were
 written. Each change is one step of the history of the configuration under the token's name, and the assistant can take
-back its own last step, as "undo that". Its token needs `administration` for this, and a token's change of who sees a
-tile needs a person's confirmation; its changes need a node that reads its configuration from files. A change whose words
+back its own last step, as "undo that". Its token needs `administration` for this; its changes need a node that reads
+its configuration from files. Some changes need a person's confirmation: removing a screen or a tile, which a key
+press does not bring back; a key that switches the profile, starts or stops a mode or sends a request; who sees a
+tile, which is a profile's list of screens; and a behaviour set or cleared for a profile. A change whose words
 name a profile no station offers is refused before the node is asked; one that changes such a profile, as taking away
 a tile that it hides, is made, and the assistant is told only that its answer is not given. A change whose lines
 name such a profile, or that changes a tile that names one, is answered without its lines, and a tile that names one

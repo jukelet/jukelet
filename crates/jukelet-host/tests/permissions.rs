@@ -130,9 +130,10 @@ fn table(name: &str) -> &'static str {
         // only its own steps.
         "config.undo" => "yyypap y",
         // Each is made into the edits of `config.change`, which are checked by their sections as its are.
-        "screen.create" | "screen.update" | "screen.remove" | "tile.add" | "tile.update" | "tile.move"
-        | "tile.remove" | "tile.bind" | "tile.unbind" | "tile.hide-for" | "tile.show-for" | "behaviour.set"
-        | "behaviour.clear" => "yyypap y",
+        "screen.create" | "screen.update" | "tile.add" | "tile.update" | "tile.move" | "tile.bind"
+        | "tile.unbind" | "tile.hide-for" | "tile.show-for" | "behaviour.set" | "behaviour.clear" => "yyypap y",
+        // A removal is not taken back by pressing a key: a token's waits for a person.
+        "screen.remove" | "tile.remove" => "yyypap c",
         // The history holds the values as written, of every section; taking back another's step is administration. A
         // token neither reads what a person wrote there nor takes back, restores or deletes it.
         "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap c",

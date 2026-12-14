@@ -821,6 +821,48 @@ fn the_commands_are_checked_as_config_change_is() {
         )
         .unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    // A removal, and a key that switches the profile, starts or stops a mode or sends a request, wait for a person;
+    // another action is bound at once.
+    let remove = RemoveTile {
+        screen: key("music"),
+        tile: key("again"),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    let refused = node.tile_remove(&token, &remove).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    let bind = |action: &str, with: Option<Value>| BindTile {
+        screen: key("music"),
+        tile: key("again"),
+        gesture: Gesture::LongPress,
+        action: Binding::Steps(vec![
+            ActionStep {
+                action: "say.time".into(),
+                with: None,
+            },
+            ActionStep {
+                action: action.into(),
+                with,
+            },
+        ]),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    for (action, with) in [
+        ("profile.switch", Some(json!({ "profile": "leo" }))),
+        ("mode.stop", None),
+    ] {
+        let refused = node.tile_bind(&token, &bind(action, with)).unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("confirmation-needed"),
+            "{action}"
+        );
+    }
+    node.tile_bind(&token, &bind("say.time", None)).unwrap();
+    node.tile_remove(&Caller::local(), &remove).unwrap();
     assert_eq!(
         node.config_undo(&token, &Undo { session: None }),
         Ok(made.step.unwrap())

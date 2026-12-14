@@ -291,7 +291,9 @@ the tile it changes or in a line of the patch, the patch is withheld (`patch-wit
 same. `screen.get` shows a tile that names such a profile, as its behaviours for one do, as `private` with its order
 alone, and each other tile with the profiles it names.
 `tile.hide-for`, `tile.show-for` and a `tile.remove` of a tile that a profile hides change the profile's list of
-screens, which needs the permission to manage profiles.
+screens, which needs the permission to manage profiles. With a token, a person confirms first `screen.remove` and
+`tile.remove`, a command that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` (as
+`tile.bind` does), and a change of a profile's own section or of a behaviour for a profile, as `config.change`'s.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell

@@ -10474,7 +10474,7 @@
     },
     "/api/v1/commands/screen.remove": {
       "post": {
-        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.",
+        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "screen.remove",
         "requestBody": {
           "content": {
@@ -10548,7 +10548,8 @@
           }
         ],
         "summary": "`screen.remove`: take a screen out of the library, with its tiles",
-        "x-permission": "edit-configuration"
+        "x-permission": "edit-configuration",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/screen.update": {
@@ -11841,7 +11842,7 @@
     },
     "/api/v1/commands/tile.remove": {
       "post": {
-        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.",
+        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "tile.remove",
         "requestBody": {
           "content": {
@@ -11915,7 +11916,8 @@
           }
         ],
         "summary": "`tile.remove`: take a tile off its screen, with where the variants of a fixed layout put it",
-        "x-permission": "edit-configuration"
+        "x-permission": "edit-configuration",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/tile.show-for": {

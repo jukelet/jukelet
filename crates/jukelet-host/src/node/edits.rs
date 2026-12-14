@@ -120,6 +120,13 @@ impl Node {
         };
         let Compiled { key, edits } = compile(&written.merged, &context)?;
         crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
+        if caller.token().is_some()
+            && let Some(action) = guarded_action(&edits)
+        {
+            return Err(crate::permissions::confirmation_needed(&format!(
+                "a key that does '{action}'"
+            )));
+        }
         let (profiles, hidden) = self.profiles_for(caller, &written.merged);
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
@@ -308,6 +315,36 @@ impl Node {
             commands::clear_behaviour(written, &command.behaviour, &command.place())
         })
     }
+}
+
+/// The actions that a key a token binds waits for a person to confirm (ADR 0023, F-MCP-7): switching the profile,
+/// which can lift what a profile restricts, starting or stopping a mode, which lifts or sets a standing restriction,
+/// and sending an HTTP request, which reaches past the node.
+const GUARDED_ACTIONS: [&str; 4] = ["profile.switch", "mode.start", "mode.stop", "http.request"];
+
+/// The first of [`GUARDED_ACTIONS`] that the edits write as a step of a gesture (`do`) or as what a tile does
+/// (`action`), at any depth.
+fn guarded_action(edits: &[Edit]) -> Option<&'static str> {
+    fn walk(value: &Value) -> Option<&'static str> {
+        match value {
+            Value::Object(map) => {
+                let named = (["do", "action"].iter())
+                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
+                    .find_map(|action| {
+                        GUARDED_ACTIONS
+                            .into_iter()
+                            .find(|guarded| *guarded == action)
+                    });
+                named.or_else(|| map.values().find_map(walk))
+            }
+            Value::Array(values) => values.iter().find_map(walk),
+            _ => None,
+        }
+    }
+    (edits.iter()).find_map(|edit| match edit {
+        Edit::Set { value, .. } => walk(value),
+        Edit::Drop { .. } => None,
+    })
 }
 
 /// The profiles a change names: those its edits' values name and those the household's documents name in what the

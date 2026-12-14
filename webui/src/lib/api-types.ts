@@ -575,7 +575,7 @@ export interface paths {
         put?: never;
         /**
          * `screen.remove`: take a screen out of the library, with its tiles
-         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["screen.remove"];
         delete?: never;
@@ -915,7 +915,7 @@ export interface paths {
         put?: never;
         /**
          * `tile.remove`: take a tile off its screen, with where the variants of a fixed layout put it
-         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["tile.remove"];
         delete?: never;

@@ -280,7 +280,7 @@ impl Operation for RemoveTile {
     const NAME: &'static str = "tile.remove";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditConfiguration;
-    const BY_TOKEN: ByToken = ByToken::Allowed;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = Edited;
 }
 
