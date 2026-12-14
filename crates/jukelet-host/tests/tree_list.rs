@@ -830,3 +830,47 @@ fn a_listing_that_goes_on_is_not_given_up() {
         ("many/201", Some("240"))
     );
 }
+
+/// A long way the node must list itself is seen however many listings the node keeps: each node of it seen to list
+/// the next stays seen while the client asks again, one request a second, and the node is listed in the end.
+#[test]
+fn a_long_way_is_seen_in_the_end() {
+    use jukelet_plugin_simulators::Node as Entry;
+    let document = HOUSEHOLD.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1 }\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(|| {
+        let mut below = Entry::folder(
+            "d12",
+            "Deep",
+            vec![Entry::track(
+                "end",
+                "End",
+                stream("https://service.example/end"),
+            )],
+        );
+        for depth in (1..=11).rev() {
+            below = Entry::folder(&format!("d{depth}"), "Down", vec![below]);
+        }
+        jukelet_plugin_simulators::SimulatedSource::new(vec![below])
+    }));
+    let via: Vec<String> = (1..=11).rev().map(|depth| format!("d{depth}")).collect();
+    let deep = ListTree {
+        via: Some(serde_json::to_string(&via).unwrap()),
+        ..list("catalogue", Some("d12"))
+    };
+    let mut answer = node.list_tree(&Caller::local(), &deep).unwrap();
+    for _ in 0..40 {
+        if answer.state == TreeState::Listed {
+            break;
+        }
+        node.advance(Duration::from_secs(1));
+        answer = node.list_tree(&Caller::local(), &deep).unwrap();
+    }
+    assert_eq!(
+        (answer.state, paths(&answer)),
+        (TreeState::Listed, vec!["end"])
+    );
+}

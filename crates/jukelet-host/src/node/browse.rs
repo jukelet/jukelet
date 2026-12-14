@@ -55,6 +55,20 @@ pub(super) struct Browse {
     ways: Vec<Vec<String>>,
 }
 
+/// That a node of a source's tree was seen to list a child node for the accounts it was asked for, and when: kept apart
+/// from the listings, which a long way to see would give up before it is seen whole, so that a client that asks again
+/// as its way is seen gets to its end. Only what a tree listed is kept, for as long as a listing is used at most.
+pub(super) struct Seen {
+    parent: NodeAt,
+    child: String,
+    accounts: BTreeMap<ConfigKey, String>,
+    at: Duration,
+}
+
+/// How many links of ways the node keeps as seen, the oldest given up first: room for the ways of many clients, each
+/// at most [`TREE_VIA`] links.
+const SEEN_KEPT: usize = 1024;
+
 /// What the node saw of a way a query names to a node: each node of it lists the one before; it did not see that, from
 /// what it holds or by listing them; or it is still listing them.
 enum Way {
@@ -524,6 +538,37 @@ impl Node {
         accounts: &BTreeMap<ConfigKey, String>,
         now: Duration,
     ) -> Way {
+        self.seen
+            .retain(|seen| now.saturating_sub(seen.at) < KEPT_AT_MOST);
+        let seen_before = (self.seen.iter()).any(|seen| {
+            seen.parent == *parent && seen.child == child && seen.accounts == *accounts
+        });
+        if seen_before {
+            return Way::Seen;
+        }
+        let way = self.list_for_child(parent, child, accounts, now);
+        if let Way::Seen = way {
+            self.seen.push(Seen {
+                parent: parent.clone(),
+                child: child.to_owned(),
+                accounts: accounts.clone(),
+                at: now,
+            });
+            let over = self.seen.len().saturating_sub(SEEN_KEPT);
+            self.seen.drain(..over);
+        }
+        way
+    }
+
+    /// Whether `parent` lists `child` for `accounts`, as [`lists_child`](Self::lists_child) says, from its listing, the
+    /// cache, or listing it.
+    fn list_for_child(
+        &mut self,
+        parent: &NodeAt,
+        child: &str,
+        accounts: &BTreeMap<ConfigKey, String>,
+        now: Duration,
+    ) -> Way {
         let from = vec![parent.clone()];
         let listed = |pending: &PendingNode| {
             (shown_parts(pending).into_iter())
@@ -705,6 +750,17 @@ impl Node {
     /// whose cursors are the old plugin's, or of an account that was signed out or in.
     pub(super) fn forget_browsing(&mut self, gone: impl Fn(&PendingNode) -> bool) {
         self.browsing.retain(|browse| !gone(&browse.pending));
+    }
+
+    /// Lets go of the links of ways seen in the tree of `source`, for the accounts `gone` says: those of a source whose
+    /// plugin was made again, or of an account that was signed out or in.
+    pub(super) fn forget_seen(
+        &mut self,
+        source: &ConfigKey,
+        gone: impl Fn(&BTreeMap<ConfigKey, String>) -> bool,
+    ) {
+        self.seen
+            .retain(|seen| seen.parent.source != *source || !gone(&seen.accounts));
     }
 
     /// Keeps a listing for the next query, the latest used last, giving up the least recently used past the most kept.
