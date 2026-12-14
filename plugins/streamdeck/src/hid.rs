@@ -1,6 +1,6 @@
 //! The system's HID layer as a [`Bus`], through the library hidapi.
 
-use crate::{Bus, Found, Link, Lost};
+use crate::{Attached, Bus, Found, Link, Lost};
 use hidapi::{HidApi, HidDevice};
 use jukelet_plugin_streamdeck_protocol::VENDOR;
 use std::ffi::CString;
@@ -57,6 +57,35 @@ impl Bus for System {
     }
 }
 
+/// The Stream Decks attached to this machine, as the system lists them, without opening any; the error says why
+/// the system could not list them.
+pub fn attached() -> Result<Vec<Attached>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        hidraw::attached(std::path::Path::new("/sys/class/hidraw"), VENDOR)
+            .ok_or_else(|| "the HID devices of this machine cannot be listed".to_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let unlisted = |error| format!("the HID devices of this machine cannot be listed: {error}");
+        let mut api = HidApi::new().map_err(unlisted)?;
+        api.reset_devices().map_err(unlisted)?;
+        api.add_devices(VENDOR, 0).map_err(unlisted)?;
+        // A deck has an interface per function on some systems; each deck is listed once.
+        let mut decks: Vec<(String, Attached)> = (api.device_list())
+            .filter_map(|device| {
+                let path = device.path().to_str().ok()?.to_owned();
+                Some((
+                    path,
+                    Attached::of(device.product_id(), device.serial_number())?,
+                ))
+            })
+            .collect();
+        decks.sort_by(|one, other| one.0.cmp(&other.0));
+        Ok(decks.into_iter().map(|(_, deck)| deck).collect())
+    }
+}
+
 /// An open HID device.
 pub struct Device(HidDevice);
 
@@ -91,7 +120,7 @@ impl Link for Device {
 /// product, the files hidapi reads them from.
 #[cfg(any(target_os = "linux", test))]
 mod hidraw {
-    use crate::Found;
+    use crate::{Attached, Found};
     use std::io::ErrorKind;
     use std::path::Path;
 
@@ -126,6 +155,28 @@ mod hidraw {
         }
         found.sort_by(|one, other| one.path.cmp(&other.path));
         Some(found)
+    }
+
+    /// The decks of `vendor` in the class folder `class`, in the order [`list`] gives, each with the serial number
+    /// its HID device's `HID_UNIQ` says, which the kernel takes from the deck's USB descriptor. Nothing is opened.
+    pub fn attached(class: &Path, vendor: u16) -> Option<Vec<Attached>> {
+        let mut entries: Vec<_> = match std::fs::read_dir(class) {
+            Ok(entries) => entries
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .collect(),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        entries.sort();
+        let decks = entries.into_iter().filter_map(|entry| {
+            let (its_vendor, product) = identity(&entry)?;
+            if its_vendor != vendor {
+                return None;
+            }
+            let event = std::fs::read_to_string(entry.join("device").join("uevent")).ok()?;
+            Attached::of(product, value(&event, "HID_UNIQ"))
+        });
+        Some(decks.collect())
     }
 
     /// The device file of an entry: its `DEVNAME` under `/dev`, where udev makes it.
@@ -225,6 +276,43 @@ mod hidraw {
             let found = list(&folder, 0x0fd9);
 
             assert_eq!(found.map(|found| found.len()), Some(1));
+            std::fs::remove_dir_all(folder).expect("the folder can be removed");
+        }
+
+        #[test]
+        fn the_decks_are_listed_with_their_serial_numbers_unopened() {
+            let folder = class("attached");
+            entry(&folder, "hidraw2", &format!("{DECK}HID_UNIQ=AB12C3D4E5\n"));
+            entry(&folder, "hidraw1", "HID_ID=0003:00000FD9:00000080\n");
+            entry(
+                &folder,
+                "hidraw3",
+                "HID_ID=0003:00000FD9:00000063\nHID_UNIQ=FF00\n",
+            );
+            entry(
+                &folder,
+                "hidraw0",
+                "HID_ID=0003:0000046D:0000C52B\nHID_UNIQ=KB1\n",
+            );
+
+            let found = super::attached(&folder, 0x0fd9);
+
+            use crate::Attached;
+            use jukelet_plugin_streamdeck_protocol::Model;
+            assert_eq!(
+                found,
+                Some(vec![
+                    Attached {
+                        model: Model::Classic,
+                        serial: None
+                    },
+                    Attached {
+                        model: Model::Xl,
+                        serial: Some("ab12c3d4e5".into())
+                    },
+                ]),
+                "a model the plugin does not know is left out"
+            );
             std::fs::remove_dir_all(folder).expect("the folder can be removed");
         }
 
