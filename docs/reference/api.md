@@ -231,7 +231,7 @@ again, and is sent what it may see now.
 | 400 | `no-such-confirmation` | No confirmation of this identifier that the caller may see. |
 | 409 | `not-pending` | The confirmation was answered already, or expired. |
 | 409 | `too-many-pending` | The token has 8 calls that wait for a person, its user's tokens 16, or the node 64 that do not give way. |
-| 409 | `taken` | `config.change` at a key in use that the caller is not shown: an entry of a profile it is not told of. |
+| 409 | `taken` | A change, an undo, a revert or a restore that would change what the caller is not shown of a profile. |
 | 400 | `too-large-to-keep` | A token's command that a person confirms first, with a body longer than 64 KiB. |
 | 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile, or the owner of the session a call of playback acts on. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
@@ -260,15 +260,17 @@ overrides of the sections it may edit in the same way, and none of a private pro
 the node runs it: where a value names such a profile elsewhere, the key reads `private`, and what is that profile's
 alone, a rule written for it and a screen that only such profiles have, is left out with its key and listed in
 `withheld` by its section alone. Such a profile has its home and its screens, and every screen a key of one of those
-opens, however deep; a key shown that opens a screen left out reads `private` there. `config.change` refuses an edit at
-or within an entry left out so as a key in use (`taken`), the same for a rule and a screen. Where a value is written, a
-document whose path names such a profile, as words of the path, its runs of letters and digits in any case, reads
-`[withheld]`. A key the household chose that names someone, on an entry other profiles share, is shown as written. It
-leaves out what can grant access (a header's text, a value in a plugin's settings under a member named as a password, a
-token, a secret or a key, and what the log leaves out of an address) and lists each such value in `withheld`, a list as
-a whole; its `revision` changes with every change of the documents it is merged from, a person's edit of a file too.
-Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no station offers as one the caller may not be
-told of, also where the caller may see every profile or is shown no section of the profiles.
+opens, however deep; a key shown that opens a screen left out reads `private` there. No edit made for a caller, by
+`config.change`, `config.undo`, `config.revert` or `config.restore`, changes what is withheld from it so: one that would
+is refused as at a key in use (`taken`), and a `private` written back where the caller was shown it keeps the key it
+stands for. Where a value is written, a document whose path names such a profile, as words of the path, its runs of
+letters and digits in any case, reads `[withheld]`. A key the household chose that names someone, on an entry other
+profiles share, is shown as written. It leaves out what can grant access (a header's text, a value in a plugin's
+settings under a member named as a password, a token, a secret or a key, and what the log leaves out of an address) and
+lists each such value in `withheld`, a list as a whole; its `revision` changes with every change of the documents it is
+merged from, a person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no
+station offers as one the caller may not be told of, also where the caller may see every profile or is shown no section
+of the profiles.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.
