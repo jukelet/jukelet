@@ -102,7 +102,8 @@ pub fn withhold(
 }
 
 /// [`withhold`] with the profiles the caller may be told of, `told`, in place of those it may not: every other key
-/// where a profile is named reads `private`. A parameter of a rule's template, as `$profile`, names no profile yet.
+/// where a profile is named reads `private`. A parameter of a rule's template, as `$profile`, names no profile yet,
+/// and a word the configuration takes in place of a key, as a rule's `play` for `active`, names none.
 pub fn withhold_untold(
     document: &mut Map<String, Value>,
     told: &dyn Fn(&str) -> bool,
@@ -169,6 +170,20 @@ struct Within {
     /// The path of the outermost list it is in: a list is one value to `config.change` and to the origins, so what
     /// is withheld in it is said of the list.
     list: Option<Vec<String>>,
+    /// Within what a rule's action `play` is given (`{ do: play, with: { … } }`), where `active` and `household` are
+    /// words for a profile, not keys.
+    play: bool,
+}
+
+/// Whether `text`, the value of `member`, is a word the configuration takes in place of a profile's key there, which
+/// names no profile of the household's: `active` and `household` for whom a rule's `play` plays, and `profile` for
+/// the active profile whose favourites a collection holds.
+fn reserved(member: &str, play: bool, text: &str) -> bool {
+    match member {
+        "profile" => play && matches!(text, "active" | "household"),
+        "favourites-of" => text == "profile",
+        _ => false,
+    }
 }
 
 struct Walk<'a> {
@@ -194,11 +209,13 @@ impl Walk<'_> {
         match value {
             Value::Object(map) => {
                 let in_settings = settings(&self.path);
+                let play = map.get("do").and_then(Value::as_str) == Some("play");
                 for (key, value) in map.iter_mut() {
                     let below = Within {
                         secret: within.secret || (in_settings && credential(key)),
                         member: Some(key.clone()),
                         list: within.list.clone(),
+                        play: within.play || (play && key == "with"),
                     };
                     self.path.push(key.clone());
                     self.value(value, below);
@@ -224,9 +241,12 @@ impl Walk<'_> {
                 self.withhold(&within);
             }
             Value::String(text) => {
-                let profile = (within.member.as_deref())
-                    .is_some_and(|member| NAMES_A_PROFILE.contains(&member));
-                let untold = text != PRIVATE && !text.starts_with('$') && !(self.told)(text);
+                let member = within.member.as_deref().unwrap_or_default();
+                let profile = NAMES_A_PROFILE.contains(&member);
+                let untold = text != PRIVATE
+                    && !text.starts_with('$')
+                    && !reserved(member, within.play, text)
+                    && !(self.told)(text);
                 let shown = match profile && untold {
                     true => PRIVATE.to_owned(),
                     false => log::text(text),
@@ -324,6 +344,34 @@ mod tests {
                 "outputs.kitchen.settings.tokens",
             ]
         );
+    }
+
+    /// A word the configuration takes in place of a profile's key names no profile, even where a profile hidden from
+    /// the caller has the same key: a rule's `play` for `active` or `household`, a collection of the favourites of
+    /// `profile`; and a parameter of a template is no key yet.
+    #[test]
+    fn a_word_in_place_of_a_key_is_shown() {
+        let document = json!({
+            "rules": { "evening": { "then": [
+                { "do": "play", "with": { "item": "radio", "profile": "active" } },
+                { "do": "play", "with": { "item": "radio", "profile": "household" } },
+                { "do": "profile.switch", "with": { "profile": "household" } },
+            ] } },
+            "collections": { "liked": { "smart": { "favourites-of": "profile" } } },
+            "rule-templates": { "back": { "rule": { "then": [{ "do": "profile.switch", "with": { "profile": "$profile" } }] } } },
+        });
+        let (shown, paths) = withheld(document.clone(), &["active", "household", "profile"]);
+        let then = &shown["rules"]["evening"]["then"];
+        assert_eq!(then[0]["with"]["profile"], "active");
+        assert_eq!(then[1]["with"]["profile"], "household");
+        // A switch names a profile by its key.
+        assert_eq!(then[2]["with"]["profile"], PRIVATE);
+        assert_eq!(
+            shown["collections"]["liked"]["smart"]["favourites-of"],
+            "profile"
+        );
+        assert_eq!(shown["rule-templates"], document["rule-templates"]);
+        assert_eq!(paths, ["rules.evening.then"]);
     }
 
     #[test]
