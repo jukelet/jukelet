@@ -82,6 +82,10 @@ pub struct Confirmation {
     pub asked: String,
     /// When it ends unanswered, in UTC as RFC 3339 writes it.
     pub expires: String,
+    /// For `token.make`: when the token it makes would end, in UTC as RFC 3339 writes it, as the node worked it out
+    /// when the call was asked. A token's token without `days` ends with the token that asked, if that is sooner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_ends: Option<String>,
     pub state: State,
     /// The user who approved or denied it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

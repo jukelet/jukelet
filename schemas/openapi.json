@@ -1499,6 +1499,13 @@
             "description": "The token that asked, by its name.",
             "type": "string"
           },
+          "token-ends": {
+            "description": "For `token.make`: when the token it makes would end, in UTC as RFC 3339 writes it, as the node worked it out\nwhen the call was asked. A token's token without `days` ends with the token that asked, if that is sooner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "user": {
             "description": "The user of the token that asked.",
             "type": "string"
