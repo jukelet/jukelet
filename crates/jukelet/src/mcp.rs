@@ -834,12 +834,14 @@ fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
     }
 }
 
-/// Whether an address of the node is reached outside this machine: one of its addresses is not a loopback address.
-/// An address that cannot be resolved is not, as nothing is sent to it.
+/// Whether an address of the node may be reached outside this machine: one of its addresses is not a loopback
+/// address, or it cannot be resolved yet. A name is resolved again for every request, so one that cannot be resolved
+/// when the program starts, as a name of the local network before the network is up, may later lead off the machine.
 fn leaves_this_machine(node: &str) -> bool {
     use std::net::ToSocketAddrs;
-    node.to_socket_addrs()
-        .is_ok_and(|mut addresses| addresses.any(|address| !address.ip().is_loopback()))
+    node.to_socket_addrs().map_or(true, |mut addresses| {
+        addresses.any(|address| !address.ip().is_loopback())
+    })
 }
 
 /// Serves the node at `node` to the client on `input` and `output` until the client closes `input`: with the token
@@ -859,8 +861,8 @@ pub fn serve(
                 // protocol's alone.
                 let _ = writeln!(
                     std::io::stderr(),
-                    "jukelet: the node at {node_address} is not on this machine: the token's secret goes to it with \
-                     every request in plain HTTP, which whoever can watch the local network's traffic can read"
+                    "jukelet: the node at {node_address} is not on this machine, or its name cannot be resolved yet: \
+                     the token's secret may go to it with every request in plain HTTP, which whoever can watch the local network's traffic can read"
                 );
             }
             Server::with_token(node(node_address, Some(secret)))
@@ -1541,15 +1543,15 @@ mod tests {
     /// The secret goes in plain HTTP; a node that is not on this machine is said to get it so.
     #[test]
     fn a_node_off_this_machine_is_told_apart() {
-        for here in [
-            "127.0.0.1:7878",
-            "[::1]:7878",
-            "localhost:7878",
-            "not an address",
-        ] {
+        for here in ["127.0.0.1:7878", "[::1]:7878", "localhost:7878"] {
             assert!(!leaves_this_machine(here), "{here}");
         }
-        for there in ["192.0.2.10:7878", "[2001:db8::1]:7878"] {
+        for there in [
+            "192.0.2.10:7878",
+            "[2001:db8::1]:7878",
+            "not an address",
+            "jukebox.invalid:7878",
+        ] {
             assert!(leaves_this_machine(there), "{there}");
         }
     }
