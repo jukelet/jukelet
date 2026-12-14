@@ -964,6 +964,14 @@ fn a_node_explored_without_a_surface_is_bound_by_the_ways_to_it() {
     );
     assert!(refused(core.tree_opening(&hall, &mia, &station, &[through_rock])).is_some());
     assert_eq!(refused(core.tree_opening(&hall, &dad, &station, &[])), None);
+    // A tree of the configuration says which child nodes a node has; a source's tree only its tree can say.
+    assert_eq!(core.tree_lists(&node_at("kids"), "music"), Some(true));
+    assert_eq!(core.tree_lists(&node_at("kids"), "rock"), Some(false));
+    assert_eq!(
+        core.tree_lists(&node_at("kids/music"), "music"),
+        Some(false)
+    );
+    assert_eq!(core.tree_lists(&node_at("radio/tag"), "children"), None);
 
     // The top shows the allowed branch without asking the tree.
     let top = node_at("radio");

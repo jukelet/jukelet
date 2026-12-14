@@ -1156,9 +1156,6 @@ pub struct Node {
     listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
     /// What the trees listed of the nodes that clients of the API explore (`tree.list`), the latest used last.
     browsing: Vec<browse::Browse>,
-    /// The ways the nodes of sources' trees that the API listed as child nodes are reached, each the nodes they are
-    /// below, the nearest first: the rules of exploration select a node by the nodes it is inside.
-    tree_routes: BTreeMap<NodeAt, Vec<Vec<NodeAt>>>,
     /// The searches of nodes of trees by letters whose trees have not answered yet, by the surface whose press began
     /// them or typed their first letter, with how long the node has waited; they are asked again as time goes by.
     searching_nodes: BTreeMap<SurfaceId, (PendingSearch, Duration)>,
@@ -1644,7 +1641,6 @@ impl Node {
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
             browsing: Vec::new(),
-            tree_routes: BTreeMap::new(),
             searching_nodes: BTreeMap::new(),
             further: BTreeMap::new(),
             renewing: BTreeMap::new(),

@@ -1130,8 +1130,12 @@ fn a_node_of_a_tree() {
             profile: Some("mia".parse().unwrap()),
             cursor: Some("50".into()),
             limit: Some(10),
+            via: Some(r#"["Stories"]"#.into()),
         },
-        json!({ "tree": "music", "node": "Stories/Sam", "profile": "mia", "cursor": "50", "limit": 10 }),
+        json!({
+            "tree": "music", "node": "Stories/Sam", "profile": "mia", "cursor": "50", "limit": 10,
+            "via": r#"["Stories"]"#
+        }),
     );
     let item = "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap();
     is_written_as(
@@ -1161,12 +1165,13 @@ fn a_node_of_a_tree() {
             }],
             kept: true,
             next: Some("60".into()),
+            children_via: Some(r#"["Stories"]"#.into()),
         },
         json!({ "state": "listed", "tree": "music", "node": "Stories", "station": "demo", "profile": "mia",
                 "accounts": { "spotify": "kids" }, "nodes": [ { "key": "Stories/Sam", "name": "Sam" } ],
                 "items": [ { "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "source": "music", "path": "Stories/1.mp3",
                              "title": "One", "type": "track", "opens": false, "playable": true } ],
-                "kept": true, "next": "60" }),
+                "kept": true, "next": "60", "children-via": r#"["Stories"]"# }),
     );
 }
 

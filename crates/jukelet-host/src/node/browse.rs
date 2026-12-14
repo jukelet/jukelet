@@ -8,7 +8,7 @@ use crate::caller::Caller;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::search::FoundItem;
 use jukelet_api::tree::{
-    ListTree, TREE_LIMIT, TREE_PAGE, TreeNode as ListedNode, TreePage, TreeState,
+    ListTree, TREE_LIMIT, TREE_PAGE, TREE_VIA, TreeNode as ListedNode, TreePage, TreeState,
 };
 use jukelet_core::TreeOpening;
 use jukelet_domain::id::ConfigKey;
@@ -27,12 +27,8 @@ const KEPT_AT_MOST: Duration = Duration::from_secs(5 * 60);
 /// How many listings are kept at once, the least recently used given up first.
 const LISTINGS_KEPT: usize = 8;
 
-/// How many ways to a node are kept, the latest listed last, how many nodes long each is at most, and how many nodes
-/// have them: past that, the ways are forgotten and nodes are taken as opened from the library until they are listed
-/// again.
-const ROUTES_A_NODE: usize = 4;
-const ROUTE_AT_MOST: usize = 16;
-const ROUTED_NODES: usize = 4096;
+/// How many ways a listing keeps that it was seen to be reached through, so that its next pages are not seen again.
+const WAYS_KEPT: usize = 4;
 
 /// What a node shows of what its trees listed: its child nodes and entries, how many they are, and where each entry
 /// listed is at its source (the source, the entry's path there and the address of its picture).
@@ -55,6 +51,16 @@ pub(super) struct Browse {
     /// a tree is given up after [`LISTING_WAIT`] of that, not of the listing, so that a listing that goes on as its
     /// sources' requests allow is never given up.
     waiting: Option<Duration>,
+    /// The ways, as `via` names them, that the node was seen to be reached through.
+    ways: Vec<Vec<String>>,
+}
+
+/// What the node saw of a way a query names to a node: each node of it lists the one before; it did not see that, from
+/// what it holds or by listing them; or it is still listing them.
+enum Way {
+    Seen,
+    Unseen,
+    Pending,
 }
 
 impl Node {
@@ -76,6 +82,20 @@ impl Node {
         let (station, profile) =
             self.acting(caller, query.station.as_ref(), query.profile.as_ref())?;
         let tree = &query.tree;
+        let pending_page =
+            |station: ConfigKey, profile: ConfigKey, accounts: BTreeMap<String, String>| TreePage {
+                state: TreeState::Pending,
+                tree: tree.clone(),
+                node: query.node.clone(),
+                station,
+                profile,
+                accounts,
+                nodes: Vec::new(),
+                items: Vec::new(),
+                kept: false,
+                next: None,
+                children_via: None,
+            };
         let of_a_source = self.config.sources.contains_key(tree);
         if !of_a_source && !self.core.has_tree(tree) {
             return Err(invalid(
@@ -107,21 +127,61 @@ impl Node {
             Some(key) => format!("the node '{key}' of '{tree}'"),
             None => format!("the top of '{tree}'"),
         };
-        let routes = self.tree_routes.get(&node).cloned().unwrap_or_default();
-        let opening = (self.core.tree_opening(&station, &profile, &node, &routes))
-            .expect("the core runs every station of the configuration");
-        let from = match opening {
-            TreeOpening::Refused(denial) => {
-                return Err(Error {
-                    kind: ErrorKind::Restriction,
-                    message: format!(
-                        "the rule '{}' does not let the profile '{profile}' explore {what} on the station \
-                         '{station}'",
-                        denial.rule
-                    ),
-                    reason: Some("explore-denied".into()),
-                });
+        let via: Vec<String> = match &query.via {
+            None => Vec::new(),
+            Some(via) => serde_json::from_str(via)
+                .ok()
+                .filter(|keys: &Vec<String>| {
+                    keys.len() <= TREE_VIA && keys.iter().all(|key| !key.is_empty())
+                })
+                .ok_or_else(|| {
+                    invalid(
+                        "malformed",
+                        format!("'{via}' is no list of at most {TREE_VIA} keys of nodes"),
+                    )
+                })?,
+        };
+        if node.node.is_none() && !via.is_empty() {
+            return Err(invalid(
+                "malformed",
+                "the top of a tree is reached through no node".into(),
+            ));
+        }
+        let claimed: Vec<NodeAt> = (via.iter())
+            .map(|key| NodeAt {
+                source: tree.clone(),
+                node: Some(key.clone()),
+            })
+            .collect();
+        let refused = |denial: jukelet_core::rules::Denial| Error {
+            kind: ErrorKind::Restriction,
+            message: format!(
+                "the rule '{}' does not let the profile '{profile}' explore {what} on the station '{station}'",
+                denial.rule
+            ),
+            reason: Some("explore-denied".into()),
+        };
+        // A way a query names refuses what it leads to, whether or not the node sees it: it is the caller's word. It
+        // lets the profile into a node only once the node has seen each node of it list the next.
+        let opening = |this: &Node, routes: &[Vec<NodeAt>]| {
+            (this.core.tree_opening(&station, &profile, &node, routes))
+                .expect("the core runs every station of the configuration")
+        };
+        if !claimed.is_empty()
+            && let TreeOpening::Refused(denial) = opening(self, std::slice::from_ref(&claimed))
+        {
+            return Err(refused(denial));
+        }
+        let tree_accounts = self.tree_accounts(tree, &station, &profile);
+        let routes = match self.see_way(&node, &via, &tree_accounts) {
+            Way::Seen => vec![claimed],
+            Way::Unseen => Vec::new(),
+            Way::Pending => {
+                return Ok(pending_page(station, profile, named(&tree_accounts)));
             }
+        };
+        let from = match opening(self, &routes) {
+            TreeOpening::Refused(denial) => return Err(refused(denial)),
             TreeOpening::Open { from } => from,
         };
         let nothing = BTreeMap::new();
@@ -219,9 +279,15 @@ impl Node {
                     began: now,
                     used: now,
                     waiting: None,
+                    ways: Vec::new(),
                 }
             }
         };
+        if !routes.is_empty() && !browse.ways.contains(&via) {
+            browse.ways.push(via.clone());
+            let over = browse.ways.len().saturating_sub(WAYS_KEPT);
+            browse.ways.drain(..over);
+        }
         browse.used = now;
         // Newest first, the order is known only once all is listed.
         let wanted = match self.core.lists_newest_first(&node) {
@@ -248,18 +314,7 @@ impl Node {
             if now.saturating_sub(since) < LISTING_WAIT {
                 debug_assert!(waiting);
                 self.keep_browsing(browse);
-                return Ok(TreePage {
-                    state: TreeState::Pending,
-                    tree: tree.clone(),
-                    node: node.node.clone(),
-                    station,
-                    profile,
-                    accounts: named(&accounts),
-                    nodes: Vec::new(),
-                    items: Vec::new(),
-                    kept: false,
-                    next: None,
-                });
+                return Ok(pending_page(station, profile, named(&accounts)));
             }
             // What did not come in time is given up, and what came before it is shown.
             for (index, progress) in browse.pending.progress.iter_mut().enumerate() {
@@ -329,39 +384,11 @@ impl Node {
         }
         let ((nodes, entries), total, about) = shown;
 
-        // Each child node shown is reached through this node, by each way this node is reached.
-        let mut ways: Vec<Vec<NodeAt>> = match routes.is_empty() {
-            true => vec![vec![node.clone()]],
-            false => (routes.iter())
-                .map(|route| {
-                    let mut way = vec![node.clone()];
-                    way.extend(route.iter().take(ROUTE_AT_MOST - 1).cloned());
-                    way
-                })
-                .collect(),
-        };
-        ways.truncate(ROUTES_A_NODE);
-        let children: std::collections::BTreeSet<NodeAt> = (nodes.iter())
-            .map(|child| NodeAt {
-                source: node.source.clone(),
-                node: Some(child.key.clone()),
-            })
-            .collect();
-        // Past the most nodes with ways, the ways to the nodes not shown now are forgotten, those to the nodes shown kept.
-        let learnt = (children.iter())
-            .filter(|at| !self.tree_routes.contains_key(at))
-            .count();
-        if self.tree_routes.len() + learnt > ROUTED_NODES {
-            self.tree_routes.retain(|at, _| children.contains(at));
-        }
-        for at in children {
-            // The ways it was just listed through are kept as the latest, giving up the oldest past the most kept.
-            let known = self.tree_routes.entry(at).or_default();
-            known.retain(|way| !ways.contains(way));
-            known.extend(ways.iter().cloned());
-            let over = known.len().saturating_sub(ROUTES_A_NODE);
-            known.drain(..over);
-        }
+        // A child node is reached through this node and the way this node was reached.
+        let children_via = node.node.as_ref().map(|key| {
+            let way: Vec<&String> = (core::iter::once(key).chain(&via)).take(TREE_VIA).collect();
+            serde_json::to_string(&way).expect("keys are written as JSON")
+        });
 
         let end = offset.saturating_add(limit as usize);
         let next = (end < total || !complete).then(|| end.to_string());
@@ -419,7 +446,159 @@ impl Node {
             items,
             kept: from_cache,
             next,
+            children_via,
         })
+    }
+
+    /// The account the profile hears the source `tree` with as it acts on `station`, by the source's key; nothing for a
+    /// tree of the configuration or a source without accounts.
+    fn tree_accounts(
+        &self,
+        tree: &ConfigKey,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+    ) -> BTreeMap<ConfigKey, String> {
+        let has_accounts =
+            (self.config.sources.get(tree)).is_some_and(|written| !written.accounts.is_empty());
+        (has_accounts.then(|| self.core.account_on(tree, station, profile)))
+            .flatten()
+            .map(|account| (tree.clone(), account.to_string()))
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether the node sees that `via`, the keys of nodes of the tree of `node`, the nearest first, is a way to `node`:
+    /// each lists the one before, and the first `node`. A tree of the configuration says so itself. For a source's
+    /// tree, the node looks at what it holds: the listing of `node` that was seen through it, the listings of the nodes
+    /// of the way, what its cache kept of them; and lists a node of the way that it holds nothing of, as the profile's
+    /// account (`accounts`), `pending` meanwhile. A node of the way that does not list the one before, or that its tree
+    /// does not list for ten seconds, makes the way unseen.
+    fn see_way(
+        &mut self,
+        node: &NodeAt,
+        via: &[String],
+        accounts: &BTreeMap<ConfigKey, String>,
+    ) -> Way {
+        let Some(mut child) = node.node.clone() else {
+            return Way::Unseen;
+        };
+        if via.is_empty() {
+            return Way::Unseen;
+        }
+        let seen_before = (self.browsing.iter()).any(|browse| {
+            browse.pending.node == *node
+                && browse.pending.accounts == *accounts
+                && browse.ways.iter().any(|way| way == via)
+        });
+        if seen_before {
+            return Way::Seen;
+        }
+        let now = self.running;
+        for key in via {
+            let parent = NodeAt {
+                source: node.source.clone(),
+                node: Some(key.clone()),
+            };
+            let lists = match self.core.tree_lists(&parent, &child) {
+                Some(lists) => lists,
+                None => match self.lists_child(&parent, &child, accounts, now) {
+                    Way::Seen => true,
+                    Way::Unseen => false,
+                    Way::Pending => return Way::Pending,
+                },
+            };
+            if !lists {
+                return Way::Unseen;
+            }
+            child = key.clone();
+        }
+        Way::Seen
+    }
+
+    /// Whether the node `parent` of a source's tree lists a child node with the key `child` for `accounts`: from its
+    /// listing the node keeps, from what the cache kept of it, or else by listing it.
+    fn lists_child(
+        &mut self,
+        parent: &NodeAt,
+        child: &str,
+        accounts: &BTreeMap<ConfigKey, String>,
+        now: Duration,
+    ) -> Way {
+        let from = vec![parent.clone()];
+        let listed = |pending: &PendingNode| {
+            (shown_parts(pending).into_iter())
+                .flat_map(|(part, _)| part.map(|(nodes, _)| nodes).unwrap_or_default())
+                .any(|node| node.key == child)
+        };
+        let kept = (self.browsing.iter()).position(|browse| {
+            browse.pending.node == *parent
+                && browse.pending.from == from
+                && browse.pending.accounts == *accounts
+        });
+        if kept.is_none() {
+            let account = accounts.get(&parent.source).map(String::as_str);
+            let cached = (self.kept_node(parent, account, super::wall()))
+                .is_some_and(|(nodes, _)| nodes.iter().any(|node| node.key == child));
+            if cached {
+                return Way::Seen;
+            }
+            // An account the node knows is signed out is not asked.
+            let signed_out = (accounts.get(&parent.source))
+                .and_then(|account| {
+                    let account: jukelet_domain::id::Slug = account.parse().ok()?;
+                    self.accounts.get(&parent.source)?.get(&account).copied()
+                })
+                .is_some_and(|signed_in| !signed_in);
+            if signed_out {
+                return Way::Unseen;
+            }
+        }
+        let mut browse = match kept {
+            Some(index) => self.browsing.remove(index),
+            None => Browse {
+                pending: PendingNode::new(parent.clone(), from, accounts.clone()),
+                began: now,
+                used: now,
+                waiting: None,
+                ways: Vec::new(),
+            },
+        };
+        browse.used = now;
+        let mut seen = listed(&browse.pending);
+        while !seen && browse.pending.progress.iter().any(Progress::more) {
+            let (grew, waiting) = self.list_pages(&mut browse.pending);
+            if grew {
+                browse.waiting = None;
+            }
+            seen = listed(&browse.pending);
+            if waiting || !grew {
+                break;
+            }
+        }
+        let more = browse.pending.progress.iter().any(Progress::more);
+        let way = match (seen, more) {
+            (true, _) => Way::Seen,
+            (false, false) => Way::Unseen,
+            (false, true) => {
+                let since = *browse.waiting.get_or_insert(now);
+                match now.saturating_sub(since) < LISTING_WAIT {
+                    true => Way::Pending,
+                    false => {
+                        for progress in &mut browse.pending.progress {
+                            progress.failed = Some(format!(
+                                "it did not answer within {} s",
+                                LISTING_WAIT.as_secs()
+                            ));
+                        }
+                        Way::Unseen
+                    }
+                }
+            }
+        };
+        if !(browse.pending.progress.iter()).any(|progress| progress.failed.is_some()) {
+            self.keep_browsing(browse);
+        }
+        way
     }
 
     /// Asks each tree of `pending` that has more to list for its next page, within its source's budget, keeps what it

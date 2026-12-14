@@ -23,6 +23,14 @@ use serde::{Deserialize, Serialize};
 /// of a tree of the configuration lists its own child nodes and items, then the entries of the nodes of sources'
 /// trees it lists `from`.
 ///
+/// A node is inside the nodes it was opened through, as on a device, where a rule `explore: deny` names a node whose
+/// key does not say what is below it: `via` names them, as the answer that listed the node gave it in `children-via`.
+/// The node takes that way once it has seen each node of it list the next, from what it holds of their listings or by
+/// listing them, `pending` meanwhile; a way it cannot see is taken only to refuse, and the node is otherwise opened as
+/// from the library. Without `via`, the node is opened as from the library, as a key a household placed on a screen
+/// opens it. Whether a node opens depends on the way named and on what the trees list, not on what was listed
+/// before.
+///
 /// A source's tree is asked as the device asks it, within the source's requests a second (`requests-per-second`), and
 /// the node keeps what was listed for a minute, so that each page and each query sent again goes on from there. While
 /// a tree has not listed as far as the page asked for, the answer is `pending` and the same query is sent again a
@@ -32,8 +40,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// Refused with `validation` for a tree, a station, a profile or a node of a tree of the configuration that the node
 /// does not have (`unknown-tree`, `no-such-station`, `no-such-profile`, `no-such-node`; a private profile the caller
-/// may not see counts as one the node does not have), and for a `limit` of 0 or more than 100 or a cursor that is not
-/// one (`malformed`); with `permission` when no profile is named and the station's active one is a private profile the
+/// may not see counts as one the node does not have), and for a `limit` of 0 or more than 100, a cursor that is not
+/// one, or a `via` that is not a list of at most 16 keys or that is given for the top of a tree (`malformed`); with `permission` when no profile is named and the station's active one is a private profile the
 /// caller may not see (`private-profile`); with `restriction` when a rule `explore: deny` that binds the profile there
 /// keeps it from the node (`explore-denied`, naming the rule); and with `unavailable` when the source is not running
 /// (`unavailable`), has no tree (`not-supported`), needs the account to be signed in (`sign-in-needed`), is held back
@@ -62,6 +70,11 @@ pub struct ListTree {
     /// How many child nodes and entries a page holds at most together, from 1 to 100; 50 without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// The way the node was opened through: the `children-via` of the answer that listed it, a JSON list of the keys
+    /// of the nodes above it, the nearest first, at most 16, each of which lists the one before it and the first the
+    /// node. Without it, the node is opened as from the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 impl Operation for ListTree {
@@ -74,6 +87,9 @@ impl Operation for ListTree {
 
 /// The most child nodes and entries a page of a tree holds.
 pub const TREE_LIMIT: u32 = 100;
+
+/// The most nodes a way to a node of a tree names.
+pub const TREE_VIA: usize = 16;
 
 /// How many child nodes and entries a page of a tree holds when the query does not say.
 pub const TREE_PAGE: u32 = 50;
@@ -106,6 +122,10 @@ pub struct TreePage {
     /// The cursor of the next page; nothing after the last, and while `pending`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// The `via` that opens each child node on the page through this node: this node followed by the way it was
+    /// opened through. Nothing for the top of a tree, whose child nodes need no way, and while `pending`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children_via: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
