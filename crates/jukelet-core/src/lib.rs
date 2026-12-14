@@ -3953,17 +3953,17 @@ impl Core {
 
     /// The placements of the library's screens that a station shows to `profile`, by screen: on the screens it sees,
     /// without those it hides, those that open a screen it does not see and those `core.hidden` hides for it (F-SCR-1,
-    /// F-SRC-6), and on the screens of each mode that has screens of its own, which a station shows whichever profile
-    /// is active while the mode is. These are the placements whose presses go to its interaction records. Nothing for
-    /// a key that is no profile.
+    /// F-SRC-6), and as they are under each mode, on its screens where it has screens of its own, which a station
+    /// shows whichever profile is active while the mode is. These are the placements whose presses go to its
+    /// interaction records. Nothing for a key that is no profile.
     pub fn placements_seen(&self, profile: &ConfigKey) -> BTreeMap<ConfigKey, BTreeSet<Slug>> {
         let mut placements: BTreeMap<ConfigKey, BTreeSet<Slug>> = BTreeMap::new();
         let Some(profile) = self.profiles.get(profile) else {
             return placements;
         };
-        let modes = (self.mode_setups.values())
-            .filter(|mode| !mode.screens.is_empty())
-            .map(Some);
+        // Every mode, also one without screens of its own: a station shows the profile's screens under it with the
+        // values the mode sets, as after a switch of profile while it is active.
+        let modes = self.mode_setups.values().map(Some);
         for mode in [None].into_iter().chain(modes) {
             let (screens, _) = seen(&self.screens, &self.behaviours, profile, mode);
             for (key, screen) in screens {
