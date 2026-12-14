@@ -505,7 +505,11 @@ impl Playback {
 
     /// Plays a paused session that the output no longer holds again from where it is, as a new start; `surface`
     /// pressed for it, and is told if it cannot.
-    pub(super) fn play_again(&mut self, output: &ConfigKey, surface: SurfaceId) -> Vec<Output> {
+    pub(super) fn play_again(
+        &mut self,
+        output: &ConfigKey,
+        surface: Option<SurfaceId>,
+    ) -> Vec<Output> {
         let Some(session) = self.session(output) else {
             return Vec::new();
         };

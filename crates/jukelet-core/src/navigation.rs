@@ -478,6 +478,18 @@ impl Navigation {
             || (self.departed.iter()).any(|(left, trail)| left == name && on(trail))
     }
 
+    /// Whether a key of the station's screens stands for `item`: a placement of a screen of the library as the active
+    /// profile sees it, or of a screen the core made that a surface shows or may come back to, as the entries of a
+    /// container, a tree or a series. A press reaches only such an item; one the profile does not see is on none of
+    /// them.
+    pub(crate) fn offers(&self, item: ItemId) -> bool {
+        (self.screens.library.values())
+            .chain(self.screens.made.values())
+            .any(|screen| {
+                (screen.placements().iter()).any(|placement| placement.item() == Some(item))
+            })
+    }
+
     /// Whether an attached surface shows the screen `id`.
     pub(crate) fn shows(&self, id: &ScreenId) -> bool {
         (self.surfaces.values()).any(|shown| shown.trail.at.screen == *id)

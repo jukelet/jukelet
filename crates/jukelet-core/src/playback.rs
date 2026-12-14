@@ -422,6 +422,15 @@ impl Whose {
     }
 }
 
+/// What play and pause is asked to do: what a press on its key does, pause or go on as the output is, or only one of
+/// the two, as a call of the API asks (`playback.pause`, `playback.resume`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Toggle {
+    Either,
+    Pause,
+    Resume,
+}
+
 /// What account a session streams with, as its request was made.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum Holds {
@@ -1718,15 +1727,39 @@ impl Playback {
     /// active profile, from where `start_of` says for the item. What the output let go of while it was paused goes on
     /// instead from where it was left, in the session it was left in (D234). While a request is still starting, or
     /// nothing was asked for yet, the press changes nothing and says so (F-RULE-5).
+    ///
+    /// A call of the API that only pauses or only goes on (`toggle`) asks the same of the output where the press would
+    /// ask that, and changes nothing where the output is already where the call wants it; where the press would ask
+    /// the other, or nothing plays or is paused, a pause is refused as the press is. `surface` is none for a call.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn play_pause(
         &mut self,
         output: &ConfigKey,
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         replay: Replay,
+        toggle: Toggle,
         whose: Whose,
         start_of: impl FnOnce(ItemId) -> u64,
     ) -> Vec<Output> {
         let output = output.clone();
+        let pause = |output: ConfigKey| match toggle {
+            Toggle::Resume => Vec::new(),
+            _ => vec![
+                Output::Event(Event::PauseAsked {
+                    output: output.clone(),
+                }),
+                Output::Effect(Effect::Pause { output }),
+            ],
+        };
+        let resume = |output: ConfigKey| match toggle {
+            Toggle::Pause => Vec::new(),
+            _ => vec![
+                Output::Event(Event::ResumeAsked {
+                    output: output.clone(),
+                }),
+                Output::Effect(Effect::Resume { output }),
+            ],
+        };
         match self
             .session(&output)
             .map(|session| (session.state(), session.detached))
@@ -1735,6 +1768,8 @@ impl Playback {
             Some((SessionState::Interrupted, _)) => {
                 return vec![Output::Event(Event::PlayPauseRefused { surface, output })];
             }
+            // Paused already, for a call that pauses.
+            Some((SessionState::Paused, true)) if toggle == Toggle::Pause => return Vec::new(),
             // A paused session that the output no longer holds plays again from where it is.
             Some((SessionState::Paused, true)) => {
                 let mut outputs = self.play_again(&output, surface);
@@ -1753,18 +1788,10 @@ impl Playback {
             _ => {}
         }
         match self.now(&output).map(|now| now.live) {
-            Some(Live::Playing) => vec![
-                Output::Event(Event::PauseAsked {
-                    output: output.clone(),
-                }),
-                Output::Effect(Effect::Pause { output }),
-            ],
-            Some(Live::Paused) => vec![
-                Output::Event(Event::ResumeAsked {
-                    output: output.clone(),
-                }),
-                Output::Effect(Effect::Resume { output }),
-            ],
+            Some(Live::Playing) => pause(output),
+            Some(Live::Paused) => resume(output),
+            // What starts will play: a call that goes on has nothing to ask.
+            Some(Live::Starting) if toggle == Toggle::Resume => Vec::new(),
             // While a request starts there is nothing to pause yet, nor to play again.
             Some(Live::Starting) => {
                 vec![Output::Event(Event::PlayPauseRefused { surface, output })]
@@ -1772,20 +1799,14 @@ impl Playback {
             // Someone else plays there, or paused: the press pauses it or goes on with it through the output, and never
             // takes the output from it (D197). While it starts there is nothing to pause yet.
             _ if let Some(foreign) = self.foreign(&output) => match foreign.state {
-                Transport::Playing => vec![
-                    Output::Event(Event::PauseAsked {
-                        output: output.clone(),
-                    }),
-                    Output::Effect(Effect::Pause { output }),
-                ],
-                Transport::Paused => vec![
-                    Output::Event(Event::ResumeAsked {
-                        output: output.clone(),
-                    }),
-                    Output::Effect(Effect::Resume { output }),
-                ],
+                Transport::Playing => pause(output),
+                Transport::Paused => resume(output),
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },
+            // Nothing plays or is paused, and a call that pauses has nothing to pause.
+            _ if toggle == Toggle::Pause => {
+                vec![Output::Event(Event::PlayPauseRefused { surface, output })]
+            }
             // Nothing of Jukelet's or of anyone else plays or is paused: the item last asked for plays again, as the
             // key's `replay` says (D19). An output that cannot tell what others play on it does not say so: with
             // `always`, a press may take it from them, which the owner accepted; `after-stop` does not play again what
@@ -1807,8 +1828,7 @@ impl Playback {
                     // it is resumed: a press on play and pause changes neither whose it is nor what set it off (ADR
                     // 0014, ADR 0043). Played again as it ended, it is the press's.
                     let pressed = core::mem::replace(&mut self.cause, cause);
-                    let outputs =
-                        self.play(&output, Some(surface), item, origin, whose, start_ms, queue);
+                    let outputs = self.play(&output, surface, item, origin, whose, start_ms, queue);
                     self.cause = pressed;
                     outputs
                 }
