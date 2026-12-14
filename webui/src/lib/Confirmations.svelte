@@ -98,8 +98,8 @@
         const profiles = list(given.profiles);
         const may = scopes.length > 0 ? scopes.join(", ") : "?";
         const as = profiles.length > 0 ? `only as ${profiles.join(", ")}` : `as every profile ${confirmation.user} may`;
-        const days = text(given.days) ?? "90";
-        const lasting = `for ${days} days`;
+        const ends = confirmation["token-ends"];
+        const lasting = ends ? `until ${day(ends)}` : `for ${text(given.days) ?? "90"} days`;
         return `Make a new token “${field("name")}” for ${confirmation.user}, which may ${may}, ${as}, ${lasting}`;
       }
       case "token.revoke":
@@ -138,6 +138,10 @@
 
   const who = (confirmation: api.Confirmation): string =>
     `Asked by ${confirmation.user}'s program “${confirmation.token}”`;
+
+  /** The day of a time, as the browser's language writes it. */
+  const day = (at: string): string =>
+    new Date(at).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
 
   const time = (at: string): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
