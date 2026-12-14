@@ -45,6 +45,8 @@ pub struct Entry {
     pub description: Option<String>,
     pub takes_back: Vec<String>,
     pub paths: Vec<Vec<String>>,
+    /// Of `paths`, those whose edits only take away a reference to what the step removes ([`crate::node::Author`]).
+    pub references: Vec<Vec<String>>,
     /// The unified diffs of the documents the step touched.
     pub patch: String,
     /// Whether the documents were written and the step finished.
@@ -94,6 +96,9 @@ impl Entry {
         if !self.paths.is_empty() {
             text += &format!("Paths: {}\n", json(&self.paths));
         }
+        if !self.references.is_empty() {
+            text += &format!("References: {}\n", json(&self.references));
+        }
         text += match self.done {
             true => "State: done\n\n",
             false => "State: begun\n\n",
@@ -130,6 +135,7 @@ impl Entry {
             description: parsed(&fields, "Description")?,
             takes_back: parsed(&fields, "Takes-Back")?.unwrap_or_default(),
             paths: parsed(&fields, "Paths")?.unwrap_or_default(),
+            references: parsed(&fields, "References")?.unwrap_or_default(),
             patch: patch.into(),
             done: field("State")? == "done",
         })
@@ -546,7 +552,11 @@ mod tests {
             session: Some("panel-1".into()),
             description: Some("renamed \"the\" screen\nof stories".into()),
             takes_back: vec!["chg_one".into()],
-            paths: vec![vec!["screens".into(), "stories".into(), "name".into()]],
+            paths: vec![
+                vec!["screens".into(), "stories".into(), "name".into()],
+                vec!["profiles".into(), "leo".into(), "screens".into()],
+            ],
+            references: vec![vec!["profiles".into(), "leo".into(), "screens".into()]],
             patch,
             done,
         }

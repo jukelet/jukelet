@@ -1155,6 +1155,7 @@ impl Node {
             how: StepKind::Change,
             session: change.session.clone(),
             description: change.description.clone(),
+            references: Vec::new(),
         };
         // A change of no edits changes nothing.
         if change.edits.is_empty() {
@@ -1266,6 +1267,7 @@ impl Node {
             how: StepKind::Undo,
             session: undo.session.clone(),
             description: None,
+            references: Vec::new(),
         };
         let taken = TakeBack::One(step.clone());
         self.config_traced(
@@ -1288,6 +1290,7 @@ impl Node {
             how: StepKind::Revert,
             session: None,
             description: None,
+            references: Vec::new(),
         };
         let taken = TakeBack::One(revert.step.clone());
         self.config_traced(
@@ -1311,6 +1314,7 @@ impl Node {
             how: StepKind::Restore,
             session: None,
             description: None,
+            references: Vec::new(),
         };
         let taken = TakeBack::Since(restore.before.clone());
         self.config_traced(

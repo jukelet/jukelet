@@ -185,6 +185,7 @@ impl Editor {
             description: None,
             takes_back: Vec::new(),
             paths: Vec::new(),
+            references: Vec::new(),
             patch,
             done: true,
         };
@@ -465,6 +466,7 @@ impl Editor {
             description: step.author.description,
             takes_back: step.takes_back,
             paths: step.paths,
+            references: step.author.references,
             patch: journal::diff(current, after),
             done: false,
         };
@@ -592,7 +594,12 @@ impl Editor {
                 reason: Some("nothing-to-undo".into()),
             });
         };
-        Ok((step.id.clone(), step.paths.clone()))
+        // What only took a reference away is put back with the step, as it was taken with it: it asks nothing more.
+        let paths = (step.paths.iter())
+            .filter(|path| !step.references.contains(path))
+            .cloned()
+            .collect();
+        Ok((step.id.clone(), paths))
     }
 
     /// Takes back steps: applies their patches in reverse to the documents as they are, newest first, and makes that a
@@ -721,6 +728,7 @@ impl Editor {
                     "what {} said, from an earlier version of Jukelet, brought into the household's documents",
                     old.display()
                 )),
+                references: Vec::new(),
             },
             paths,
             takes_back: Vec::new(),

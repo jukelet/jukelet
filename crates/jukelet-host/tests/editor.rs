@@ -44,6 +44,7 @@ fn author(how: StepKind) -> Author {
         how,
         session: None,
         description: None,
+        references: Vec::new(),
     }
 }
 
@@ -549,6 +550,7 @@ fn a_step_cut_off_is_finished_or_undone_at_the_start() {
         description: None,
         takes_back: Vec::new(),
         paths: Vec::new(),
+        references: Vec::new(),
         patch: journal::diff(&before, &after),
         done: false,
     };

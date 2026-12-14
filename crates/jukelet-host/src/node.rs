@@ -375,6 +375,10 @@ pub struct Author {
     pub how: jukelet_api::config::StepKind,
     pub session: Option<String>,
     pub description: Option<String>,
+    /// The paths of the step's edits that only take away a reference to what it removes, as `tile.remove` takes the
+    /// tile out of a profile's hidden tiles (D596): kept with the step, so that `config.undo` asks no more of its
+    /// caller for them than the step asked.
+    pub references: Vec<Vec<String>>,
 }
 
 /// Which steps of the history of the configuration to take back.
@@ -5224,6 +5228,7 @@ impl Node {
             how: jukelet_api::config::StepKind::Node,
             session: None,
             description: change.description.clone(),
+            references: Vec::new(),
         };
         match self.change_household_documents(&change, author) {
             Ok(()) => {

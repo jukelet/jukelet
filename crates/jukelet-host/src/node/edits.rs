@@ -174,6 +174,12 @@ impl Node {
             edits: checked,
             cleanup,
         } = compile(&written.merged, &context)?;
+        // The paths of the edits that only take a reference away, kept with the step for `config.undo`.
+        let references: Vec<Vec<String>> = (cleanup.iter())
+            .map(|edit| match edit {
+                Edit::Set { path, .. } | Edit::Drop { path } => path.clone(),
+            })
+            .collect();
         let mut edits = checked.clone();
         edits.extend(cleanup);
         // A call a person approved is made only while it does what it did when it was kept for the person (D584).
@@ -248,6 +254,7 @@ impl Node {
             how: StepKind::Change,
             session: change.session.clone(),
             description: change.description.clone(),
+            references,
         };
         let mut stepped = None;
         self.config_traced(caller, audit::changed(&change), |node| {
