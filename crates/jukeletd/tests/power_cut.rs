@@ -17,8 +17,9 @@
 //! still be in the files after the cut, the deletion must be kept, the next start must purge, and the deleted plays
 //! must then be in no file of the state folder. A third kills the node again and again while it folds a long history
 //! into its totals and trims it (ADR 0017): after each kill the totals, the day index and the record of the fold must
-//! be what a fold at once of the entries up to that record gives, and no entry after it may be erased. The tests take
-//! turns, as they share the folder on LazyFS.
+//! be what a fold at once of the entries up to that record gives, and no entry after it may be erased; the interaction
+//! records, which the fold erases as it counts them in the same batch, must be counted once each, those left in their
+//! journal not at all. The tests take turns, as they share the folder on LazyFS.
 #![cfg(unix)]
 
 use jukelet_core::history::{self as recorded, Day, Entry, Folded};
@@ -618,19 +619,62 @@ const DETAIL_DAYS: i32 = 30;
 /// moment of up to 15 ms that it waits after.
 const LEFT: u64 = 4_000;
 
-/// Puts in the state folder `state` a new state database that holds `history` as the history of `everyone`, and nothing
-/// else: each round of the test of the fold begins from it, so that the fold and the trim are still ahead of the kill.
-fn seed_history(state: &Path, history: &[serde_json::Value]) {
+/// How many times the test of the fold kills the program, unless `JUKELET_POWER_CUT_KILLS` says otherwise: twice
+/// while it folds the history, twice while it trims and twice while it folds the interaction records.
+const FOLD_KILLS: u32 = 6;
+
+/// How many interaction records of `everyone` the test of the fold seeds a day.
+const PRESSES_A_DAY: u64 = 15;
+
+/// Puts in the state folder `state` a new state database that holds `history` as the history of `everyone`, and
+/// `records` as its interaction records, and nothing else: each round of the test of the fold begins from it, so that
+/// the fold and the trim are still ahead of the kill.
+fn seed_history(state: &Path, history: &[serde_json::Value], records: &[serde_json::Value]) {
     let _ = std::fs::remove_dir_all(state);
     std::fs::create_dir_all(state).unwrap();
     let mut store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
-    let batch = (history.iter())
-        .map(|entry| Written::Append {
-            journal: "history/everyone".into(),
-            entry: serde_json::to_vec(entry).unwrap(),
-        })
-        .collect();
+    let appended = |journal: &str, entries: &[serde_json::Value]| -> Vec<Written> {
+        (entries.iter())
+            .map(|entry| Written::Append {
+                journal: journal.into(),
+                entry: serde_json::to_vec(entry).unwrap(),
+            })
+            .collect()
+    };
+    let mut batch = appended("history/everyone", history);
+    batch.extend(appended("interactions/everyone", records));
     store.apply(batch).expect("the history is kept");
+}
+
+/// Presses of `everyone` on the tiles of `study`, [`PRESSES_A_DAY`] on each of the [`DAYS`] days up to `today`.
+fn presses(today: Date) -> Vec<serde_json::Value> {
+    ((today.days() - DAYS + 1)..=today.days())
+        .flat_map(|day| {
+            (0..PRESSES_A_DAY).map(move |press| {
+                serde_json::json!({
+                    "version": 1, "at": (day as u64) * 86_400_000 + press * 60_000, "confidence": "trusted",
+                    "date": Date::from_days(day).to_string(), "interaction": "pressed",
+                    "station": "study", "screen": "home", "placement": format!("tile-{}", press % 4),
+                })
+            })
+        })
+        .collect()
+}
+
+/// The first position the journal of `everyone`'s interaction records holds in the state database of `state`, read
+/// without writing; 0 where it holds none.
+fn first_record(state: &Path) -> u64 {
+    let first: Option<i64> = reading(state)
+        .query_row(
+            "SELECT min(position) FROM entries WHERE journal = 'interactions/everyone'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()
+        .flatten();
+    first
+        .and_then(|first| u64::try_from(first).ok())
+        .unwrap_or(0)
 }
 
 /// How far the fold and the trim of `everyone`'s history have got in the state database of `state`, read without
@@ -746,6 +790,8 @@ struct Kept {
     positions: Vec<u64>,
     totals: BTreeMap<String, Day>,
     index: BTreeMap<String, String>,
+    /// The positions of the interaction records left.
+    records: Vec<u64>,
 }
 
 impl Disk {
@@ -775,11 +821,18 @@ impl Disk {
         let index = (records("history-days/everyone").into_iter())
             .map(|record| (record.key, String::from_utf8(record.value).unwrap()))
             .collect();
+        let interactions = (store
+            .read("interactions/everyone", 0, 100_000)
+            .unwrap()
+            .iter())
+        .map(|entry| entry.position)
+        .collect();
         Kept {
             folded,
             positions,
             totals,
             index,
+            records: interactions,
         }
     }
 }
@@ -788,8 +841,56 @@ impl Disk {
 /// fold are those of a fold at once up to the record, every entry after it is still in the journal, and the trim took
 /// only a beginning of it, none of the days kept on `today`, the latest date the node can have read. The position the
 /// fold had got to.
-fn check_history(kept: &Kept, history: &[serde_json::Value], today: Date) -> u64 {
+fn check_history(
+    kept: &Kept,
+    history: &[serde_json::Value],
+    records: &[serde_json::Value],
+    today: Date,
+) -> u64 {
     let last = history.len() as u64;
+    // The interaction records: those before the first left are counted in the totals of their days, once, and none
+    // after it; the fold erases a beginning of their journal.
+    let all = records.len() as u64;
+    let counted = kept.records.first().map_or(all, |first| first - 1);
+    assert_eq!(
+        kept.records,
+        (counted + 1..=all).collect::<Vec<_>>(),
+        "the fold erases a beginning of the interaction records"
+    );
+    let mut presses: BTreeMap<String, u64> = BTreeMap::new();
+    for record in &records[..counted as usize] {
+        *presses
+            .entry(record["date"].as_str().unwrap().into())
+            .or_default() += 1;
+    }
+    let kept_presses: BTreeMap<String, u64> = (kept.totals.iter())
+        .map(|(date, day)| {
+            (
+                date.clone(),
+                day.presses.values().flat_map(BTreeMap::values).sum::<u64>(),
+            )
+        })
+        .filter(|(_, presses)| *presses > 0)
+        .collect();
+    assert_eq!(
+        kept_presses, presses,
+        "each record counted is counted once, at {counted}"
+    );
+    // The rest of the totals is the history's.
+    let totals: BTreeMap<String, Day> = (kept.totals.iter())
+        .map(|(date, day)| {
+            let mut day = day.clone();
+            day.take_interactions(Day::default());
+            (date.clone(), day)
+        })
+        .collect();
+    let kept = &Kept {
+        folded: kept.folded.clone(),
+        positions: kept.positions.clone(),
+        totals,
+        index: kept.index.clone(),
+        records: kept.records.clone(),
+    };
     let through = kept.folded.as_ref().map_or(0, |folded| folded.position);
     let (folded, totals, first) = folded_at_once(history, through);
     if let Some(record) = &kept.folded {
@@ -859,27 +960,31 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
     let state = disk.state.clone();
     let seeded = today();
     let history = long_history(seeded);
+    let records = presses(seeded);
     let last = history.len() as u64;
     let trimmed_by = first_kept(&history, seeded);
 
     let mut moments = Moments(seed());
     let kills =
-        std::env::var("JUKELET_POWER_CUT_KILLS").map_or(KILLS, |kills| kills.parse().unwrap());
+        std::env::var("JUKELET_POWER_CUT_KILLS").map_or(FOLD_KILLS, |kills| kills.parse().unwrap());
     for kill in 1..=kills {
-        seed_history(&state, &history);
+        seed_history(&state, &history, &records);
         let (mut program, _) = start(&file, &state);
-        // Odd kills come while the node folds, even ones while it trims: once the fold, or the trim, has gone past a
-        // position picked at random that leaves it some steps more, and a moment after that.
-        let folding = kill % 2 == 1;
-        let point = match folding {
-            true => moments.number(1, last - LEFT),
-            false => moments.number(2, trimmed_by - LEFT - 2),
+        // The kills come by turns while the node folds the history, while it trims, and while it folds the interaction
+        // records: once the fold, or the trim, has gone past a position picked at random that leaves it some steps
+        // more, and a moment after that.
+        let (folding, counting) = (kill % 3 == 1, kill % 3 == 0);
+        let point = match (folding, counting) {
+            (true, _) => moments.number(1, last - LEFT),
+            (_, true) => moments.number(2, records.len() as u64 - LEFT),
+            _ => moments.number(2, trimmed_by - LEFT - 2),
         };
         let reached = until_reached(|| {
             let (folded, begins) = progress(&state);
-            match folding {
-                true => folded >= point,
-                false => begins >= point,
+            match (folding, counting) {
+                (true, _) => folded >= point,
+                (_, true) => first_record(&state) >= point,
+                _ => begins >= point,
             }
         });
         assert!(reached, "the node gets past {point}");
@@ -889,16 +994,25 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
         program.0.wait().unwrap();
         disk.cut();
         let kept = disk.history();
-        let now = check_history(&kept, &history, today());
+        let now = check_history(&kept, &history, &records, today());
         let begins = kept.positions.first().copied();
+        let left = kept.records.len();
         eprintln!(
             "kill {kill}, {moment:?} after {} reached {point}: folded to {now} of {last}, the journal begins at \
-             {begins:?}",
-            if folding { "the fold" } else { "the trim" }
+             {begins:?}, {left} interaction records left",
+            match (folding, counting) {
+                (true, _) => "the fold",
+                (_, true) => "the fold of the interaction records",
+                _ => "the trim",
+            }
         );
-        match folding {
-            true => assert!(now < last, "the kill came while the node folded"),
-            false => assert!(
+        match (folding, counting) {
+            (true, _) => assert!(now < last, "the kill came while the node folded"),
+            (_, true) => assert!(
+                left > 0,
+                "the kill came while the node counted the interaction records"
+            ),
+            _ => assert!(
                 begins.is_some_and(|begins| begins < trimmed_by),
                 "the kill came while the node trimmed"
             ),
@@ -919,7 +1033,11 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
     drop(program);
     assert!(done, "the last run folds the whole history and trims it");
     let kept = disk.history();
-    assert_eq!(check_history(&kept, &history, today()), last);
+    assert_eq!(check_history(&kept, &history, &records, today()), last);
+    assert!(
+        kept.records.is_empty(),
+        "every interaction record is counted"
+    );
     assert!(
         kept.positions.first().copied().is_some_and(trimmed_to),
         "the journal begins with the first play of the month kept: {:?}",

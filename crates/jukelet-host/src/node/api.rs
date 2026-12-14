@@ -1377,6 +1377,11 @@ impl Node {
         // journal that ever had entries says that it was recorded, also one recorded before profiles were named.
         let known = self.core.profile(profile).is_some()
             || (self.store.last(&jukelet_core::history::journal(profile))).map_err(unavailable)?
+                > 0
+            || (self
+                .store
+                .last(&jukelet_core::history::interactions(profile)))
+            .map_err(unavailable)?
                 > 0;
         if !known || !crate::permissions::may_act_as(caller, profile) {
             return Err(Error {
@@ -1386,6 +1391,9 @@ impl Node {
             });
         }
         let period = period_of(delete.from.as_deref(), delete.to.as_deref())?;
+        // The interaction records that wait in memory are kept first, so that the deletion takes those of its period
+        // too rather than leave them to be written after it.
+        self.keep_soon();
         let part = history_trim::delete(&*self.store, profile, period, delete.after)
             .map_err(unavailable)?;
         let mut batch = Vec::new();

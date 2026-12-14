@@ -79,6 +79,16 @@ first. The totals of other days, whose plays may no longer be kept, stay as they
 those are. It is refused while the node runs, and where the machine's clock is before every play of a history, as it
 would count none of them: set the clock right first.
 
+## Statistics
+
+Where the household switched statistics on as well, and the profile did not switch them off, the node also counts what
+the profile does on the stations: each press on a tile of a screen, each press a rule refused, with the rule, each time
+wrong PINs locked the switching to a profile with a PIN and each press that asked for one meanwhile, and the count of
+each limit when its day ended. A press is written within two seconds, with the presses that came meanwhile, so a power
+cut in those seconds loses them. The node adds them to the profile's totals of each day with the plays, and erases each
+once it is counted: only the counts are kept, as long as the totals. `jukeletd history rebuild` keeps what the totals
+of a day counted of them, as it cannot count them again. Nothing shows them yet.
+
 ## How long it is kept
 
 The node keeps the plays of the last 90 days of the household, today among them, and the totals of the last 3 years,
@@ -114,7 +124,7 @@ node erase by that date.
 jukelet history delete --profile mia --yes
 ```
 
-deletes the profile's whole history, its totals with it. With `--from` and `--to` it deletes only the plays that
+deletes the profile's whole history, its totals and statistics with it. With `--from` and `--to` it deletes only the plays that
 started on those days, and the totals of those days, also where the plays are no longer kept; plays without a day go
 only with the whole history. It says how many entries, a start and an end of each play, and how many days' totals it
 deleted. `--yes` says that you mean it: a deletion cannot be undone. The
@@ -153,8 +163,8 @@ A deletion does not reach these, which still say what the profile played; `jukel
   and the counters of its limits;
 - the log of the rules, which notes the plays a rule refused, by item;
 - the node's log in the system's journal, which notes each press, what the device showed and what played;
-- how many entries the history ever had, kept under its name `history/<profile>`, so that the node never numbers two
-  entries alike;
+- how many entries the history ever had, and how many records its statistics had, kept under their names
+  `history/<profile>` and `interactions/<profile>`, so that the node never numbers two entries alike;
 - what the file system or the memory card keeps of the places where the data was.
 
 ## Who may read and delete it

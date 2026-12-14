@@ -14,7 +14,9 @@
 //! index is never wrong for a period, only less useful.
 
 use super::trim::{TRIMMED, TRIMMED_KEY};
-use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION, What};
+use jukelet_core::history::{
+    self as recorded, Day, Entry, Folded, Interaction, TOTALS_VERSION, What,
+};
 use jukelet_core::storage::{Store, StoreError, Write};
 use jukelet_core::time::Date;
 use jukelet_domain::id::ConfigKey;
@@ -123,10 +125,18 @@ pub(crate) struct Step {
     pub(crate) caught_up: bool,
     /// The entries that could not be read, by their position, with why; they count to nothing.
     pub(crate) unreadable: Vec<(u64, String)>,
+    /// The interaction records that could not be read, by their position, with why; they count to nothing.
+    pub(crate) unreadable_records: Vec<(u64, String)>,
 }
 
-/// One step of the fold of `profile`'s history: at most `limit` entries after the record of the last fold, made into
-/// the batch that keeps them in the totals with the record. Nothing to write where nothing follows the record.
+/// One step of the fold of `profile`'s history: at most `limit` entries after the record of the last fold, and while
+/// fewer are left, as many of its interaction records, made into the batch that keeps them in the totals with the
+/// record and erases the interaction records it read. Nothing to write where nothing follows the record and no
+/// interaction record waits.
+///
+/// An interaction record lives only until it is counted: the journal of a profile's interaction records holds only those
+/// no fold has counted, so the fold reads it from its beginning and needs no record of how far it got, and a batch the
+/// store does not take leaves them to be read again.
 pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result<Step, NotFolded> {
     let journal = recorded::journal(profile);
     let mut folded = folded(store, profile)?.unwrap_or_default();
@@ -135,12 +145,7 @@ pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result
         folded.position.saturating_add(1),
         usize::try_from(limit).unwrap_or(usize::MAX),
     )?;
-    let Some(through) = read.last().map(|last| last.position) else {
-        return Ok(Step {
-            caught_up: true,
-            ..Step::default()
-        });
-    };
+    let through = read.last().map(|last| last.position);
     let mut step = Step {
         caught_up: (read.len() as u64) < limit,
         ..Step::default()
@@ -152,14 +157,50 @@ pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result
             Err(error) => step.unreadable.push((stored.position, error.to_string())),
         }
     }
+    // The interaction records, with what is left of the step.
+    let left = limit.saturating_sub(entries.len() as u64 + step.unreadable.len() as u64);
+    let interactions = recorded::interactions(profile);
+    let records_read = match step.caught_up && left > 0 {
+        true => store.read(
+            &interactions,
+            0,
+            usize::try_from(left).unwrap_or(usize::MAX),
+        )?,
+        false => Vec::new(),
+    };
+    step.caught_up &= (records_read.len() as u64) < left;
+    let mut records = Vec::with_capacity(records_read.len());
+    for stored in &records_read {
+        match serde_json::from_slice::<Interaction>(&stored.entry) {
+            Ok(record) => records.push((stored.position, record)),
+            Err(error) => step
+                .unreadable_records
+                .push((stored.position, error.to_string())),
+        }
+    }
+    if through.is_none() && records_read.is_empty() {
+        return Ok(step);
+    }
     let mut totals_of = BTreeMap::new();
-    for date in recorded::dates(&folded, &entries) {
+    let wanted: BTreeSet<Date> = (recorded::dates(&folded, &entries).into_iter())
+        .chain(recorded::interaction_dates(&records))
+        .collect();
+    for date in wanted {
         if let Some(day) = day(store, profile, date)? {
             totals_of.insert(date, day);
         }
     }
-    let folding = recorded::fold(&mut folded, &mut totals_of, &entries, through);
-    for date in &folding.changed {
+    let mut changed = BTreeSet::new();
+    let mut first = BTreeMap::new();
+    let mut undated_starts = Vec::new();
+    if let Some(through) = through {
+        let folding = recorded::fold(&mut folded, &mut totals_of, &entries, through);
+        changed.extend(folding.changed);
+        first = folding.first;
+        undated_starts = folding.undated;
+    }
+    changed.extend(recorded::fold_interactions(&mut totals_of, &records));
+    for date in &changed {
         if let Some(day) = totals_of.get(date) {
             step.writes.push(Write::Put {
                 collection: totals(profile),
@@ -168,7 +209,7 @@ pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result
             });
         }
     }
-    for (date, position) in &folding.first {
+    for (date, position) in &first {
         // A date the index has keeps its first position, which is before this one.
         if store.get(&days(profile), &date.to_string())?.is_none() {
             step.writes.push(Write::Put {
@@ -178,18 +219,28 @@ pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result
             });
         }
     }
-    for position in &folding.undated {
+    for position in &undated_starts {
         step.writes.push(Write::Put {
             collection: days(profile),
             key: undated(*position),
             value: Vec::new(),
         });
     }
-    step.writes.push(Write::Put {
-        collection: FOLDED.into(),
-        key: profile.to_string(),
-        value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
-    });
+    if through.is_some() {
+        step.writes.push(Write::Put {
+            collection: FOLDED.into(),
+            key: profile.to_string(),
+            value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
+        });
+    }
+    // Every interaction record read is counted, or cannot be read and counts to nothing: none is read again.
+    if let (Some(first), Some(last)) = (records_read.first(), records_read.last()) {
+        step.writes.push(Write::Erase {
+            journal: interactions,
+            from: first.position,
+            before: last.position + 1,
+        });
+    }
     Ok(step)
 }
 
@@ -396,6 +447,10 @@ pub fn present(now: SystemTime) -> Date {
 /// over in finding that first start: a clock that ran ahead for a while dates its plays ahead, and the retention, which
 /// erases no play of a date it keeps, leaves them at the journal's beginning, before plays of the days they hide. One
 /// batch: a rebuild that fails changes nothing, and one made again changes nothing more.
+///
+/// The interaction records are erased as the fold counts them, so a rebuild cannot make their totals again: a day it
+/// makes keeps what its totals counted of them, unless they cannot be read, and the records not counted yet stay for
+/// the node's fold.
 pub fn rebuild(
     store: &mut dyn Store,
     profile: &ConfigKey,
@@ -477,8 +532,14 @@ pub fn rebuild(
             _ => rebuilt.kept.push(key),
         }
     }
-    for (date, day) in made.iter().filter(|(date, _)| made_from(date)) {
+    for (date, day) in made.iter_mut().filter(|(date, _)| made_from(date)) {
         rebuilt.made += 1;
+        // What the day's totals count of the interaction records stays: the records went as they were counted.
+        match self::day(&*store, profile, *date) {
+            Ok(Some(kept)) => day.take_interactions(kept),
+            Ok(None) | Err(NotFolded::Unreadable(_)) => {}
+            Err(NotFolded::Store(error)) => return Err(error),
+        }
         batch.push(Write::Put {
             collection: totals(profile),
             key: date.to_string(),
@@ -654,6 +715,12 @@ impl Schedule {
                     said.push(format!(
                         "the entry {position} of the history of {profile} cannot be read: {error}; it counts to no \
                          total"
+                    ));
+                }
+                for (position, error) in step.unreadable_records {
+                    said.push(format!(
+                        "the interaction record {position} of {profile} cannot be read: {error}; it counts to no \
+                         total, and goes"
                     ));
                 }
                 if step.caught_up {
