@@ -683,3 +683,61 @@ fn an_answer_reads_a_bounded_part_of_the_totals() {
         .unwrap();
     assert_eq!(month.all.plays, 3_100);
 }
+
+/// A node that starts after a run in which its clock jumped ahead finds the count towards that date, and its clock is
+/// right again: the present date is within a day of the last trim's, which the trim goes by, though the count stays
+/// until the trim next looks at it, after the fold the node begins at its start. The answers cut by that date and say
+/// what the household keeps meanwhile too.
+#[test]
+fn a_count_towards_a_date_left_from_a_run_before_cuts_by_the_present_date() {
+    let mut store = MemoryStore::default();
+    let batch = [
+        ("date", "2026-12-14"),
+        // An earlier run counted ten minutes towards a date months ahead.
+        ("waiting", "2027-03-01 600"),
+    ]
+    .into_iter()
+    .map(|(key, value)| Write::Put {
+        collection: "history-trimmed".into(),
+        key: key.into(),
+        value: value.as_bytes().to_vec(),
+    })
+    .chain((1..=20).map(|day| Write::Put {
+        collection: "history-totals/mia".into(),
+        key: format!("2026-11-{day:02}"),
+        value: br#"{"version":1,"plays":1,"heard-ms":1000}"#.to_vec(),
+    }))
+    .collect();
+    store.apply(batch).unwrap();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("statistics")
+        .join("left-waiting");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = parse(HOME, "home.yaml").expect("the document is valid");
+    let plugins = Simulators::default();
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    node.use_clock(Box::new(Set(Arc::new(Mutex::new(NOON)))));
+    let parent = member();
+    let mia = node
+        .statistics_listening(&parent, &listening("mia", "2026-11-20", "2026-12-31"))
+        .unwrap();
+    assert_eq!(mia.kept_from.as_deref(), Some("2026-12-01"));
+    assert_eq!(
+        mia.days.last().map(|day| day.date.as_str()),
+        Some("2026-12-14")
+    );
+    let status = node
+        .history_status(
+            &parent,
+            &Status {
+                profile: key("mia"),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        status.keeps_from.map(|keeps| keeps.today).as_deref(),
+        Some("2026-12-14")
+    );
+}
