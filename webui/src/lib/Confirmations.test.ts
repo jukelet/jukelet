@@ -83,7 +83,7 @@ describe("what waits for a person to confirm it", () => {
     expect(sent(fetch, "confirmation.approve")).toEqual([]);
   });
 
-  it("says what a new token may do, as which profiles and for how long, and what period a deletion takes", async () => {
+  it("says what a new token may do, as which profiles and until when, and what period a deletion takes", async () => {
     node({
       "confirmation.list": [
         [
@@ -97,6 +97,13 @@ describe("what waits for a person to confirm it", () => {
                 days: 7,
               }),
               confirmation("4444444444444444", "token.make", { name: "plain", scopes: ["control"] }),
+              confirmation(
+                "4545454545454545",
+                "token.make",
+                { name: "ending", scopes: ["read"] },
+                "pending",
+                { "token-ends": "2027-01-13T18:00:00Z" },
+              ),
               confirmation("5555555555555555", "history.delete", {
                 profile: "mia",
                 from: "2026-12-01",
@@ -119,6 +126,16 @@ describe("what waits for a person to confirm it", () => {
     expect(
       within(waiting).getByText(
         "Make a new token “plain” for ada, which may control playback, as every profile ada may, for 90 days",
+      ),
+    ).toBeTruthy();
+    const ends = new Date("2027-01-13T18:00:00Z").toLocaleDateString([], {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+    expect(
+      within(waiting).getByText(
+        `Make a new token “ending” for ada, which may see what was played, as every profile ada may, until ${ends}`,
       ),
     ).toBeTruthy();
     expect(within(waiting).getByText("Delete what mia listened to from 2026-12-01 to 2026-12-07")).toBeTruthy();
