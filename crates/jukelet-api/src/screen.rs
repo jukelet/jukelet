@@ -275,6 +275,6 @@ impl Operation for RemoveScreen {
     const NAME: &'static str = "screen.remove";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditConfiguration;
-    const BY_TOKEN: ByToken = ByToken::Allowed;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = Edited;
 }
