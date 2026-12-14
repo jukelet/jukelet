@@ -261,19 +261,42 @@ fn confidence(confidence: jukelet_core::time::Confidence) -> jukelet_api::rules:
     }
 }
 
-/// How many household dates a period of statistics has at most: a year, a leap year's too.
+/// How many household dates a period of `statistics.listening` has at most: a year, a leap year's too.
 pub(crate) const DAYS_AT_ONCE: i32 = 366;
+
+/// How many household dates a period of `statistics.top` has at most: a month. It reads each day's whole record, some
+/// 20 KB for a day that names the most a day names, and its answer needs every day of the period, so that its period,
+/// not a budget, bounds what it reads.
+pub(crate) const TOP_DAYS_AT_ONCE: i32 = 31;
+
+/// How many bytes of records of totals an answer of `statistics.listening` reads at most, past which it answers the
+/// days it read and where to go on: an answer runs on the node's thread, where a press waits for it. A year of days of
+/// a few kilobytes each is one answer; a year of the largest records takes some seven.
+pub(crate) const LISTENING_BYTES_AT_ONCE: usize = 1_024 * 1_024;
 
 /// How many records of totals are read from the store at once: a day's is up to some 20 KB.
 const TOTALS_READ_AT_ONCE: usize = 16;
 
-/// A record of a day's totals as far as a chart of listening needs it: the rest of the record is passed over.
+/// A record of a day's totals as far as a chart of listening needs it: the fields it does not name are passed over as
+/// they are parsed, not kept. The day's plays in all are its fields `plays` and `heard-ms` ([`Day::all`]).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) struct Listened {
     version: u32,
-    #[serde(flatten)]
-    pub(crate) all: Count,
+    #[serde(default)]
+    plays: u64,
+    #[serde(default)]
+    heard_ms: u64,
+}
+
+impl Listened {
+    /// The day's plays in all.
+    pub(crate) fn all(&self) -> Count {
+        Count {
+            plays: self.plays,
+            heard_ms: self.heard_ms,
+        }
+    }
 }
 
 /// What a record of totals says of its form.
@@ -293,17 +316,34 @@ impl Versioned for Day {
     }
 }
 
-/// The totals of `profile` on the dates from `first` to `last` that have them, oldest first, read as `T`, and the
-/// dates whose records could not be read or are of a form this node does not know.
+/// What a reading of totals found.
+#[derive(Debug)]
+pub(crate) struct Totals<T> {
+    /// The records of the dates that have them, oldest first.
+    pub(crate) found: Vec<(Date, T)>,
+    /// The dates whose records could not be read or are of a form this node does not know.
+    pub(crate) unreadable: Vec<Date>,
+    /// The last date read, where the reading stopped at its budget of bytes before the period's last date: the dates
+    /// up to it are read whole.
+    pub(crate) stopped_at: Option<Date>,
+}
+
+/// The totals of `profile` on the dates from `first` to `last`, read as `T`, of at most `budget` bytes of records but
+/// at least one record.
 pub(crate) fn totals<T: DeserializeOwned + Versioned>(
     store: &dyn Store,
     profile: &ConfigKey,
     first: Date,
     last: Date,
-) -> Result<(Vec<(Date, T)>, Vec<Date>), StoreError> {
+    budget: usize,
+) -> Result<Totals<T>, StoreError> {
     let collection = super::fold::totals(profile);
-    let mut found = Vec::new();
-    let mut unreadable = Vec::new();
+    let mut read = Totals {
+        found: Vec::new(),
+        unreadable: Vec::new(),
+        stopped_at: None,
+    };
+    let mut bytes = 0_usize;
     let mut next = first.to_string();
     loop {
         let piece = store.scan(&collection, &next, TOTALS_READ_AT_ONCE)?;
@@ -315,15 +355,20 @@ pub(crate) fn totals<T: DeserializeOwned + Versioned>(
                 continue;
             };
             if date > last {
-                return Ok((found, unreadable));
+                return Ok(read);
             }
             match serde_json::from_slice::<T>(&record.value) {
-                Ok(day) if day.version() <= TOTALS_VERSION => found.push((date, day)),
-                _ => unreadable.push(date),
+                Ok(day) if day.version() <= TOTALS_VERSION => read.found.push((date, day)),
+                _ => read.unreadable.push(date),
+            }
+            bytes = bytes.saturating_add(record.key.len() + record.value.len());
+            if bytes >= budget && date < last {
+                read.stopped_at = Some(date);
+                return Ok(read);
             }
         }
         if !full {
-            return Ok((found, unreadable));
+            return Ok(read);
         }
     }
 }
