@@ -431,21 +431,43 @@ impl Node {
     /// Hands the core `input`, a call of playback on `output`, and answers with its refusal where the core refused it
     /// ([`Event::CallRefused`]), which comes first among the step's events: a refused play in the API's words, a rule
     /// that keeps what someone else paused from going on, and `refused` for play and pause or next and previous that
-    /// had nothing to act on.
+    /// had nothing to act on. Otherwise whether the call waits for the entry it goes on to ([`Event::CallWaits`]) and
+    /// still does at the end of its step. Only what the call's own step led to counts: what comes of the node's going
+    /// on after it, as another call's wait that ends, is not this call's.
     fn call_playback(
         &mut self,
         output: &ConfigKey,
         input: Input,
         refused: impl Fn(&ConfigKey) -> Error,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let before = self.events.len();
         self.step(input);
+        let answer = self.answer_of_call(
+            &self.events[before.min(self.events.len())..],
+            output,
+            refused,
+        );
         self.pump();
-        let events = &self.events[before.min(self.events.len())..];
+        answer
+    }
+
+    /// What a call of playback on `output` is answered, from the events of its step: see [`Self::call_playback`].
+    fn answer_of_call(
+        &self,
+        events: &[Event],
+        output: &ConfigKey,
+        refused: impl Fn(&ConfigKey) -> Error,
+    ) -> Result<bool, Error> {
         let called =
             |event: &Event| matches!(event, Event::CallRefused { output: on } if on == output);
         if !events.iter().any(called) {
-            return Ok(());
+            // An entry described within the step went on to play, or the call waits for it still.
+            let waits = (events.iter().rev()).find_map(|event| match event {
+                Event::CallWaits { output: on } if on == output => Some(true),
+                Event::PlayRequested { output: on, .. } if on == output => Some(false),
+                _ => None,
+            });
+            return Ok(waits.unwrap_or(false));
         }
         let refusal = (events.iter()).find_map(|event| match event {
             Event::PlayRefused { reason, .. } => {
@@ -498,6 +520,7 @@ impl Node {
             message: format!("the item was not played on '{output}'"),
             reason: None,
         })
+        .map(drop)
     }
 
     /// `playback.pause`: pauses what plays on an output as the key of play and pause of the station on it does.
@@ -515,6 +538,7 @@ impl Node {
             ),
             reason: Some("nothing-to-pause".into()),
         })
+        .map(drop)
     }
 
     /// `playback.resume`: goes on with what is paused on an output as the key of play and pause of the station on it
@@ -534,6 +558,7 @@ impl Node {
             ),
             reason: Some("nothing-to-resume".into()),
         })
+        .map(drop)
     }
 
     /// `playback.next`: the next entry of the list what plays on an output came from, as the station's key does.
@@ -565,18 +590,16 @@ impl Node {
             forward,
         };
         let which = if forward { "next" } else { "previous" };
-        self.call_playback(output, input, |output| Error {
+        // An entry whose source has not answered yet is asked again as time goes by: the call does not hold the node
+        // for it, and says so. Only this call's wait counts, not the queue's going on by itself to an entry.
+        let waiting = self.call_playback(output, input, |output| Error {
             kind: ErrorKind::Conflict,
             message: format!(
                 "there is no {which} entry for what plays on '{output}': it came from no list, or is at that end of it"
             ),
             reason: Some("nothing-to-skip".into()),
         })?;
-        // An entry whose source has not answered yet is asked again as time goes by: the call does not hold the node
-        // for it, and says so. Only this call's wait counts, not the queue's going on by itself to an entry.
-        Ok(SkipAsked {
-            waiting: self.core.call_skip_awaited(output),
-        })
+        Ok(SkipAsked { waiting })
     }
 
     /// The household's profile where the household has one of its own, named by `household.profile` or keyed

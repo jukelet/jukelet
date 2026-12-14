@@ -420,6 +420,7 @@ struct Remote {
     changed: Changed,
     broken: Rc<std::cell::Cell<bool>>,
     waiting: Rc<std::cell::Cell<u32>>,
+    describing: Rc<std::cell::Cell<u32>>,
     paged: Rc<std::cell::Cell<usize>>,
     entries_away: Rc<std::cell::Cell<bool>>,
     searching: Rc<std::cell::Cell<u32>>,
@@ -490,6 +491,10 @@ impl Source for Remote {
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<PlayableForm>, Error> {
         self.called();
+        if self.describing.get() > 0 {
+            self.describing.set(self.describing.get() - 1);
+            return Err(Error::Timeout);
+        }
         self.reach()?.forms(id, account)
     }
     fn artwork(
@@ -652,6 +657,9 @@ pub struct Simulators {
     /// How many more times the sources answer `timeout` when asked for the entries of a container, as a source that
     /// asks on a thread of its own does until its answer comes.
     pub waiting: Rc<std::cell::Cell<u32>>,
+    /// How many more times the sources answer `timeout` when asked for the forms of an item, as a source that asks on
+    /// a thread of its own does until its answer comes.
+    pub describing: Rc<std::cell::Cell<u32>>,
     /// How many pages of child nodes and of entries the sources' trees were asked for.
     pub paged: Rc<std::cell::Cell<usize>>,
     /// While set, the trees list child nodes but not entries, as a directory whose categories the plugin has and
@@ -756,6 +764,7 @@ impl Plugins for Simulators {
                     changed: self.changed.clone(),
                     broken: self.broken.clone(),
                     waiting: self.waiting.clone(),
+                    describing: self.describing.clone(),
                     paged: self.paged.clone(),
                     entries_away: self.entries_away.clone(),
                     searching: self.searching.clone(),
