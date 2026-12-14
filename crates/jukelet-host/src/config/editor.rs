@@ -274,12 +274,18 @@ impl Editor {
 
     /// The configuration as its layers write it, merged: what a command that changes one thing at a time reads to
     /// find the keys, orders and lists it changes.
-    pub fn written(&self) -> Result<serde_json::Map<String, Value>, Error> {
+    pub fn written(&self) -> Result<super::commands::Layered, Error> {
         let (layers, _) = self.read()?;
         let effective = layers
             .effective()
             .map_err(|problems| unreadable(&problems))?;
-        Ok(effective.document().clone())
+        let below = layers
+            .below_household()
+            .map_err(|problems| unreadable(&problems))?;
+        Ok(super::commands::Layered {
+            merged: effective.document().clone(),
+            below,
+        })
     }
 
     /// What of the documents `layers` has the step being made must keep, if it is made for a caller who is not told of

@@ -613,7 +613,7 @@ impl Configuration for Changes {
         self.editor.borrow().preview(edits)
     }
 
-    fn written(&mut self, _: &Node) -> Result<serde_json::Map<String, serde_json::Value>, Refused> {
+    fn written(&mut self, _: &Node) -> Result<jukelet_host::config::commands::Layered, Refused> {
         self.editor.borrow().written()
     }
 

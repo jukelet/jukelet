@@ -12,7 +12,7 @@ use super::api::no_configuration_files;
 use super::{Author, Configuration};
 use crate::audit;
 use crate::caller::Caller;
-use crate::config::commands::{self, Compiled, Context, Written};
+use crate::config::commands::{self, Compiled, Context, Layered, Written};
 use jukelet_api::Operation;
 use jukelet_api::behaviour::{ClearBehaviour, SetBehaviour};
 use jukelet_api::config::{Change, Edited, StepKind};
@@ -44,8 +44,8 @@ macro_rules! asked {
 }
 
 impl Node {
-    /// The configuration as its layers write it, merged.
-    fn written(&mut self) -> Result<Written, Error> {
+    /// The configuration as its layers write it, merged, and what is below the household's documents.
+    fn written(&mut self) -> Result<Layered, Error> {
         if self.configuration.is_none() {
             return Err(no_configuration_files());
         }
@@ -88,8 +88,9 @@ impl Node {
         let context = Context {
             item: &item,
             slot_takes: &slot_takes,
+            below: &written.below,
         };
-        let Compiled { key, edits } = compile(&written, &context)?;
+        let Compiled { key, edits } = compile(&written.merged, &context)?;
         crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
         let answer = |made: bool, step: Option<String>, patch: String| Edited {
             key: key.clone(),
@@ -145,7 +146,7 @@ impl Node {
     ) -> Result<ScreenList, Error> {
         crate::permissions::check::<ListScreens>(caller, None)?;
         let ListScreens {} = query;
-        Ok(commands::list_screens(&self.written()?))
+        Ok(commands::list_screens(&self.written()?.merged))
     }
 
     /// `screen.get`.
@@ -155,7 +156,7 @@ impl Node {
         query: &GetScreen,
     ) -> Result<ScreenDetails, Error> {
         crate::permissions::check::<GetScreen>(caller, None)?;
-        commands::screen_details(&self.written()?, &query.screen.to_string())
+        commands::screen_details(&self.written()?.merged, &query.screen.to_string())
     }
 
     /// `screen.create`.

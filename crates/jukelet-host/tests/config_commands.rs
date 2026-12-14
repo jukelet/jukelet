@@ -854,3 +854,106 @@ fn an_answer_reads_back() {
     let back: Edited = serde_json::from_value(value).unwrap();
     assert_eq!(back, made);
 }
+
+/// A household that shows a pack's screen, whose tiles the pack says.
+const WITH_PACK: &str = r#"schema: 1
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+    selectable-profiles: [family, leo]
+profiles:
+  family: { name: Family, home: tales/stories }
+  leo: { name: Leo, home: tales/stories }
+"#;
+
+const PACK_MANIFEST: &str = "schema: 1\nid: tales\nname: { en: Tales }\nversion: 1.0.0\n";
+
+const PACK_SCREENS: &str = r#"schema: 1
+screens:
+  stories:
+    name: Stories
+    placements:
+      louder: { order: 10, label: Louder, action: volume.step, with: { by: 5 } }
+      wolf: { order: 20, label: Wolf, action: say.time }
+  more:
+    name: More
+"#;
+
+/// A node of [`WITH_PACK`] with the pack `tales` among its packs.
+fn start_with_pack(name: &str) -> (Node, PathBuf) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("config-commands")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    let home = folder.join("home");
+    let pack = folder.join("packs/tales");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(home.join("home.yaml"), WITH_PACK).unwrap();
+    std::fs::write(pack.join("pack.yaml"), PACK_MANIFEST).unwrap();
+    std::fs::write(pack.join("stories.yaml"), PACK_SCREENS).unwrap();
+    let packs = folder.join("packs");
+    let config = Layers::read_with_packs(&home, Some(&packs))
+        .unwrap()
+        .config()
+        .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&home).with_packs(&packs);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    (node, home)
+}
+
+/// A tile a pack says is changed so that nothing of what the pack said of what it changed stays beside the new: the
+/// pack's `with: { by: 5 }` goes with its `volume.step`, and a `profile.switch` has `with: { profile }` alone.
+#[test]
+fn a_tile_of_a_pack_is_changed_whole() {
+    let (mut node, _home) = start_with_pack("pack-update");
+    let local = Caller::local();
+    let made = node
+        .tile_update(
+            &local,
+            &UpdateTile {
+                screen: key("tales/stories"),
+                tile: key("louder"),
+                content: Some(TileContent::Action(ActionStep {
+                    action: "profile.switch".into(),
+                    with: Some(json!({ "profile": "leo" })),
+                })),
+                label: Some("Leo".into()),
+                icon: None,
+                unset: Vec::new(),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .expect("the pack's `by` does not stay beside `profile`");
+    assert!(made.step.is_some());
+    let detail = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("tales/stories"),
+            },
+        )
+        .unwrap();
+    let louder = detail
+        .tiles
+        .iter()
+        .find(|tile| tile.tile.as_str() == "louder")
+        .unwrap();
+    assert_eq!(
+        louder.content,
+        Some(TileContent::Action(ActionStep {
+            action: "profile.switch".into(),
+            with: Some(json!({ "profile": "leo" })),
+        }))
+    );
+}

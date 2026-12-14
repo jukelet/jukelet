@@ -986,7 +986,7 @@ impl jukelet_host::node::Configuration for Kept {
     fn written(
         &mut self,
         _: &Node,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, jukelet_api::error::Error> {
+    ) -> Result<jukelet_host::config::commands::Layered, jukelet_api::error::Error> {
         self.editor.written()
     }
     fn overrides(

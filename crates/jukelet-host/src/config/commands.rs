@@ -28,12 +28,49 @@ use serde_json::{Map, Value, json};
 /// The configuration as written, merged from its layers.
 pub type Written = Map<String, Value>;
 
+/// The configuration as written: merged from every layer, and what the defaults and the packs say below the
+/// household's documents.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layered {
+    pub merged: Written,
+    pub below: Written,
+}
+
 /// What the node knows beyond what the configuration writes.
 pub struct Context<'a> {
     /// Where an item is at its source, by its identifier: its source's key and the source's identifier of it.
     pub item: &'a dyn Fn(ItemId) -> Option<(String, String)>,
     /// Whether a slot of the screen's layout template takes a key of a grid.
     pub slot_takes: &'a dyn Fn(&str, Grid, Position) -> bool,
+    /// What the defaults and the packs say, below the household's documents.
+    pub below: &'a Written,
+}
+
+/// What `keys` lead to in `written`, if anything.
+fn under<'a>(written: &'a Written, keys: &[&str]) -> Option<&'a Value> {
+    let (first, rest) = keys.split_first()?;
+    (rest.iter()).try_fold(written.get(*first)?, |value, key| value.get(*key))
+}
+
+/// A value put where the defaults or the packs said `below`, so that nothing of theirs stays beside it: a map is put
+/// key by key over what is below it, so each key it lacks that they have is taken away with the marker, at any depth.
+fn replacing(below: Option<&Value>, new: Value) -> Value {
+    match (below, new) {
+        (Some(Value::Object(below)), Value::Object(mut new)) => {
+            for (key, value) in below {
+                match new.remove(key) {
+                    Some(given) => {
+                        new.insert(key.clone(), replacing(Some(value), given));
+                    }
+                    None => {
+                        new.insert(key.clone(), json!({ REMOVE: true }));
+                    }
+                }
+            }
+            Value::Object(new)
+        }
+        (_, new) => new,
+    }
 }
 
 /// A command made into edits: the key of what it makes or changes, and the edits, in their order.
@@ -662,13 +699,15 @@ pub fn update_tile(
             }
         }
         for (field, value) in fields {
-            // A map is put key by key: the old one goes first, so that nothing of it stays.
-            if found.get(&field).is_some_and(Value::is_object) {
-                edits.push(Edit::Drop { path: at(&field) });
-            }
+            // A map is put key by key over the household's own, which loses the keys it does not have; what the
+            // defaults or a pack say of it is taken away with the marker.
+            let below = under(
+                context.below,
+                &["screens", &screen_key, "placements", &key, &field],
+            );
             edits.push(Edit::Set {
                 path: at(&field),
-                value,
+                value: replacing(below, value),
             });
         }
     }
@@ -679,12 +718,13 @@ pub fn update_tile(
         });
     }
     if let Some(icon) = &command.icon {
-        if found.contains_key("icon") {
-            edits.push(Edit::Drop { path: at("icon") });
-        }
+        let below = under(
+            context.below,
+            &["screens", &screen_key, "placements", &key, "icon"],
+        );
         edits.push(Edit::Set {
             path: at("icon"),
-            value: icon_value(icon)?,
+            value: replacing(below, icon_value(icon)?),
         });
     }
     for part in &command.unset {
