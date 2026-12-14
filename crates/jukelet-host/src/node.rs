@@ -2375,6 +2375,7 @@ impl Node {
             .retain(|_, (pending, _)| !from_replaced(pending));
         self.further
             .retain(|_, further| !from_replaced(&further.pending));
+        self.forget_browsing(from_replaced);
     }
 
     pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
@@ -5964,6 +5965,7 @@ impl Node {
             .retain(|_, further| !of_the_account(&further.pending));
         self.renewing
             .retain(|_, (pending, _)| !of_the_account(pending));
+        self.forget_browsing(of_the_account);
         // A listing under way read what the cache kept before it was forgotten: it goes on without it. A search
         // by letters reads nothing from the cache.
         for (pending, _) in self.listing_nodes.values_mut() {

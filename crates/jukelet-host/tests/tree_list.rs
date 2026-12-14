@@ -678,3 +678,31 @@ fn a_wait_the_service_asked_for_refuses_only_what_must_be_asked() {
     let kept = listed(&mut node, &sam);
     assert_eq!((paths(&kept), kept.kept), (vec!["sam/1"], true));
 }
+
+/// A source whose plugin a change of the configuration made again is listed by the new plugin: what the old one
+/// listed is not kept, as its cursors are the old plugin's.
+#[test]
+fn a_source_made_again_is_listed_by_its_new_plugin() {
+    use jukelet_plugin_simulators::Node as Entry;
+    let (mut node, plugins) = start(HOUSEHOLD);
+    let sam = list("catalogue", Some("sam"));
+    assert_eq!(paths(&listed(&mut node, &sam)), ["sam/1"]);
+    plugins.changed.set(Some(|| {
+        jukelet_plugin_simulators::SimulatedSource::new(vec![Entry::folder(
+            "sam",
+            "Sam",
+            vec![Entry::track(
+                "sam/2",
+                "Another fire",
+                stream("https://service.example/another-fire"),
+            )],
+        )])
+    }));
+    let document = HOUSEHOLD.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, settings: { many: 3 } }\n",
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    assert_eq!(paths(&listed(&mut node, &sam)), ["sam/2"]);
+}
