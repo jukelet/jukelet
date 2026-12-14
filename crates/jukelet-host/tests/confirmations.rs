@@ -1004,3 +1004,50 @@ fn an_approved_scene_runs_only_while_it_does_the_same() {
     );
     assert_eq!(volume(at), before, "no step of the scene ran");
 }
+
+/// A token's change of the configuration that sets what can grant access, as a password in a plugin's settings or a
+/// header of a request, is refused outright (`person-needed`), not kept: kept, it would be shown as it was sent in the
+/// WebUI and to whoever lists what waits, though the configuration shows it to nobody. A change of the same sections
+/// without such a value still waits for a person.
+#[test]
+fn a_change_that_sets_what_grants_access_is_never_kept_to_be_shown() {
+    let server = serve_with_a_scene("secret-not-kept");
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(
+        at,
+        &ada,
+        "assistant",
+        json!(["read", "control", "administration"]),
+    ));
+    let set = |path: Value, value: Value| json!({ "edits": [{ "set": { "path": path, "value": value } }] });
+    let header = set(
+        json!(["http-requests", "heating", "headers", "Authorization"]),
+        json!("Bearer jukelet-made-up-secret"),
+    );
+    let password = set(
+        json!(["outputs", "browser", "settings", "password"]),
+        json!("jukelet-made-up-secret"),
+    );
+    let address = set(
+        json!(["http-requests", "heating", "url"]),
+        json!("http://someone:jukelet-made-up-secret@127.0.0.1:9/down"),
+    );
+    for change in [header, password, address] {
+        let refused = command(at, &assistant, "config.change", change);
+        assert_eq!(status_and_reason(&refused), (403, json!("person-needed")));
+        assert!(!String::from_utf8_lossy(&refused.body).contains("jukelet-made-up-secret"));
+    }
+    let listed = query(at, &ada, "confirmation.list").json();
+    assert_eq!(listed["confirmations"], json!([]), "{listed}");
+    // A change of the same section that grants nothing waits for a person, as before.
+    waiting(&command(
+        at,
+        &assistant,
+        "config.change",
+        set(
+            json!(["http-requests", "heating", "url"]),
+            json!("http://127.0.0.1:9/up"),
+        ),
+    ));
+}
