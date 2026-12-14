@@ -1051,3 +1051,96 @@ fn a_change_that_sets_what_grants_access_is_never_kept_to_be_shown() {
         ),
     ));
 }
+
+/// A call nobody answers is in the audit trail as expired soon after its time is up, also while nobody asks the node
+/// about what waits, and it says that it ended when its time was up.
+#[test]
+fn a_call_nobody_answers_is_audited_as_expired_while_nobody_asks() {
+    let clock = AccessClock::held(None);
+    let server = serve(clock.clone());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    ));
+    clock.advance(Duration::from_secs(16 * 60));
+    // Only the audit trail is read: nothing asks about what waits.
+    let mut expired = Vec::new();
+    for _ in 0..150 {
+        expired = audited(at, &ada, "confirmation-expired");
+        if !expired.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        expired.len(),
+        1,
+        "the expiry was audited while nobody asked"
+    );
+    clock.advance(Duration::from_secs(30 * 60));
+    let told = confirmation(at, &assistant, &id).unwrap();
+    assert_eq!(told["state"], "expired");
+    assert_eq!(told["decided"], told["expires"], "{told}");
+}
+
+/// The node of [`WITH_A_MODE`] that keeps its state, the audit trail among it, in the folder `name`, as it was left.
+fn serve_keeping(folder: &std::path::Path) -> Server {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let listen = Listen {
+        local: Local::SignsIn,
+        clock: AccessClock::system(),
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let folder = folder.to_owned();
+    Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::parse(WITH_A_MODE, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let store = jukelet_host::storage::SqliteStore::open(folder.join("state.db"))
+            .map_err(|error| vec![error.to_string()])?;
+        let mut node = Node::start_keeping(
+            &folder,
+            Box::new(store),
+            &config,
+            &Simulators::default(),
+            None,
+        )?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// A call that waits as the node stops, which forgets it, is in the audit trail as expired: the trail has no call
+/// asked for without an end where the node stopped as it should.
+#[test]
+fn a_call_that_waits_as_the_node_stops_is_audited_as_expired() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("confirmations")
+        .join("stopped");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let server = serve_keeping(&folder);
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    ));
+    assert!(audited(at, &ada, "confirmation-expired").is_empty());
+    drop(server);
+
+    let server = serve_keeping(&folder);
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    assert_eq!(audited(at, &ada, "confirmation-asked").len(), 1);
+    assert_eq!(audited(at, &ada, "confirmation-expired").len(), 1);
+}

@@ -187,7 +187,9 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
   answered one for an hour. Only one that is over gives way to a new one; one that waits or is being made does not.
 
 The audit trail has each confirmation asked, approved, denied and expired, with the operation but without its
-arguments.
+arguments. One that nobody answers is written as expired within seconds of its time being up, and its `decided` is the
+end of its time; one that still waits as the node stops is written as expired then. Only a node that did not stop as it
+should, as one whose power was cut, leaves a confirmation asked for without an end.
 
 `token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends one
 at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
