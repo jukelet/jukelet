@@ -96,7 +96,8 @@ pub enum TilePosition {
     Before(#[schemars(with = "String")] Slug),
     /// Just after the tile with this key.
     After(#[schemars(with = "String")] Slug),
-    /// A key of one variant of a fixed layout, as `{ "variant": "8x4", "row": 1, "column": 3 }`.
+    /// A key of one variant of a fixed layout, as `{ "variant": "8x4", "row": 1, "column": 3 }`; refused with
+    /// `not-fixed` on a screen laid out automatically.
     Cell(GridCell),
 }
 

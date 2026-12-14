@@ -7695,7 +7695,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A key of one variant of a fixed layout, as `{ \"variant\": \"8x4\", \"row\": 1, \"column\": 3 }`.",
+            "description": "A key of one variant of a fixed layout, as `{ \"variant\": \"8x4\", \"row\": 1, \"column\": 3 }`; refused with\n`not-fixed` on a screen laid out automatically.",
             "properties": {
               "cell": {
                 "$ref": "#/components/schemas/GridCell"
