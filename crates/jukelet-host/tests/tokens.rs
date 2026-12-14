@@ -1894,15 +1894,29 @@ fn a_token_is_told_the_operations_it_may_call() {
         assert!(!read.contains(operation), "{operation}: {read:?}");
     }
     let control = operations("ada", json!(["control"]));
-    for operation in [
-        "surface.press",
-        "playback.stop",
-        "scene.run",
-        "favourite.set",
-    ] {
+    for operation in ["surface.press", "playback.stop", "scene.run"] {
         assert!(control.contains(operation), "{operation}: {control:?}");
     }
-    assert!(!control.contains("rules.log") && !control.contains("station.start-mode"));
+    // Without `read`, and without private profiles of its user's own, the token may view and act as no profile, so
+    // what names one is refused it for every profile, and is not among what it may call.
+    for operation in [
+        "rules.log",
+        "station.start-mode",
+        "history.list",
+        "rules.explain",
+        "favourite.set",
+        "profile.favourites",
+    ] {
+        assert!(!control.contains(operation), "{operation}: {control:?}");
+    }
+    // A user's own private profiles are those `control` acts as: such a token may set their favourites.
+    let own = with_token(Role::Member, None, &["dad"], &[], &[Scope::Control], None).unwrap();
+    let callable = permissions::callable(&own, Some(false));
+    assert!(callable.contains(&"favourite.set") && !callable.contains(&"history.list"));
+    let both = operations("ada", json!(["read", "control"]));
+    for operation in ["favourite.set", "profile.favourites", "history.list"] {
+        assert!(both.contains(operation), "{operation}: {both:?}");
+    }
     let administration = operations("ada", json!(["administration"]));
     assert!(administration.contains("config.change") && administration.contains("user.list"));
     for confirmed in [

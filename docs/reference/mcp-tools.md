@@ -7,9 +7,9 @@ is an operation of the node's API, named as the operation with its dots as under
 fields. A tool that reads asks a query of the node; one that changes something sends a command.
 
 With a token, a tool is offered only where the token may call it: its column Scope names the scopes that let a token
-call it, as far as the token's user may (`any` for every scope). Where a tool names a profile, the node answers
-it only for one the token may view, which `read` gives, or act as, which `read` gives and `control` gives for its
-user's own private profiles. Without a token, every tool below is offered.
+call it, as far as the token's user may (`any` for every scope), for a user without private profiles of its
+own, whom `control` also lets act as those. Where a tool names a profile, the node answers it only for one the
+token may view or act as. Without a token, every tool below is offered.
 
 ## Tools
 
@@ -18,19 +18,19 @@ user's own private profiles. Without a token, every tool below is offered.
 | `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – | administration |
 | `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` | any |
 | `config_schema` | reads | The JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults. | optional: `section` | any |
-| `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` | control |
-| `history_list` | reads | What a profile listened to, oldest first, a play to an entry. | `profile`; optional: `after`, `from`, `to` | any |
+| `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` | read + control |
+| `history_list` | reads | What a profile listened to, oldest first, a play to an entry. | `profile`; optional: `after`, `from`, `to` | read |
 | `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – | any |
 | `node_overview` | reads | The surfaces and outputs of the node, for a client that does not know their names yet. | – | any |
 | `playback_now-playing` | reads | What Jukelet is playing on an output. | `output` | any |
 | `playback_set-volume` | changes | Set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling. | `output`, `percent` | control |
 | `playback_stop` | changes | Stop what Jukelet plays on an output. | `output` | control |
-| `profile_favourites` | reads | The favourites of a profile, the one it marked last first. | `profile` | control |
-| `rules_explain` | reads | What the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule. | optional: `item`, `profile`, `station` | any |
+| `profile_favourites` | reads | The favourites of a profile, the one it marked last first. | `profile` | read + control |
+| `rules_explain` | reads | What the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule. | optional: `item`, `profile`, `station` | read |
 | `rules_log` | reads | What the household's rules did, oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. | optional: `after`, `rule`, `station` | read |
 | `scene_run` | changes | Run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it does: its steps are first checked as that key's would be, for the station's active profile, and if one would be refused, none runs and the call is refused with `step-refused`, saying which step and why. | `scene`, `station` | control |
 | `screen_users` | reads | The profiles that use a screen of the library: those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library. | `screen` | any |
-| `series_entries` | reads | A series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry. | `series`; optional: `profile` | any |
+| `series_entries` | reads | A series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry. | `series`; optional: `profile` | read |
 | `source_search` | reads | What the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station. | `query`, `source`; optional: `cursor`, `limit`, `profile`, `station`, `types` | any |
 | `station_blocked` | reads | The interactions a station blocked: wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence. | `station`; optional: `after` | read |
 | `station_mode` | reads | The mode active on a station, if one is, and the modes of the configuration, which can be started there. | `station` | any |

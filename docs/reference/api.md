@@ -52,7 +52,8 @@ and is no tunnel or VPN (point-to-point, as WireGuard, Tailscale or `utun`), and
 own password stays signed in where it changed it. A session whose user may no longer act as its acting profile is taken
 for none, and its cookie away; signing in again says why. `session.status` says whom the node takes the caller for,
 and, to any caller but one who has not signed in, the operations it may call in `operations`, as far as their
-permission and a token's scopes say before a call is read: one that names a profile may still be refused for it.
+permission and a token's scopes say before a call is read. One about a profile is listed only for a caller that may
+view, or act as, some profile, and may still be refused for the profile it names.
 
 A user who sets its own password with `user.set-password`, an administrator too, gives the one it has in
 `current-password`, so that a browser left signed in does not let whoever has it lock the user out. A wrong one is
