@@ -666,6 +666,19 @@ pub fn update_screen(
 ) -> Result<Compiled, Error> {
     let key = command.screen.to_string();
     let found = screen(written, &key)?;
+    // A screen made fixed is given its first variants around the slots of its template as the node has it now; with
+    // the template changed in the same call they would be around the old one's.
+    let template_changes =
+        command.template.is_some() || command.unset.contains(&ScreenPart::Template);
+    if template_changes && command.layout == Some(LayoutMode::Fixed) && variants(found).is_empty() {
+        return Err(refused(
+            "template-and-layout",
+            format!(
+                "the screen '{key}' is given its first fixed layout around the slots of its template, so its template \
+                 is changed first and its layout made fixed in a second call"
+            ),
+        ));
+    }
     let mut edits = Vec::new();
     if let Some(name) = &command.name {
         edits.push(set(&["screens", &key, "name"], json!(name)));

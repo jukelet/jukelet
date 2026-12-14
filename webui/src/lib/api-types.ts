@@ -5138,7 +5138,9 @@ export interface components {
         /**
          * @description `screen.update`: change a screen's name, layout template or layout, or take the template or the layout away
          *     with `unset`. What is not given stays as it is. A layout turned `automatic` keeps the variants of its
-         *     fixed layout, for when it is turned `fixed` again.
+         *     fixed layout, for when it is turned `fixed` again. A screen without variants made `fixed` is given its first ones
+         *     around the slots of its template, so a change of its template in the same call is refused
+         *     (`template-and-layout`): the template is changed first, and the layout made fixed in a second call.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
