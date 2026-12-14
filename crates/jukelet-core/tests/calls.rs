@@ -57,8 +57,15 @@ fn config(rules: Json) -> Config {
     let document = json!({
         "schema": 1,
         "outputs": { "speaker": { "plugin": "simulated-output" } },
-        "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
-        "profiles": { "family": { "name": "Family", "home": "home" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "family",
+            "selectable-profiles": ["family", "mia"]
+        } },
+        "profiles": {
+            "family": { "name": "Family", "home": "home" },
+            "mia": { "name": "Mia", "home": "home" }
+        },
         "screens": {
             "home": {
                 "name": "Home",
@@ -582,4 +589,86 @@ fn a_call_on_an_output_two_stations_share_acts_on_the_one_that_started_what_play
             user: Some("dad".into()),
         }
     );
+}
+
+/// An item hidden from the profile is not played by a call, also while the node has not described it yet: it is hidden
+/// by what it is, before its type is known.
+#[test]
+fn an_item_hidden_from_the_profile_is_not_played_also_before_it_is_described() {
+    let document = json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
+        "profiles": { "family": { "name": "Family", "home": "home" } },
+        "screens": { "home": { "name": "Home", "placements": {
+            "song": { "order": 1, "item": SONG },
+            "story": { "order": 2, "item": STORY }
+        } } },
+        "items": { STORY: { "core.hidden": true } }
+    });
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup::new(
+            key("hall"),
+            config.stations[0].profiles.clone(),
+            config.stations[0].output.clone(),
+        )],
+        screens: config.screens.clone(),
+        // The story is placed and not described yet.
+        items: vec![item(SONG, "song", ItemType::Track, false)],
+        behaviours: config.behaviours.clone(),
+        ..Default::default()
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    assert!(core.offers(&key("hall"), id(SONG)));
+    assert!(!core.offers(&key("hall"), id(STORY)));
+    assert_eq!(
+        core.step(play(STORY)),
+        call_refused(
+            Event::PlayRefused {
+                surface: None,
+                item: id(STORY),
+                reason: Refusal::UnknownItem,
+            },
+            "speaker",
+        )
+    );
+}
+
+/// A call's pause waits for the output's answer also after the station switched its profile, which takes the keys'
+/// wait away: going on before the output said it paused is still refused.
+#[test]
+fn a_call_s_pause_waits_for_its_answer_across_a_switch_of_the_profile() {
+    let mut core = start(json!({}));
+    let speaker = key("speaker");
+    let (played, _) = asked(&core.step(play(SONG))).unwrap();
+    report(&mut core, played, Transport::Playing);
+    core.step(Input::Pause {
+        output: speaker.clone(),
+    });
+    // Mia becomes active: the keys go home, and a press would no longer wait.
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("mia"),
+    });
+    assert_eq!(core.active_profile(&key("hall")).unwrap().key, key("mia"));
+    assert!(core.answer_owed(&speaker));
+    let refused = core.step(Input::Resume {
+        output: speaker.clone(),
+        user: None,
+    });
+    assert!(!has(&refused, &Effect::Resume { output: speaker }));
 }
