@@ -3528,8 +3528,11 @@ impl Core {
         let (shown, home) = seen(&self.screens, &self.behaviours, profile, mode);
         let station = &mut self.stations[s];
         // The keys may mean something else now, so a press on play and pause no longer waits for its answer, as after
-        // a change of the configuration that changes the keys.
-        station.toggled = None;
+        // a change of the configuration that changes the keys. A call's pause or going on pressed no key: it waits on
+        // for the output's answer.
+        if (station.toggled.as_ref()).is_some_and(|toggled| toggled.key.is_some()) {
+            station.toggled = None;
+        }
         let mut outputs = station.navigation.restart(home.clone());
         // The listener sees the screens without what is hidden for them, and with what is hidden only for the one
         // before. Every surface is home already, which the screens all have.
@@ -7980,8 +7983,10 @@ impl Core {
         let marks = !keys && !output && same_items;
         let station = &mut self.stations[s];
         // A press on play and pause waits for its answer while the keys and the output are as they were: items that
-        // only their sources changed, as the node finds every minute (D20), leave it.
-        if keys || output {
+        // only their sources changed, as the node finds every minute (D20), leave it. A call's pause or going on pressed
+        // no key, and waits on while the output is the same.
+        let pressed = (station.toggled.as_ref()).is_some_and(|toggled| toggled.key.is_some());
+        if output || (keys && pressed) {
             station.toggled = None;
         }
         // What an oops would restore belongs to the output the station had, and so does the state of a press that
@@ -10606,16 +10611,15 @@ impl Core {
             return false;
         };
         let station = &self.stations[s];
-        let hidden = (self.playback.item(item)).is_some_and(|known| {
-            let context = Context {
-                profile: Some(&station.active),
-                item_type: known.item_type,
-                item: Some(item),
-                mode: self.modes.active(&station.key),
-                ..Context::default()
-            };
-            self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
-        });
+        // An item the node has not described yet has no type, and is hidden as the item itself is.
+        let context = Context {
+            profile: Some(&station.active),
+            item_type: (self.playback.item(item)).and_then(|known| known.item_type),
+            item: Some(item),
+            mode: self.modes.active(&station.key),
+            ..Context::default()
+        };
+        let hidden = self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true));
         !hidden && station.navigation.offers(item)
     }
 
