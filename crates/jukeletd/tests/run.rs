@@ -278,7 +278,10 @@ fn the_radio_source_checks_its_stations() {
     assert!(said.contains("no http or https address"), "{said}");
     let (code, said) = with(r#"[{ key: trojka, url: "http://a.test/x" }]"#);
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("needs 'name'"), "{said}");
+    assert!(
+        said.contains("'stations[0]': missing field `name`"),
+        "{said}"
+    );
     let twice = r#"[{ key: a, name: A, url: "http://a.test/a" }, { key: a, name: B, url: "http://a.test/b" }]"#;
     let (code, said) = with(twice);
     assert_eq!(code, Some(1), "{said}");
@@ -320,9 +323,9 @@ fn the_podcast_source_checks_its_feeds() {
     let said = with(r#"{ feeds: [{ key: Stories, url: "https://a.test/f.xml" }] }"#);
     assert!(said.contains("'Stories' is not a key"), "{said}");
     let said = with(r#"{ feeds: [{ key: stories }] }"#);
-    assert!(said.contains("needs 'url'"), "{said}");
+    assert!(said.contains("'feeds[0]': missing field `url`"), "{said}");
     let said = with(r#"{ feeds: [{ key: stories, url: "https://a.test/f.xml", name: 7 }] }"#);
-    assert!(said.contains("'name' of the feed at 0"), "{said}");
+    assert!(said.contains("'feeds[0].name': invalid type"), "{said}");
     let twice =
         r#"{ feeds: [{ key: a, url: "https://a.test/a" }, { key: a, url: "https://a.test/b" }] }"#;
     assert!(with(twice).contains("given twice"));
