@@ -1108,7 +1108,7 @@ mod tests {
              for one the\n\
              token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` without one is offered \
              every tool below\n\
-             but those a person confirms first.\n\n\
+             but those a person confirms first and `confirmation_list`, as nothing of its own waits.\n\n\
              A tool that a person confirms first is not made when an assistant calls it: the answer says that it \
              waits, with an\n\
              identifier, and a signed-in person approves or denies it in the WebUI within 15 minutes \

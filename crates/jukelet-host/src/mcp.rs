@@ -177,7 +177,12 @@ impl Server {
     pub fn new(ask: Ask) -> Self {
         let mut server = Self::with_token(ask);
         server.scoped = false;
-        (server.tools).retain(|tool| tool.by_token != jukelet_api::ByToken::Confirmed);
+        // Nothing waits for a person without a token, so there is nothing to list either: a list would give the
+        // calls of every token, which the local caller, as an administrator, sees.
+        (server.tools).retain(|tool| {
+            tool.by_token != jukelet_api::ByToken::Confirmed
+                && tool.operation != "confirmation.list"
+        });
         server
     }
 
@@ -1080,6 +1085,37 @@ mod tests {
         // A request that names the newer revision is still served by it, in the same process.
         let modern = server.answer(&modern(4, "tools/list", json!({}))).unwrap();
         assert_eq!(modern["result"]["resultType"], "complete");
+    }
+
+    /// Without a token nothing waits for a person, so neither a command a person confirms first nor the list of what
+    /// waits is offered: the list would give the local caller's view, every token's calls, and the node is not asked.
+    #[test]
+    fn without_a_token_nothing_that_waits_is_offered_nor_listed() {
+        let (mut server, asked) = serving(|_| Ok(json!({ "confirmations": [] })));
+        let tools = server.answer(&modern(1, "tools/list", json!({}))).unwrap();
+        let names: Vec<&str> = (tools["result"]["tools"].as_array().unwrap().iter())
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(!names.contains(&"confirmation_list"), "{names:?}");
+        assert!(!names.contains(&"station_start-mode"), "{names:?}");
+        let called = server
+            .answer(&modern(
+                2,
+                "tools/call",
+                json!({ "name": "confirmation_list" }),
+            ))
+            .unwrap();
+        assert!(
+            called.get("error").is_some() || called["result"]["isError"] == true,
+            "{called}"
+        );
+        assert!(
+            !asked
+                .borrow()
+                .iter()
+                .any(|asked| matches!(asked, Asked::Query(name, _) if name == "confirmation.list")),
+            "the node was asked for the list"
+        );
     }
 
     /// An assistant reads what a profile a station offers listened to (F-STAT-4); of a private profile, or of a key that
