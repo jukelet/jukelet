@@ -8044,7 +8044,7 @@
       },
       "UpdateScreen": {
         "additionalProperties": false,
-        "description": "`screen.update`: change a screen's name, layout template or layout, or take the template or the layout away\nwith `unset`. What is not given stays as it is. A layout turned `automatic` keeps the variants of its\nfixed layout, for when it is turned `fixed` again.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`screen.update`: change a screen's name, layout template or layout, or take the template or the layout away\nwith `unset`. What is not given stays as it is. A layout turned `automatic` keeps the variants of its\nfixed layout, for when it is turned `fixed` again. A screen without variants made `fixed` is given its first ones\naround the slots of its template, so a change of its template in the same call is refused\n(`template-and-layout`): the template is changed first, and the layout made fixed in a second call.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
         "properties": {
           "description": {
             "description": "What the change does, in a few words for the history.",

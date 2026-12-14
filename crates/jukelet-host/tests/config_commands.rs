@@ -10,7 +10,8 @@ use jukelet_api::behaviour::{ClearBehaviour, Explain, SetBehaviour};
 use jukelet_api::config::{Edited, Undo};
 use jukelet_api::error::ErrorKind;
 use jukelet_api::screen::{
-    CreateScreen, GetScreen, LayoutMode, ListScreens, RemoveScreen, UpdateScreen,
+    CreateScreen, GetScreen, LayoutMode, ListScreens, RemoveScreen, ScreenPart, TemplateChoice,
+    UpdateScreen,
 };
 use jukelet_api::search::{Search, SearchState};
 use jukelet_api::surface::{Gesture, Screen};
@@ -1218,6 +1219,23 @@ fn a_screen_made_fixed_is_given_a_variant_for_each_grid() {
         .screen_get(&local, &GetScreen { screen: key("pad") })
         .unwrap();
     assert_eq!(pad.layout, "fixed");
+
+    // A screen's first variants are made around its template's slots as the node has them, so a new template and a
+    // first fixed layout are asked one after the other.
+    let before = home(&folder);
+    let both = UpdateScreen {
+        template: Some(TemplateChoice::None(false)),
+        ..fixed("music")
+    };
+    let refused = node.screen_update(&local, &both).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("template-and-layout"));
+    let unset = UpdateScreen {
+        unset: vec![ScreenPart::Template],
+        ..fixed("music")
+    };
+    let refused = node.screen_update(&local, &unset).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("template-and-layout"));
+    assert_eq!(home(&folder), before);
 
     node.screen_update(&local, &fixed("music")).unwrap();
     let music = node
