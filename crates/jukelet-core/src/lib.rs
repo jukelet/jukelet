@@ -4100,15 +4100,24 @@ impl Core {
             self.not_now(&output, surface, item, whose)
         });
         // A call that asks for what the output was already asked for and has not answered waits for that answer with
-        // it; any other press or call is refused until the output answers.
+        // it; any other press or call is refused until the output answers. What any station that plays on the output
+        // asked for counts, as the output answers it alike.
         let asked = match toggle {
             Toggle::Pause => Some(Transport::Paused),
             Toggle::Resume => Some(Transport::Playing),
             Toggle::Either => None,
         };
-        let outputs = match &station.toggled {
-            Some(toggled) if asked == Some(toggled.wanted) => Vec::new(),
-            Some(_) => vec![Output::Event(Event::PlayPauseRefused {
+        let mut owed = (self.stations.iter())
+            .filter(|other| other.output == output)
+            .filter_map(|other| other.toggled.as_ref().map(|toggled| toggled.wanted))
+            .peekable();
+        let owed = owed
+            .peek()
+            .is_some()
+            .then(|| owed.all(|wanted| asked == Some(wanted)));
+        let outputs = match owed {
+            Some(true) => Vec::new(),
+            Some(false) => vec![Output::Event(Event::PlayPauseRefused {
                 surface,
                 output: output.clone(),
             })],
