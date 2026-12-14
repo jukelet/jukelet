@@ -77,6 +77,17 @@ impl Node {
             .map(|(source, path)| (source.to_string(), path))
     }
 
+    /// The grids of the surfaces the node has attached, each once.
+    fn grids(&self) -> Vec<Grid> {
+        let grids: BTreeSet<(u8, u8)> = (self.surfaces.values())
+            .flat_map(|instance| instance.devices.values())
+            .map(|(_, keys)| (keys.rows, keys.columns))
+            .collect();
+        (grids.into_iter())
+            .filter_map(|(rows, columns)| Grid::new(rows, columns))
+            .collect()
+    }
+
     fn slot_takes(&self, screen: &str, grid: Grid, position: Position) -> bool {
         let Ok(key) = screen.parse::<ConfigKey>() else {
             return false;
@@ -100,10 +111,12 @@ impl Node {
         let item = |item: ItemId| self.known_item(item);
         let slot_takes =
             |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
+        let grids = self.grids();
         let context = Context {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
+            grids: &grids,
         };
         let Compiled { key, edits } = compile(&written.merged, &context)?;
         crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
@@ -202,8 +215,8 @@ impl Node {
         caller: &Caller,
         command: &UpdateScreen,
     ) -> Result<Edited, Error> {
-        self.edit::<UpdateScreen>(caller, asked!(command), |written, _| {
-            commands::update_screen(written, command)
+        self.edit::<UpdateScreen>(caller, asked!(command), |written, context| {
+            commands::update_screen(written, command, context)
         })
     }
 

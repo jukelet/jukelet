@@ -46,6 +46,8 @@ pub struct Context<'a> {
     pub slot_takes: &'a dyn Fn(&str, Grid, Position) -> bool,
     /// What the defaults and the packs say, below the household's documents.
     pub below: &'a Written,
+    /// The grids of the surfaces the node has attached, each once: those a fixed layout is first written for.
+    pub grids: &'a [Grid],
 }
 
 /// What `keys` lead to in `written`, if anything.
@@ -581,8 +583,18 @@ pub fn create_screen(
     if let Some(template) = &command.template {
         value.insert("template".into(), template_value(template)?);
     }
-    if let Some(layout) = command.layout {
-        value.insert("layout".into(), json!({ "mode": layout_word(layout) }));
+    match command.layout {
+        Some(LayoutMode::Fixed) => {
+            let variants = first_variants(&key, &Map::new(), context)?;
+            value.insert(
+                "layout".into(),
+                json!({ "mode": "fixed", "variants": variants }),
+            );
+        }
+        Some(LayoutMode::Automatic) => {
+            value.insert("layout".into(), json!({ "mode": "automatic" }));
+        }
+        None => {}
     }
     Ok(Compiled {
         edits: vec![set(&["screens", &key], Value::Object(value))],
@@ -590,10 +602,55 @@ pub fn create_screen(
     })
 }
 
+/// The variants a screen made fixed without any is given: one for the grid of each surface the node has attached, with
+/// the screen's tiles in its order in the first keys of each that no slot of its template takes, row by row. Where
+/// they do not all fit, the last two of those keys are left for paging, as the layout pages the rest (D593). Refused
+/// where the node has attached no surface, since there is no grid to write a variant for.
+fn first_variants(
+    key: &str,
+    screen: &Map<String, Value>,
+    context: &Context,
+) -> Result<Map<String, Value>, Error> {
+    if context.grids.is_empty() {
+        return Err(refused(
+            "no-grid",
+            format!(
+                "a fixed layout says where each tile is on a grid of keys, and no surface is attached to tell its \
+                 grid; make the screen '{key}' fixed once a surface is attached, or leave it automatic"
+            ),
+        ));
+    }
+    let tiles = ordered(screen);
+    let mut variants = Map::new();
+    for &grid in context.grids {
+        let free: Vec<Position> = (0..grid.rows())
+            .flat_map(|row| (0..grid.columns()).map(move |column| Position { row, column }))
+            .filter(|&position| !(context.slot_takes)(key, grid, position))
+            .collect();
+        let fits = match tiles.len() <= free.len() {
+            true => tiles.len(),
+            false => free.len().saturating_sub(2),
+        };
+        let cells: Map<String, Value> = (tiles.iter().zip(&free))
+            .take(fits)
+            .map(|(tile, at)| {
+                let cell = json!([u16::from(at.row) + 1, u16::from(at.column) + 1]);
+                (tile.key.clone(), cell)
+            })
+            .collect();
+        variants.insert(grid.to_string(), Value::Object(cells));
+    }
+    Ok(variants)
+}
+
 /// `screen.update`.
-pub fn update_screen(written: &Written, command: &UpdateScreen) -> Result<Compiled, Error> {
+pub fn update_screen(
+    written: &Written,
+    command: &UpdateScreen,
+    context: &Context,
+) -> Result<Compiled, Error> {
     let key = command.screen.to_string();
-    screen(written, &key)?;
+    let found = screen(written, &key)?;
     let mut edits = Vec::new();
     if let Some(name) = &command.name {
         edits.push(set(&["screens", &key, "name"], json!(name)));
@@ -609,6 +666,14 @@ pub fn update_screen(written: &Written, command: &UpdateScreen) -> Result<Compil
             &["screens", &key, "layout", "mode"],
             json!(layout_word(layout)),
         ));
+        // A screen made fixed keeps the variants it has, as one a higher layer made automatic does; one without any
+        // is given its first ones.
+        if layout == LayoutMode::Fixed && variants(found).is_empty() {
+            edits.push(set(
+                &["screens", &key, "layout", "variants"],
+                Value::Object(first_variants(&key, found, context)?),
+            ));
+        }
     }
     for part in &command.unset {
         match part {
@@ -1287,6 +1352,40 @@ mod tests {
         let taken = |key: &str| ["radio", "radio-2"].contains(&key);
         assert_eq!(free_key(Some("Radio"), "tile", taken), "radio-3");
         assert_eq!(free_key(Some("🎵"), "tile", taken), "tile");
+    }
+
+    /// A fixed layout's first variants: the tiles in order in the keys no slot takes, two left for paging where they
+    /// do not all fit; and none without a grid, which is refused.
+    #[test]
+    fn a_screen_made_fixed_is_given_its_first_variants() {
+        let screen = json!({ "placements": {
+            "a": { "order": 10 }, "b": { "order": 20 }, "c": { "order": 30 }, "d": { "order": 40 },
+        } });
+        let screen = screen.as_object().unwrap();
+        let below = Written::new();
+        let item = |_: ItemId| None;
+        let first_key = |_: &str, _: Grid, at: Position| at == Position { row: 0, column: 0 };
+        let grids = ["2x2".parse().unwrap(), "3x2".parse().unwrap()];
+        let context = Context {
+            item: &item,
+            slot_takes: &first_key,
+            below: &below,
+            grids: &grids,
+        };
+        assert_eq!(
+            Value::Object(first_variants("s", screen, &context).unwrap()),
+            json!({
+                // Three keys free of four, for four tiles: one tile, and two keys for paging.
+                "2x2": { "a": [1, 2] },
+                "3x2": { "a": [1, 2], "b": [1, 3], "c": [2, 1], "d": [2, 2] },
+            })
+        );
+        let context = Context {
+            grids: &[],
+            ..context
+        };
+        let refused = first_variants("s", screen, &context).unwrap_err();
+        assert_eq!(refused.reason.as_deref(), Some("no-grid"));
     }
 
     fn place(

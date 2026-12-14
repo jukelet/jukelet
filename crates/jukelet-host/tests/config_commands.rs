@@ -1091,3 +1091,65 @@ fn a_tile_of_a_private_profile_is_not_told_of() {
     assert!(made.step.is_some());
     assert!(home(&folder).contains("label: Daddy"));
 }
+
+/// A screen made fixed without variants is given one for the grid of each surface the node has attached, the deck's
+/// three by two here, with its tiles in their order in the first keys; one made fixed again keeps what it had.
+#[test]
+fn a_screen_made_fixed_is_given_a_variant_for_each_grid() {
+    let (mut node, folder) = start("fixed");
+    let local = Caller::local();
+    let fixed = |screen: &str| UpdateScreen {
+        screen: key(screen),
+        name: None,
+        template: None,
+        layout: Some(LayoutMode::Fixed),
+        unset: Vec::new(),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.screen_create(
+        &local,
+        &CreateScreen {
+            screen: Some(key("pad")),
+            name: "Pad".into(),
+            template: None,
+            layout: Some(LayoutMode::Fixed),
+            dry_run: false,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let pad = node
+        .screen_get(&local, &GetScreen { screen: key("pad") })
+        .unwrap();
+    assert_eq!(pad.layout, "fixed");
+
+    node.screen_update(&local, &fixed("music")).unwrap();
+    let music = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("music"),
+            },
+        )
+        .unwrap();
+    let cells: Vec<Value> = (music.tiles.iter())
+        .map(|tile| serde_json::to_value(&tile.cells).unwrap())
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            json!([{ "variant": "3x2", "row": 1, "column": 1 }]),
+            json!([{ "variant": "3x2", "row": 1, "column": 2 }]),
+        ]
+    );
+    assert_eq!(labels(&mut node)[..2], ["Tune", "Zebra"]);
+
+    // The grid screen's own variant stays as it was written.
+    let before = home(&folder);
+    let made = node.screen_update(&local, &fixed("grid")).unwrap();
+    assert!(made.step.is_none());
+    assert_eq!(home(&folder), before);
+}

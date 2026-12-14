@@ -1268,8 +1268,12 @@ flowchart LR
   `alphabetical` goes before the first tile whose label (or key) comes after; `before` and `after` take the middle of
   two orders, and where there is none every tile of the screen is numbered anew in tens in one step. `cell` writes the
   tile into `layout.variants.<grid>`, refused with `cell-taken` where another tile or a slot of the template is;
-  `first-free` on a fixed layout takes the first free cell of every variant. Taken as recommended, to be put to the
-  owner. Reason: a person's orders stay as they are until there is no room.
+  `first-free` on a fixed layout takes the first free cell of every variant. A screen made fixed by `screen.create` or
+  `screen.update` that has no variant is given one for the grid of each surface the node has attached, with its tiles
+  in their order in the first keys no slot takes, row by row, two left for paging where they do not all fit; a screen
+  that has variants keeps them; with no surface attached it is refused with `no-grid`, since the configuration refuses
+  a fixed layout without a variant (the second review). Taken as recommended, to be put to the owner. Reasons: a
+  person's orders stay as they are until there is no room; the grids a node shows a screen on are those it has.
 - **D594**, **What a tile holds:** an item by its source and path, or by its identifier where the node knows the item
   (it is on a screen, or among the entries of a series or a collection), else `unknown-item`; a collection, a series or
   its entries, a screen, `explore`, or an action. `tile.update` that gives a content takes the tile's other content
