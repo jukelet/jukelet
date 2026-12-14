@@ -611,6 +611,13 @@ impl Server {
         if rule == private::Rule::Screen {
             return self.ask_screen(arguments, asked, &offered);
         }
+        if rule == private::Rule::OnPlayback {
+            let output = arguments.get("output").and_then(Value::as_str);
+            let now = self.now_playing(output);
+            if let Some(why) = now.and_then(|now| private::plays_for_unnamed(&now, &offered)) {
+                return Err(Guarded::Withheld(why));
+            }
+        }
         let answer = (self.ask_patiently(asked))
             .map_err(|problem| Guarded::Refused(private::refusal(problem, &offered)))?;
         private::after(rule, answer, &offered).map_err(Guarded::Withheld)
@@ -1095,6 +1102,47 @@ mod tests {
             }),
             "{asked:?}"
         );
+    }
+
+    /// While the speaker plays a private profile's session, though the hall listens as the family, no key of playback
+    /// is pressed on it; once it plays the family's, one is.
+    #[test]
+    fn no_key_of_playback_acts_on_a_private_profile_s_session() {
+        let owner = Rc::new(RefCell::new("dad"));
+        let playing = owner.clone();
+        let (mut server, asked) = serving(move |asked| {
+            offering(asked).unwrap_or_else(|| match asked {
+                Asked::Query(name, _) if name == "playback.now-playing" => Ok(json!({
+                    "output": "speaker",
+                    "now": { "state": "paused", "owner": *playing.borrow() },
+                })),
+                Asked::Query(..) => Ok(Value::Null),
+                Asked::Command(..) => Ok(Value::Null),
+            })
+        });
+        let mut resume = |id: u32| {
+            let called = server
+                .answer(&modern(
+                    id,
+                    "tools/call",
+                    json!({ "name": "playback_resume", "arguments": { "output": "speaker" } }),
+                ))
+                .unwrap();
+            let result = &called["result"];
+            (
+                result["isError"].clone(),
+                result["content"][0]["text"].clone(),
+            )
+        };
+        assert_eq!(resume(1), (json!(true), json!(private::PLAYS_FOR_PRIVATE)));
+        let commanded = |asked: &[Asked]| {
+            (asked.iter())
+                .any(|asked| matches!(asked, Asked::Command(name, _) if name == "playback.resume"))
+        };
+        assert!(!commanded(&asked.borrow()));
+        *owner.borrow_mut() = "family";
+        assert_eq!(resume(2).0, json!(false));
+        assert!(commanded(&asked.borrow()));
     }
 
     /// A screen is asked between two answers of what its output plays, and a private profile's session lights its

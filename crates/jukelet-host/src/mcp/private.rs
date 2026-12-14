@@ -38,6 +38,10 @@ pub const PRESS_FOR_PRIVATE: &str = "Not pressed: a press acts for the active pr
 pub const ON_PRIVATE: &str = "Not done: the command acts on a station for its active profile, which is a private \
                               profile. Nothing is done for a private profile for an assistant.";
 
+/// Why a key of playback is not pressed: the output plays the session of a private profile, on which it would act.
+pub const PLAYS_FOR_PRIVATE: &str = "Not done: the output plays the session of a private profile, which the command \
+                                     would act on. Nothing is done for a private profile for an assistant.";
+
 /// Why a call that names no profile is not asked: it is about a station's active profile, which is private.
 pub const ACTIVE_NOT_ASKED: &str = "Not asked: without a profile, the question is about the station's active profile, \
                                     which is a private profile. An assistant is not told about a private profile.";
@@ -76,11 +80,17 @@ pub enum Rule {
     /// only while a given profile is active, which the API does not have.
     Press,
     /// A command on the station its field `station` names, or on the one that plays on the output its field `output`
-    /// names: `scene.run`, whose steps act for the station's active profile, `playback.set-volume`, which the ceiling
-    /// of that profile bounds, and the keys of playback (`playback.play`, `playback.pause`, `playback.resume`,
-    /// `playback.next`, `playback.previous`), which act for that profile as the station's keys do. It is not made while
-    /// that is a private profile, as a press is not, and its answer names nothing.
+    /// names: `scene.run`, whose steps act for the station's active profile, and `playback.set-volume`, which the
+    /// ceiling of that profile bounds. It is not made while that is a private profile, as a press is not, and its
+    /// answer names nothing.
     OnStation,
+    /// A key of playback on the output its field `output` names (`playback.play`, `playback.pause`, `playback.resume`,
+    /// `playback.next`, `playback.previous`), which acts as a key of a station on the output does: for its active
+    /// profile, on the session that plays there. It is not made while a station on the output listens as a profile no
+    /// station offers, nor while the output plays the session of such a profile, which it would pause, go on with or
+    /// move through, also after the station left that profile. As for a press, what plays is read before the command
+    /// is sent, and the moment between the two is accepted.
+    OnPlayback,
     /// `surface.screen`: the keys of a surface. While its station listens as a private profile, which the surface
     /// shows the screens of, it is not asked. While the station's output plays a private profile's session, the keys
     /// it lights say nothing of what plays: the now-playing key reads as playing for `private`, without its title or
@@ -143,11 +153,11 @@ pub const RULES: &[(&str, Rule)] = &[
     ("favourite.set", Rule::AboutProfile),
     ("playback.set-volume", Rule::OnStation),
     ("scene.run", Rule::OnStation),
-    ("playback.play", Rule::OnStation),
-    ("playback.pause", Rule::OnStation),
-    ("playback.resume", Rule::OnStation),
-    ("playback.next", Rule::OnStation),
-    ("playback.previous", Rule::OnStation),
+    ("playback.play", Rule::OnPlayback),
+    ("playback.pause", Rule::OnPlayback),
+    ("playback.resume", Rule::OnPlayback),
+    ("playback.next", Rule::OnPlayback),
+    ("playback.previous", Rule::OnPlayback),
 ];
 
 /// Which profiles the stations offer, and which of the profiles active on a station none offers.
@@ -210,6 +220,13 @@ pub fn rule(operation: &str) -> Option<Rule> {
         .map(|(_, rule)| *rule)
 }
 
+/// Why a key of playback is not pressed on the output whose answer of `playback.now-playing` is `now`: what plays
+/// there is the session of a profile that no station offers.
+pub fn plays_for_unnamed(now: &Value, offer: &Offer) -> Option<&'static str> {
+    let owner = now["now"]["owner"].as_str()?;
+    (!offer.offered.contains(owner)).then_some(PLAYS_FOR_PRIVATE)
+}
+
 /// Whether an operation needs to know which profiles the stations offer.
 pub fn needs_offer(rule: Rule) -> bool {
     !matches!(rule, Rule::NamesNone(_))
@@ -231,6 +248,16 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
         (Rule::OnStation, _)
             if (offer.station_named(text("station"), text("output")))
                 .is_some_and(|station| offer.unnamed.contains(&station.active)) =>
+        {
+            Some(ON_PRIVATE)
+        }
+        (Rule::OnPlayback, _)
+            if text("output").is_some_and(|output| {
+                (offer.stations.values()).any(|station| {
+                    station.output.as_deref() == Some(output)
+                        && offer.unnamed.contains(&station.active)
+                })
+            }) =>
         {
             Some(ON_PRIVATE)
         }
@@ -257,7 +284,7 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
     };
     match rule {
         // What a surface shows is given by [`screen`], which needs what its output plays.
-        Rule::NamesNone(_) | Rule::Screen | Rule::Press | Rule::OnStation => {}
+        Rule::NamesNone(_) | Rule::Screen | Rule::Press | Rule::OnStation | Rule::OnPlayback => {}
         Rule::AboutProfile | Rule::AboutActive => {
             if hidden(&answer["profile"]) {
                 return Err(ACTIVE_IS_PRIVATE);
@@ -747,6 +774,36 @@ mod tests {
         assert_eq!(
             after(Rule::OnStation, Value::Null, &offered()),
             Ok(Value::Null)
+        );
+    }
+
+    /// A key of playback is not pressed on an output whose station listens as a private profile, nor on one that plays
+    /// a private profile's session while its station listens as a profile a station offers.
+    #[test]
+    fn no_key_of_playback_acts_on_a_private_profile_s_session() {
+        let asking = |given: Value| before(Rule::OnPlayback, &arguments(given), &offered());
+        assert_eq!(asking(json!({ "output": "speaker" })), Some(ON_PRIVATE));
+        assert_eq!(asking(json!({ "output": "radio" })), None);
+        let now = |owner: Option<&str>| match owner {
+            Some(owner) => json!({ "now": { "state": "paused", "owner": owner } }),
+            None => json!({ "now": null }),
+        };
+        // Mia listens in the kitchen, where dad's session is still paused: it is not gone on with.
+        assert_eq!(
+            plays_for_unnamed(&now(Some("dad")), &offered()),
+            Some(PLAYS_FOR_PRIVATE)
+        );
+        // The household's own profile, which no station offers, counts as private too.
+        assert_eq!(
+            plays_for_unnamed(&now(Some("household")), &offered()),
+            Some(PLAYS_FOR_PRIVATE)
+        );
+        assert_eq!(plays_for_unnamed(&now(Some("mia")), &offered()), None);
+        // Nothing plays, or someone else plays without an owner: nothing of a profile's.
+        assert_eq!(plays_for_unnamed(&now(None), &offered()), None);
+        assert_eq!(
+            plays_for_unnamed(&json!({ "now": { "state": "playing" } }), &offered()),
+            None
         );
     }
 
