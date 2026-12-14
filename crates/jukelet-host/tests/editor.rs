@@ -1226,21 +1226,20 @@ rules:
     assert!((whole.origins.iter()).any(|origin| origin.document.ends_with("ola.yaml")));
 }
 
-/// What `config.get` leaves out for a caller, as a profile's alone that it may not be told of, is not changed by it
-/// either: an edit at such an entry, or within it, is refused as at a key in use, the same for a rule and a screen,
-/// and nothing is written. The household's administrator changes it, and the member changes what it sees.
-#[test]
-fn what_is_left_out_for_a_caller_is_not_changed_by_it() {
-    use jukelet_api::error::ErrorKind;
-    use jukelet_host::caller::Role;
-    use std::collections::BTreeSet;
-
-    let household = written().replace(
+/// A household with Ola's private profile, whose screen `ola-audiobooks` a key of the shared `stories` opens, and whose
+/// rule `ola-bedtime` is written in `ola.yaml` beside the household's `evening`; with its node, in the folder of the
+/// test `name`.
+fn olas_household(name: &str) -> (Node, PathBuf) {
+    let household = written()
+        .replace(
+            "      gone: { order: 40, item: { source: catalogue, path: deleted }, label: \"Missing\" }\n",
+            "      gone: { order: 40, item: { source: catalogue, path: deleted }, label: \"Missing\" }\n      audiobooks: { order: 50, screen: ola-audiobooks }\n",
+        ).replace(
         "  family: { name: Rodzina, home: stories }\n",
         "  family: { name: Rodzina, home: stories, screens: [stories] }\n  ola: { name: Ola, home: ola-audiobooks, \
          screens: [ola-audiobooks, stories], visibility: private }\n",
     );
-    let folder = folder("change-owned", &household);
+    let folder = folder(name, &household);
     std::fs::write(
         folder.join("ola.yaml"),
         r#"schema: 1
@@ -1268,6 +1267,136 @@ rules:
     let mut editor = Editor::new(&folder);
     editor.start(config.configuration_history).unwrap();
     node.set_configuration(Box::new(Kept { editor, plugins }));
+    (node, folder)
+}
+
+/// That `error` refuses a step as at a key in use, as one that would change what is withheld from its caller is.
+fn assert_taken(error: &jukelet_api::error::Error) {
+    assert_eq!(
+        error.kind,
+        jukelet_api::error::ErrorKind::Conflict,
+        "{error:?}"
+    );
+    assert_eq!(error.reason.as_deref(), Some("taken"), "{error:?}");
+    assert_eq!(error.message, "this key is in use; choose another");
+}
+
+/// No edit made for a caller changes what is withheld from it, whatever path it names: a section set or dropped as a
+/// whole would take away a rule of a profile the caller is not told of, and is refused as at a key in use.
+#[test]
+fn a_whole_section_is_not_changed_over_what_is_withheld() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-section");
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let files = || {
+        (["home.yaml", "ola.yaml"].map(|name| std::fs::read_to_string(folder.join(name)).unwrap()))
+            .join("\n")
+    };
+    let before = files();
+    let shown = node
+        .config_get(
+            &member,
+            &Get {
+                section: Some("rules".into()),
+            },
+        )
+        .unwrap();
+    // A section as a whole: dropped, or set to what the member is shown of it.
+    let whole = [
+        Edit::Drop {
+            path: vec!["rules".into()],
+        },
+        set(&["rules"], shown.configuration["rules"].clone()),
+    ];
+    for edit in whole {
+        let error = node
+            .change_configuration(&member, &change(core::slice::from_ref(&edit)))
+            .unwrap_err();
+        assert_taken(&error);
+    }
+    assert_eq!(files(), before);
+}
+
+/// A screen saved as it was shown, `private` where a key opens a hidden profile's screen, keeps that key as written and
+/// changes what the caller changed.
+#[test]
+fn a_screen_saved_as_shown_keeps_what_is_withheld() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-saved");
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    // A screen saved as it was shown: the key that opens Ola's screen reads `private`, and stays as written.
+    let shown = node
+        .config_get(
+            &member,
+            &Get {
+                section: Some("screens".into()),
+            },
+        )
+        .unwrap();
+    let mut stories = shown.configuration["screens"]["stories"].clone();
+    assert_eq!(stories["placements"]["audiobooks"]["screen"], "private");
+    stories["name"] = json!("Bedtime stories");
+    node.change_configuration(&member, &change(&[set(&["screens", "stories"], stories)]))
+        .unwrap();
+    let household = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+    assert!(household.contains("screen: ola-audiobooks"), "{household}");
+    assert!(household.contains("Bedtime stories"), "{household}");
+    assert!(!household.contains("screen: private"), "{household}");
+}
+
+/// A step taken back for a caller is held to what is withheld from it too: an undo that would take away a rule of a
+/// profile made private since is refused as at a key in use.
+#[test]
+fn an_undo_does_not_take_away_what_is_withheld() {
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-undo");
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let files = || {
+        (["home.yaml", "ola.yaml"].map(|name| std::fs::read_to_string(folder.join(name)).unwrap()))
+            .join("\n")
+    };
+    // A rule the member made for Mia, whom the administrator has made private since: the member's undo would take
+    // away what is now hers alone.
+    let mia = json!({ "name": "Mia", "home": "stories", "screens": ["stories"] });
+    node.change_configuration(&Caller::local(), &change(&[set(&["profiles", "mia"], mia)]))
+        .unwrap();
+    let quiet = json!({
+        "scope": { "profile": "mia" },
+        "then": [ { "restrict": { "play": "deny", "items": [ { "source": "catalogue", "path": "sam/1" } ] } } ],
+    });
+    node.change_configuration(&member, &change(&[set(&["rules", "quiet"], quiet)]))
+        .unwrap();
+    node.change_configuration(
+        &Caller::local(),
+        &change(&[set(&["profiles", "mia", "visibility"], json!("private"))]),
+    )
+    .unwrap();
+    let before = files();
+    let error = node
+        .config_undo(&member, &Undo { session: None })
+        .unwrap_err();
+    assert_taken(&error);
+    assert_eq!(files(), before);
+}
+
+/// What `config.get` leaves out for a caller, as a profile's alone that it may not be told of, is not changed by it
+/// either: an edit at such an entry, or within it, is refused as at a key in use, the same for a rule and a screen,
+/// and nothing is written. The household's administrator changes it, and the member changes what it sees.
+#[test]
+fn what_is_left_out_for_a_caller_is_not_changed_by_it() {
+    use jukelet_api::error::ErrorKind;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("change-owned");
     let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
     let before = std::fs::read_to_string(folder.join("ola.yaml")).unwrap();
     let edits = [

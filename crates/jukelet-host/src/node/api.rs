@@ -1148,7 +1148,6 @@ impl Node {
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
         crate::permissions::check::<Change>(caller, None)?;
         crate::permissions::may_edit(caller, &change.edits, self.private_for(caller))?;
-        self.refuse_left_out(caller, &change.edits)?;
         let author = Author {
             who: Some(audit::who(caller)),
             how: StepKind::Change,
@@ -1530,40 +1529,25 @@ impl Node {
         (written_private, profiles, hidden)
     }
 
-    /// Refuses `edits` where one is at, or within, an entry that `config.get` leaves out for `caller` as a profile's
-    /// alone that the caller may not be told of ([`crate::config::withheld::owned`]): a change there would overwrite
-    /// or delete what the caller cannot see. The refusal is the one of a key in use, the same for a rule and a screen,
-    /// so that it tells no more than that the key is taken. Every operation that edits the household's documents for a
-    /// caller asks this first, as `config.change` does.
-    pub(super) fn refuse_left_out(
-        &mut self,
-        caller: &Caller,
-        edits: &[jukelet_api::config::Edit],
-    ) -> Result<(), Error> {
-        let Some(mut configuration) = self.configuration.take() else {
-            return Ok(());
-        };
-        let current = configuration.current(self);
-        self.configuration = Some(configuration);
-        let current = current?;
-        let (_, _, hidden) = self.hidden_in(caller, &current.configuration);
-        if hidden.is_empty() {
-            return Ok(());
-        }
-        let owned =
-            crate::config::withheld::owned(&current.configuration, &|key| hidden.contains(key));
-        let path = |edit: &jukelet_api::config::Edit| match edit {
-            jukelet_api::config::Edit::Set { path, .. }
-            | jukelet_api::config::Edit::Drop { path } => path.clone(),
-        };
-        if (edits.iter().map(path)).any(|path| owned.iter().any(|entry| path.starts_with(entry))) {
-            return Err(Error {
-                kind: ErrorKind::Conflict,
-                message: "this key is in use; choose another".into(),
-                reason: Some("taken".into()),
-            });
-        }
-        Ok(())
+    /// Whether the step being made is a caller's, which [`Self::withholding`] is asked about.
+    #[cfg(feature = "native")]
+    pub(crate) fn steps_for_a_caller(&self) -> bool {
+        self.tracing.is_some()
+    }
+
+    /// What of `configuration`, the household's documents as they are, the step being made for a caller must keep as
+    /// it is, as it is withheld from that caller ([`crate::config::withheld::Withholding`]): nothing for a step the
+    /// node makes itself, or for a caller told of every profile. The editor asks this of every step before it writes
+    /// it, so that each operation that edits the documents for a caller (`config.change`, `config.undo`,
+    /// `config.revert`, `config.restore`, and every command that edits them, traced as these are) is held to it.
+    #[cfg(feature = "native")]
+    pub(crate) fn withholding(
+        &self,
+        configuration: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<crate::config::withheld::Withholding> {
+        let caller = &self.tracing.as_ref()?.caller;
+        let (_, _, hidden) = self.hidden_in(caller, configuration);
+        (!hidden.is_empty()).then_some(crate::config::withheld::Withholding { hidden })
     }
 
     /// Which profiles count as private for what `caller` may edit: those the configuration makes private, as the core
