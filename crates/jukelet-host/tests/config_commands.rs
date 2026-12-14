@@ -842,17 +842,22 @@ fn the_commands_are_checked_as_config_change_is() {
         .unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
     // A removal, and a key that switches the profile, starts or stops a mode or sends a request, wait for a person;
-    // another action is bound at once.
-    let remove = RemoveTile {
+    // another action is bound at once. A dry run of any of them changes nothing, and is answered at once.
+    let remove = |dry_run: bool| RemoveTile {
         screen: key("music"),
         tile: key("again"),
-        dry_run: true,
+        dry_run,
         session: None,
         description: None,
     };
-    let refused = node.tile_remove(&token, &remove).unwrap_err();
+    let refused = node.tile_remove(&token, &remove(false)).unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
-    let bind = |action: &str, with: Option<Value>| BindTile {
+    let previewed = node.tile_remove(&token, &remove(true)).unwrap();
+    assert!(
+        !previewed.made && previewed.patch.contains("again"),
+        "{previewed:?}"
+    );
+    let bind = |action: &str, with: Option<Value>, dry_run: bool| BindTile {
         screen: key("music"),
         tile: key("again"),
         gesture: Gesture::LongPress,
@@ -866,7 +871,7 @@ fn the_commands_are_checked_as_config_change_is() {
                 with,
             },
         ]),
-        dry_run: true,
+        dry_run,
         session: None,
         description: None,
     };
@@ -874,15 +879,41 @@ fn the_commands_are_checked_as_config_change_is() {
         ("profile.switch", Some(json!({ "profile": "leo" }))),
         ("mode.stop", None),
     ] {
-        let refused = node.tile_bind(&token, &bind(action, with)).unwrap_err();
+        let refused = (node.tile_bind(&token, &bind(action, with.clone(), false))).unwrap_err();
         assert_eq!(
             refused.reason.as_deref(),
             Some("confirmation-needed"),
             "{action}"
         );
+        // The dry run is checked as the change would be: `mode.stop` is no key's action.
+        let previewed = node.tile_bind(&token, &bind(action, with, true));
+        match action {
+            "mode.stop" => assert_eq!(
+                previewed.unwrap_err().reason.as_deref(),
+                Some("invalid-configuration")
+            ),
+            _ => {
+                let previewed = previewed.unwrap();
+                assert!(
+                    !previewed.made && previewed.patch.contains(action),
+                    "{previewed:?}"
+                );
+            }
+        }
     }
-    node.tile_bind(&token, &bind("say.time", None)).unwrap();
-    node.tile_remove(&Caller::local(), &remove).unwrap();
+    let hide = HideTile {
+        screen: key("music"),
+        tile: key("again"),
+        profile: key("leo"),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    assert!(!node.tile_hide_for(&token, &hide).unwrap().made);
+    assert_eq!(home(&folder).matches("again").count(), 1);
+    node.tile_bind(&token, &bind("say.time", None, true))
+        .unwrap();
+    node.tile_remove(&Caller::local(), &remove(true)).unwrap();
     assert_eq!(
         node.config_undo(&token, &Undo { session: None }),
         Ok(made.step.unwrap())

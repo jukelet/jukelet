@@ -1225,6 +1225,11 @@ async fn run_command(
         let Ok(body) = axum::body::to_bytes(body, most.min(confirmation::BODY_MOST)).await else {
             return confirmations::too_large();
         };
+        // A dry run of a command of the configuration changes nothing, so it is answered and waits for no one; the
+        // node checks it as it checks the command, short of a person's confirmation.
+        if BY_NAME.contains(&name) && dry_run(&body) {
+            return perform_command(api, caller, asked, name, &body).await;
+        }
         return confirmations::hold(api, caller, asked, name, &body).await;
     }
     // The body is read once the caller may call the command, and no further than it may be long.
@@ -1607,6 +1612,12 @@ const BY_NAME: [&str; 13] = [
     SetBehaviour::NAME,
     ClearBehaviour::NAME,
 ];
+
+/// Whether the body of a command asks for a dry run (`"dry-run": true`).
+fn dry_run(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|body| body.get("dry-run") == Some(&serde_json::Value::Bool(true)))
+}
 
 /// A query read from its parameters, asked of the node by its name with its input as JSON.
 async fn by_name<T: serde::Serialize>(

@@ -129,7 +129,12 @@ impl Node {
         asked: Asked,
         compile: impl FnOnce(&Written, &Context) -> Result<Compiled, Error>,
     ) -> Result<Edited, Error> {
-        crate::permissions::check::<O>(caller, None)?;
+        // A dry run changes nothing, so it waits for no one: what a person confirms first of a token's call is no
+        // refusal of its dry run.
+        match crate::permissions::check::<O>(caller, None) {
+            Err(refused) if asked.dry_run && waits(&refused) => {}
+            checked => checked?,
+        }
         let written = self.written()?;
         let item = |item: ItemId| self.known_item(item);
         let slot_takes =
@@ -162,18 +167,10 @@ impl Node {
                 reason: Some("changed".into()),
             });
         }
-        // What the caller may edit, of the edits the command is made of; those that only take a reference to what it
-        // removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the caller
-        // may not see.
-        crate::permissions::may_edit(caller, &checked, self.private_for(caller))?;
-        if caller.token().is_some()
-            && !caller.confirmed()
-            && let Some(action) = guarded_action(&edits)
-        {
-            return Err(crate::permissions::confirmation_needed(&format!(
-                "a key that does '{action}'"
-            )));
-        }
+        // What the caller's grants allow, of the edits the command is made of; those that only take a reference to
+        // what it removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the
+        // caller may not see.
+        crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
         let (profiles, hidden) = self.profiles_for(caller, &written.merged);
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
@@ -199,6 +196,17 @@ impl Node {
                 })?,
             };
             return Ok(answer(false, None, patch));
+        }
+        // What a person confirms first of a token's call: an edit outside the screens, and a key made to do what
+        // only a person lets a token do.
+        crate::permissions::edits_confirmed(caller, &checked)?;
+        if caller.token().is_some()
+            && !caller.confirmed()
+            && let Some(action) = guarded_action(&edits)
+        {
+            return Err(crate::permissions::confirmation_needed(&format!(
+                "a key that does '{action}'"
+            )));
         }
         if edits.is_empty() {
             return Ok(answer(true, None, String::new()));
@@ -552,4 +560,10 @@ fn shown_patch(
         .into_iter()
         .filter(|profile| profiles.contains(profile));
     (patch, false, named.collect())
+}
+
+/// Whether a refusal is one a person's confirmation lifts.
+fn waits(refused: &Error) -> bool {
+    refused.kind == ErrorKind::Permission
+        && refused.reason.as_deref() == Some(crate::permissions::CONFIRMATION_NEEDED)
 }

@@ -1327,6 +1327,32 @@ fn a_token_s_change_of_a_tile_that_a_person_confirms_waits_for_the_person() {
         approved.json()
     };
 
+    // A dry run of a removal, or of a key that switches the profile, changes nothing: it is answered and nothing
+    // waits.
+    for (name, body) in [
+        (
+            "tile.remove",
+            json!({ "screen": "stories", "tile": "rain", "dry-run": true }),
+        ),
+        (
+            "tile.bind",
+            json!({ "screen": "stories", "tile": "calm", "gesture": "long-press",
+            "action": { "do": "profile.switch", "with": { "profile": "leo" } }, "dry-run": true }),
+        ),
+    ] {
+        let previewed = command(at, &assistant, name, body);
+        assert_eq!(
+            previewed.status,
+            200,
+            "{name}: {}",
+            String::from_utf8_lossy(&previewed.body)
+        );
+        assert_eq!(previewed.json()["made"], false, "{name}");
+    }
+    let pending = query(at, &ada, "confirmation.list").json();
+    assert_eq!(pending["confirmations"], json!([]), "{pending}");
+    assert_eq!(home(), WITH_TILES);
+
     // A removal waits, by the command's own word.
     let id = waiting(&command(
         at,
