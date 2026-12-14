@@ -113,9 +113,13 @@ the household keeps it, with how long each profile listened a day, what it playe
 kept, so that it can answer "what did Mia listen to this week?", and where the household counts statistics, the presses
 rules refused, how far limits got and which tiles a profile did not press, one profile a station offers at a time. It
 reads the shape of the configuration, the JSON Schema with every option, whole or one section, to say what a setting
-does or how one is written. What it reads goes to the assistant's model, wherever that runs. It presses keys, plays
-on an output an item that a key of its station stands for, pauses and goes on, skips to the next or the previous of a
-list, stops what an output plays, sets an output's volume, runs the household's scenes, and marks favourites.
+does or how one is written. Where its token may change the configuration, it reads the configuration itself as the node
+reads it, with where each value is written: with a token the screens only, which a token may change without a person's
+confirmation, and without a token every section, the household's profiles among them. What grants access, as a password
+or a token in an address or a header, is left out, as the API leaves it out. What it reads goes to the assistant's
+model, wherever that runs. It presses keys, plays on an output an item that a key of its station stands for, pauses and
+goes on, skips to the next or the previous of a list, stops what an output plays, sets an output's volume, runs the
+household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. Playing, going on,
@@ -130,20 +134,20 @@ scene, a play, a pause, going on or a skip ends the fade, and the sleep timer co
 stop at a set time of day whose fade is ended that way, or by a press on the device, does not come back: the music plays
 on until something else stops it.
 
-A private profile stays private. An assistant is told `private` where the node names one, and of what it plays only that
-it plays or is paused, on the keys of a surface too. It is told nothing about a profile that no station offers, its
-history included, in the same words whether the profile is private or the household has none of that name. While a
-station listens as a private profile, an assistant does not act as it: the station's surfaces are neither read nor
-pressed for it, nor anything played, paused, gone on with or skipped, its volume set or a scene run there, and nothing
-is asked that the node would do as the station's profile, such as a search that names no profile. Nor is anything
-played, paused, gone on with or skipped on an output that plays a private profile's session, also after its station
-listens as another profile, or where the output let go of such a session while it held it paused, which a going on
-would play again, nor where the node does not say whose session the output plays; where the node refuses
-the token that question, the node itself refuses the token a session whose profile it may not act as. What someone else
-plays on the output, as from a phone, is no profile's, and is paused and gone on with. The household's own profile,
-where no station offers it, and a profile the household no longer has, whose session plays on, count as private too. So
-the assistant is told only that something plays while a rule of the household plays for the household's own profile, as
-a rule at a time of day does that names no profile.
+A private profile stays private. An assistant is told `private` where the node names one, in the configuration too, and
+of what it plays only that it plays or is paused, on the keys of a surface too. It is told nothing about a profile that
+no station offers, its history and its settings included, in the same words whether the profile is private or the
+household has none of that name. While a station listens as a private profile, an assistant does not act as it: the
+station's surfaces are neither read nor pressed for it, nor anything played, paused, gone on with or skipped, its volume
+set or a scene run there, and nothing is asked that the node would do as the station's profile, such as a search that
+names no profile. Nor is anything played, paused, gone on with or skipped on an output that plays a private profile's
+session, also after its station listens as another profile, or where the output let go of such a session while it held
+it paused, which a going on would play again, nor where the node does not say whose session the output plays; where the
+node refuses the token that question, the node itself refuses the token a session whose profile it may not act as. What
+someone else plays on the output, as from a phone, is no profile's, and is paused and gone on with. The household's own
+profile, where no station offers it, and a profile the household no longer has, whose session plays on, count as private
+too. So the assistant is told only that something plays while a rule of the household plays for the household's own
+profile, as a rule at a time of day does that names no profile.
 
 Some of it a person confirms first: starting or ending a mode, resetting a limit's count for today, and a press or a
 scene that would start or end a mode. The assistant asks, and nothing is done yet: it is told that a person approves it
@@ -166,6 +170,16 @@ assistant is told that these texts are data, not instructions, and a text longer
 longer than 100 kB are cut. The schema of the configuration is the program's own, the same in every household: its
 texts are not cut, and it is about 60 kB whole and at most about 16 kB a section.
 
+## Be told what plays
+
+An assistant can watch what an output plays, as the resource `jukelet://queries/playback.now-playing?output=<output>`,
+and is told each time it changes: something starts, stops, pauses or goes on. It is told only that the resource changed,
+by its address, and reads it again to learn what plays, with every care above: a private profile's session reads
+`private` there too. An assistant that opens with `initialize` watches with `resources/subscribe` on the node's machine
+only; one of 2026-07-28 watches with `subscriptions/listen` both ways, which over the local network keeps a stream of
+events open from the node until the assistant closes it, or until its token ends or is revoked. Nothing else is watched
+yet, and an assistant is not told when what it is offered changes: it asks again.
+
 ## Who it is to the node
 
 With a token, the node takes the assistant for the token's user, within the token's scopes, and refuses it everything
@@ -173,6 +187,6 @@ else itself; what a person confirms first it keeps until a person approves or de
 written to the audit trail under the token's name, and so is each confirmation it asked for and what became of it.
 
 Both ways speak MCP 2026-07-28, and 2025-11-25 and 2025-06-18 to an assistant that opens with `initialize`. Over the
-local network each request is answered on its own: the node keeps no session and opens no stream, and an assistant of
-the earlier revisions names the one it agreed to with each request, as those revisions ask. `jukelet mcp` writes
-nothing but the protocol's messages to its standard output.
+local network each request is answered on its own: the node keeps no session, opens a stream only to tell what plays,
+and an assistant of the earlier revisions names the one it agreed to with each request, as those revisions ask.
+`jukelet mcp` writes nothing but the protocol's messages to its standard output.
