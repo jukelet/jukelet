@@ -239,6 +239,8 @@ pub enum Refused {
     TooManyTokens,
     /// The token could not act as the profile its user acts as.
     TokenCannotAct(ConfigKey),
+    /// A token asked for a token that would give more than it gives itself.
+    TokenGivesMore,
 }
 
 impl fmt::Display for Refused {
@@ -260,6 +262,10 @@ impl fmt::Display for Refused {
             Refused::TooManyTokens => write!(
                 f,
                 "the user has {TOKENS_PER_USER} tokens already: revoke one first"
+            ),
+            Refused::TokenGivesMore => f.write_str(
+                "a token makes only a token that gives no more than it does itself: no other scope, and no profile it \
+                 does not have; its user makes such a token signed in",
             ),
             Refused::TokenCannotAct(profile) => write!(
                 f,

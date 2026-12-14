@@ -4,15 +4,20 @@
 //! named in neither nor in [`REFUSED`] makes a test fail, so that an operation added to the API reaches no assistant
 //! before someone decides whether it may (F-MCP-1, ADR 0007).
 //!
-//! These lists are the most an assistant is offered: what the household's state says, and of the commands those that
-//! do what a key on the device does and can be undone. Until a confirmation outside the conversation exists (F-MCP-7),
-//! nothing else is, whatever may call it. With a token (ADR 0023), the node decides within them: a tool is offered
-//! only where the node says the token may call its operation, and the node refuses the token everything else.
-//! Without one, the program asks as the machine's local caller, which may do everything, so the lists alone decide;
-//! then they guide an assistant that keeps to the protocol, and stop nothing that can itself reach the node from this
-//! machine.
+//! These lists are the most an assistant is offered: what the household's state says, of the commands those that do
+//! what a key on the device does and can be undone, and those that a person confirms first outside the conversation
+//! (F-MCP-7), which the node then keeps until a signed-in person approves them in the WebUI. With a token (ADR 0023),
+//! the node decides within them: a tool is offered only where the node says the token may call its operation, and the
+//! node refuses the token everything else. Without one, the program asks as the machine's local caller, which may do
+//! everything and for whom nothing waits for a person, so the lists alone decide and the commands a person confirms
+//! first are not offered; then the lists guide an assistant that keeps to the protocol, and stop nothing that can
+//! itself reach the node from this machine.
+//!
+//! Each command offered says what it does to the household ([`EFFECTS`]): whether it cannot be undone, which its
+//! description says and its annotation `destructiveHint` marks, and whether calling it again with the same fields
+//! changes nothing more (`idempotentHint`).
 
-use jukelet_api::Kind;
+use jukelet_api::{ByToken, Kind};
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
@@ -21,6 +26,10 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     (
         "account.notices",
         "which accounts of sources need a person, without anything kept of their sign-ins",
+    ),
+    (
+        "confirmation.list",
+        "what became of the calls of the assistant's own token that wait for a person, with the fields it sent",
     ),
     (
         "behaviour.explain",
@@ -140,7 +149,130 @@ pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
         "the previous key on the device goes back through the list what plays came from, checked as that key is, and \
          the next key goes on again",
     ),
+    (
+        "station.start-mode",
+        "a mode changes which rules bind a station, so a person confirms it in the WebUI before it starts",
+    ),
+    (
+        "station.stop-mode",
+        "ending a mode can lift its rules, so a person confirms it in the WebUI before it ends",
+    ),
+    (
+        "counters.reset",
+        "resetting a count lifts a limit and cannot be undone, so a person confirms it in the WebUI first",
+    ),
 ];
+
+/// What a command does to the household, as an assistant's client is told it (MCP's tool annotations).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effect {
+    /// What it changes cannot be undone: `destructiveHint`, and said in its description.
+    pub destructive: bool,
+    /// Called again with the same fields, it changes nothing more: `idempotentHint`.
+    pub idempotent: bool,
+}
+
+/// What each command of [`OFFERED_COMMANDS`] does to the household.
+pub const EFFECTS: &[(&str, Effect)] = &[
+    (
+        "surface.press",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "playback.stop",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "favourite.set",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "playback.set-volume",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "scene.run",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "playback.play",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "playback.pause",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "playback.resume",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "playback.next",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "playback.previous",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "station.start-mode",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "station.stop-mode",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "counters.reset",
+        Effect {
+            destructive: true,
+            idempotent: true,
+        },
+    ),
+];
+
+/// What a command does to the household, if [`EFFECTS`] says.
+pub fn effect(operation: &str) -> Option<Effect> {
+    (EFFECTS.iter())
+        .find(|(name, _)| *name == operation)
+        .map(|(_, effect)| *effect)
+}
 
 /// The operations an assistant is not offered, each with the reason it is told when it asks for one.
 pub const REFUSED: &[(&str, &str)] = &[
@@ -205,10 +337,6 @@ pub const REFUSED: &[(&str, &str)] = &[
          conversation",
     ),
     (
-        "counters.reset",
-        "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
-    ),
-    (
         "history.delete",
         "a deletion of history cannot be undone, and a person confirms it outside the conversation",
     ),
@@ -237,18 +365,18 @@ pub const REFUSED: &[(&str, &str)] = &[
         "a profile's progress is edited by a person; no key on the device does it",
     ),
     (
-        "station.start-mode",
-        "a mode changes which rules bind a station, and no key on the device starts one",
-    ),
-    (
-        "station.stop-mode",
-        "ending a mode can lift its rules, and no key on the device stops one",
-    ),
-    (
         "station.switch-profile",
         "the command does not ask for the PIN a profile may have; pressing the profile's key with `surface_press` \
          switches to a profile without a PIN, and opens the PIN screen on the device for one with a PIN, where a \
          person enters it",
+    ),
+    (
+        "confirmation.approve",
+        "a person approves what waits for a confirmation, signed in to the WebUI, never an assistant",
+    ),
+    (
+        "confirmation.deny",
+        "a person denies what waits for a confirmation, signed in to the WebUI, never an assistant",
     ),
     (
         "session.sign-in",
@@ -320,6 +448,8 @@ pub struct Tool {
     pub description: String,
     /// The JSON Schema of its input, whole: it refers to nothing outside itself.
     pub input: Value,
+    /// What a call made with a token may do with it: a person confirms first what says so.
+    pub by_token: ByToken,
 }
 
 impl Tool {
@@ -329,9 +459,22 @@ impl Tool {
             "name": self.name,
             "description": self.description,
             "inputSchema": self.input,
-            // A query reads; a command changes something on the node.
-            "annotations": { "readOnlyHint": self.kind == Kind::Query },
+            "annotations": self.annotations(),
         })
+    }
+
+    /// What its client is told it does (MCP's tool annotations): a query reads; a command changes something on the
+    /// node, may destroy what it changes unless [`EFFECTS`] says it does not, and is idempotent where [`EFFECTS`] says.
+    pub fn annotations(&self) -> Value {
+        match (self.kind, effect(self.operation)) {
+            (Kind::Query, _) => json!({ "readOnlyHint": true }),
+            (Kind::Command, effect) => json!({
+                "readOnlyHint": false,
+                "destructiveHint": effect.is_none_or(|effect| effect.destructive),
+                "idempotentHint": effect.is_some_and(|effect| effect.idempotent),
+                "openWorldHint": false,
+            }),
+        }
     }
 
     /// The names of the fields of its input, and whether any is required.
@@ -388,17 +531,40 @@ pub fn every_operation() -> Vec<Tool> {
             if refers(&input) && !definitions.is_empty() {
                 input["$defs"] = Value::Object(definitions.clone());
             }
+            let mut description = (description.as_ref().and_then(Value::as_str))
+                .unwrap_or(operation.name)
+                .to_owned();
+            if operation.kind == Kind::Command {
+                description.push_str(&marks(operation.name, operation.by_token));
+            }
             Tool {
                 operation: operation.name,
                 kind: operation.kind,
                 name: tool_name(operation.name),
-                description: (description.as_ref().and_then(Value::as_str))
-                    .unwrap_or(operation.name)
-                    .to_owned(),
+                description,
                 input,
+                by_token: operation.by_token,
             }
         })
         .collect()
+}
+
+/// What a command's description says after the API's documentation: that it cannot be undone, where [`EFFECTS`] says
+/// so, and that a person confirms it first, where the operation says so (ADR 0023: tool descriptions mark destructive
+/// operations).
+fn marks(operation: &str, by_token: ByToken) -> String {
+    let mut marks = String::new();
+    if effect(operation).is_some_and(|effect| effect.destructive) {
+        marks.push_str("\n\nDestructive: what it changes cannot be undone.");
+    }
+    if by_token == ByToken::Confirmed {
+        marks.push_str(
+            "\n\nA person confirms it first: called with a token, it is not made at once. The answer says that it \
+             waits for a signed-in person to confirm it in the WebUI, with an identifier; `confirmation_list` with \
+             that identifier says later whether it was made.",
+        );
+    }
+    marks
 }
 
 /// Whether a schema refers to a definition anywhere inside it.
@@ -649,21 +815,21 @@ mod tests {
         })
     }
 
-    /// The operations ADR 0023 and F-MCP-7 name as privileged, or that change the configuration, are not offered,
-    /// nor a switch of profile that skips the PIN a key asks for.
+    /// The operations ADR 0023 names as privileged for users, tokens and sign-ins, or that change the configuration,
+    /// are not offered, nor a switch of profile that skips the PIN a key asks for, nor the answer to a confirmation;
+    /// what a person confirms first of the rest is offered, and waits for that person.
     #[test]
     fn what_needs_a_confirmation_or_skips_a_check_is_not_offered() {
         let tools = tools();
         for name in [
             "config.change",
-            "counters.reset",
+            "confirmation.approve",
+            "confirmation.deny",
             "account.sign-in.begin",
             "account.sign-in.finish",
             "account.sign-in.complete",
             "account.sign-out",
             "station.switch-profile",
-            "station.start-mode",
-            "station.stop-mode",
             "series.restart",
             "setup.finish",
             "user.list",
@@ -686,6 +852,7 @@ mod tests {
         assert_eq!(
             commands,
             [
+                "counters.reset",
                 "favourite.set",
                 "playback.next",
                 "playback.pause",
@@ -695,9 +862,16 @@ mod tests {
                 "playback.set-volume",
                 "playback.stop",
                 "scene.run",
+                "station.start-mode",
+                "station.stop-mode",
                 "surface.press"
             ]
         );
+        for tool in &tools {
+            if tool.operation != "counters.reset" && !tool.operation.starts_with("station.") {
+                assert_eq!(tool.by_token, ByToken::Allowed, "{}", tool.operation);
+            }
+        }
         let queries = tools.iter().filter(|tool| tool.kind == Kind::Query).count();
         assert_eq!(queries, OFFERED_QUERIES.len());
     }
@@ -751,6 +925,69 @@ mod tests {
             press.input
         );
         assert_eq!(press.listed()["annotations"]["readOnlyHint"], false);
+    }
+
+    /// ADR 0023, MCP's tool annotations (2026-07-28): every command offered says what it does to the household; one
+    /// that cannot be undone is marked destructive in its annotations and its description, and one a person confirms
+    /// first says so in its description. A query is read-only, and says nothing more.
+    #[test]
+    fn a_command_says_whether_it_destroys_and_whether_a_person_confirms_it() {
+        for (name, _) in OFFERED_COMMANDS {
+            assert!(
+                effect(name).is_some(),
+                "{name} is to say its effect in EFFECTS"
+            );
+        }
+        for (name, _) in EFFECTS {
+            assert!(
+                offered(name, Kind::Command),
+                "{name} is not an offered command"
+            );
+        }
+        for tool in tools() {
+            let annotations = tool.listed()["annotations"].clone();
+            match tool.kind {
+                Kind::Query => assert_eq!(annotations, json!({ "readOnlyHint": true })),
+                Kind::Command => {
+                    let destructive = effect(tool.operation).unwrap().destructive;
+                    assert_eq!(annotations["readOnlyHint"], false);
+                    assert_eq!(
+                        annotations["destructiveHint"], destructive,
+                        "{}",
+                        tool.operation
+                    );
+                    assert_eq!(
+                        tool.description.contains("Destructive:"),
+                        destructive,
+                        "{}",
+                        tool.operation
+                    );
+                    assert_eq!(
+                        tool.description.contains("A person confirms it first"),
+                        tool.by_token == ByToken::Confirmed,
+                        "{}",
+                        tool.operation
+                    );
+                }
+            }
+        }
+        let tools = tools();
+        let find = |name: &str| tools.iter().find(|tool| tool.operation == name).unwrap();
+        let reset = find("counters.reset").listed()["annotations"].clone();
+        assert_eq!(
+            reset,
+            json!({
+                "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false
+            })
+        );
+        let press = find("surface.press").listed()["annotations"].clone();
+        assert_eq!(press["destructiveHint"], false);
+        assert_eq!(press["idempotentHint"], false);
+        assert!(
+            find("station.start-mode")
+                .description
+                .contains("A person confirms it first")
+        );
     }
 
     #[test]
@@ -829,6 +1066,7 @@ mod tests {
             name: tool_name(operation),
             description: description.into(),
             input: json!({ "type": "object" }),
+            by_token: ByToken::Allowed,
         };
         assert_eq!(
             summary(&tool(
@@ -869,10 +1107,18 @@ mod tests {
              own, whom `control` also lets act as those. Where a tool names a profile, the node answers it only \
              for one the\n\
              token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` without one is offered \
-             every tool below.\n\n\
+             every tool below\n\
+             but those a person confirms first.\n\n\
+             A tool that a person confirms first is not made when an assistant calls it: the answer says that it \
+             waits, with an\n\
+             identifier, and a signed-in person approves or denies it in the WebUI within 15 minutes \
+             ([Confirm what an\n\
+             assistant asks](../use/confirm.md)). `confirmation_list` with the identifier says what became of it. A \
+             tool marked\n\
+             destructive changes what cannot be undone, and its annotation `destructiveHint` says so.\n\n\
              ## Tools\n\n\
-             | Tool | Kind | What it does | Fields | Scope |\n\
-             |---|---|---|---|---|\n",
+             | Tool | Kind | What it does | Fields | Scope | Marks |\n\
+             |---|---|---|---|---|---|\n",
         );
         for tool in &tools {
             let kind = match tool.kind {
@@ -885,6 +1131,7 @@ mod tests {
                 &summary(tool),
                 &fields(tool),
                 &scopes(tool),
+                &marked(tool),
             ]));
         }
         page.push_str(
@@ -974,6 +1221,22 @@ mod tests {
         match shown.is_empty() {
             true => "none".into(),
             false => shown.join(" or "),
+        }
+    }
+
+    /// What a tool's row says of it beyond what it does: whether it cannot be undone, and whether a person confirms it
+    /// first.
+    fn marked(tool: &Tool) -> String {
+        let mut marks = Vec::new();
+        if effect(tool.operation).is_some_and(|effect| effect.destructive) {
+            marks.push("destructive");
+        }
+        if tool.by_token == ByToken::Confirmed {
+            marks.push("a person confirms it first");
+        }
+        match marks.is_empty() {
+            true => "–".into(),
+            false => marks.join("; "),
         }
     }
 

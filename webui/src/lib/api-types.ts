@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.
          */
         post: operations["account.sign-in.begin"];
         delete?: never;
@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * `account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish` was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the service's refusal
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.
          */
         post: operations["account.sign-in.complete"];
         delete?: never;
@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came here or to `account.sign-in.complete`
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.
          */
         post: operations["account.sign-in.finish"];
         delete?: never;
@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * `account.sign-out`: signs an account out on the node
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["account.sign-out"];
         delete?: never;
@@ -115,7 +115,7 @@ export interface paths {
         put?: never;
         /**
          * `config.history-delete`: delete every step of the history of the configuration
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["config.history-delete"];
         delete?: never;
@@ -135,7 +135,7 @@ export interface paths {
         put?: never;
         /**
          * `config.restore`: bring the household's documents back to what they were before a step, by taking back that step and every later one, newest first
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["config.restore"];
         delete?: never;
@@ -155,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * `config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the documents as they are now
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["config.revert"];
         delete?: never;
@@ -184,6 +184,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/confirmation.approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `confirmation.approve`: makes a call that waits for a person, exactly as the token sent it, as the token's user within the token and within what the person may do, and answers the confirmation with what came of it, without the call's own answer, which is the token's
+         * @description Who may call it: A signed-in caller of any role, a guest too. Never a call made with a token.
+         */
+        post: operations["confirmation.approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/confirmation.deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `confirmation.deny`: says no to a call that waits for a person; nothing of it is made
+         * @description Who may call it: A signed-in caller of any role, a guest too. Never a call made with a token.
+         */
+        post: operations["confirmation.deny"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/counters.reset": {
         parameters: {
             query?: never;
@@ -195,7 +235,7 @@ export interface paths {
         put?: never;
         /**
          * `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have
-         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["counters.reset"];
         delete?: never;
@@ -235,7 +275,7 @@ export interface paths {
         put?: never;
         /**
          * `history.delete`: delete what a profile listened to, of a period or whole, and the totals of those days (F-STAT-5, NF-PRIV-1, ADR 0017)
-         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["history.delete"];
         delete?: never;
@@ -255,7 +295,7 @@ export interface paths {
         put?: never;
         /**
          * `node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["node.clear-state-replaced"];
         delete?: never;
@@ -415,7 +455,7 @@ export interface paths {
         put?: never;
         /**
          * `plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second, whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does (F-PLG-4)
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["plugin.restart"];
         delete?: never;
@@ -615,7 +655,7 @@ export interface paths {
         put?: never;
         /**
          * `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does
-         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["station.start-mode"];
         delete?: never;
@@ -635,7 +675,7 @@ export interface paths {
         put?: never;
         /**
          * `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does
-         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["station.stop-mode"];
         delete?: never;
@@ -695,7 +735,7 @@ export interface paths {
         put?: never;
         /**
          * `token.make`: makes a token for the caller's user, and answers with its secret, which no other call gives. Refused with `validation` for a caller without a user (`no-user`), a name that cannot name a token (`invalid-name`), no scope or a time out of bounds (`invalid-token`), and a token that could not act as the profile its user acts as (`acting-profile-left-out`) or names a profile the user may not act as (`no-such-profile`); with `conflict` for a name the user has a token of (`token-exists`) and for a user with as many tokens as a user may have (`too-many-tokens`, 32)
-         * @description Who may call it: A signed-in caller of any role, a guest too. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A signed-in caller of any role, a guest too. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["token.make"];
         delete?: never;
@@ -715,7 +755,7 @@ export interface paths {
         put?: never;
         /**
          * `token.revoke`: ends a token at once
-         * @description Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node, or a user for itself. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["token.revoke"];
         delete?: never;
@@ -735,7 +775,7 @@ export interface paths {
         put?: never;
         /**
          * `user.create`: makes a user, with no acting profile and no profiles of its own or permitted
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.
          */
         post: operations["user.create"];
         delete?: never;
@@ -755,7 +795,7 @@ export interface paths {
         put?: never;
         /**
          * `user.remove`: takes a user away
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["user.remove"];
         delete?: never;
@@ -775,7 +815,7 @@ export interface paths {
         put?: never;
         /**
          * `user.set-password`: gives a user a new password in place of the one it had
-         * @description Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node, or a user for itself. Never a call made with a token.
          */
         post: operations["user.set-password"];
         delete?: never;
@@ -795,7 +835,7 @@ export interface paths {
         put?: never;
         /**
          * `user.set-role`: gives a user another role
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         post: operations["user.set-role"];
         delete?: never;
@@ -893,7 +933,7 @@ export interface paths {
         };
         /**
          * `config.history`: the steps of the history of the configuration, oldest first (ADR 0044)
-         * @description Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.
+         * @description Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
          */
         get: operations["config.history"];
         put?: never;
@@ -936,6 +976,26 @@ export interface paths {
          * @description Who may call it: A signed-in caller of any role, a guest too.
          */
         get: operations["config.schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/confirmation.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `confirmation.list`: the confirmations the caller may see, the oldest first
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
+        get: operations["confirmation.list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1588,6 +1648,26 @@ export interface components {
             name: string;
             station?: string | null;
         } | {
+            id: string;
+            /** @constant */
+            kind: "confirmation-asked";
+            operation: string;
+        } | {
+            id: string;
+            /** @constant */
+            kind: "confirmation-approved";
+            operation: string;
+        } | {
+            id: string;
+            /** @constant */
+            kind: "confirmation-denied";
+            operation: string;
+        } | {
+            id: string;
+            /** @constant */
+            kind: "confirmation-expired";
+            operation: string;
+        } | {
             from?: string | null;
             /** @constant */
             kind: "history-deleted";
@@ -1896,6 +1976,70 @@ export interface components {
          */
         ConfigUndo: {
             session?: string | null;
+        };
+        /** @description A call made with a token that waits, or waited, for a person. */
+        Confirmation: {
+            /** @description The body of the call, as the token sent it: what the node makes, if a person approves it. */
+            arguments: unknown;
+            /** @description When it was asked, in UTC as RFC 3339 writes it. */
+            asked: string;
+            /** @description When it was approved, denied or ended, in UTC as RFC 3339 writes it. */
+            decided?: string | null;
+            /** @description The user who approved or denied it. */
+            "decided-by"?: string | null;
+            /** @description Why the call was not made after it was approved: the node refused it then, in the words of its API. */
+            error?: components["schemas"]["Error"] | null;
+            /** @description When it ends unanswered, in UTC as RFC 3339 writes it. */
+            expires: string;
+            /** @description What names it: `confirmation-pending` gives it as its reason. */
+            id: string;
+            /** @description The command, by its name. */
+            operation: string;
+            /**
+             * @description What the call answered, once it was made: given to the token that asked alone, as it may hold what only the
+             *     token is to have, as the secret of a token it made.
+             */
+            result?: unknown;
+            state: components["schemas"]["ConfirmationState"];
+            /** @description The token that asked, by its name. */
+            token: string;
+            /** @description The user of the token that asked. */
+            user: string;
+        };
+        /**
+         * @description `confirmation.approve`: makes a call that waits for a person, exactly as the token sent it, as the token's user
+         *     within the token and within what the person may do, and answers the confirmation with what came of it, without the
+         *     call's own answer, which is the token's. Only a signed-in user approves, never with a
+         *     token: the user of the token that asked, or one that may administer the node, who may make the command itself.
+         *     Refused with `validation` for one the caller may not see or the node does not keep (`no-such-confirmation`), with
+         *     `conflict` for one that no longer waits (`not-pending`), with `permission` for a caller that is no signed-in person
+         *     (`person-needed`) and for one that may not make the command (the permission it lacks).
+         */
+        ConfirmationApprove: {
+            id: string;
+        };
+        /**
+         * @description `confirmation.deny`: says no to a call that waits for a person; nothing of it is made. Who may, and the refusals, as
+         *     for `confirmation.approve`, but for the permission of the command, which denying it does not need.
+         */
+        ConfirmationDeny: {
+            id: string;
+        };
+        /**
+         * @description `confirmation.list`: the confirmations the caller may see, the oldest first. A token sees those it asked for, with
+         *     what came of each; a signed-in user those of its own tokens, and one that may administer the node those of every
+         *     token; a program of the node's machine every one. Only the token that asked is given the answer of a call that was
+         *     made (`result`), as it may hold what only it is to have, as a token's secret. `id` gives only that one; a
+         *     confirmation the caller may not see, or that the node no longer keeps, is not among them.
+         */
+        ConfirmationList: {
+            id?: string | null;
+        };
+        /** @description Where a confirmation is. */
+        ConfirmationState: "pending" | "approved" | "done" | "failed" | "denied" | "expired";
+        /** @description Confirmations, the oldest first. */
+        Confirmations: {
+            confirmations: components["schemas"]["Confirmation"][];
         };
         /** @description A counter's count for the profile today (F-RULE-1). */
         CounterCount: {
@@ -3938,7 +4082,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3989,7 +4133,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4040,7 +4184,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4082,6 +4226,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4091,7 +4244,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4133,6 +4286,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4142,7 +4304,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4184,6 +4346,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4193,7 +4364,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4235,6 +4406,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4244,7 +4424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4286,6 +4466,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4295,7 +4484,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4337,6 +4526,15 @@ export interface operations {
                     "application/json": string;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4346,7 +4544,109 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "confirmation.approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmationApprove"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Confirmation"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "confirmation.deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmationDeny"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Confirmation"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4388,6 +4688,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4397,7 +4706,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4439,6 +4748,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4448,7 +4766,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4490,6 +4808,15 @@ export interface operations {
                     "application/json": components["schemas"]["HistoryDeleted"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4499,7 +4826,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4541,6 +4868,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4550,7 +4886,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4592,6 +4928,15 @@ export interface operations {
                     "application/json": components["schemas"]["SkipAsked"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4601,7 +4946,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4643,6 +4988,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4652,7 +5006,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4694,6 +5048,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4703,7 +5066,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4745,6 +5108,15 @@ export interface operations {
                     "application/json": components["schemas"]["SkipAsked"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4754,7 +5126,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4796,6 +5168,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4805,7 +5186,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4847,6 +5228,15 @@ export interface operations {
                     "application/json": components["schemas"]["VolumeSet"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4856,7 +5246,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4898,6 +5288,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4907,7 +5306,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4949,6 +5348,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -4958,7 +5366,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5000,6 +5408,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5009,7 +5426,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5051,6 +5468,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5060,7 +5486,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5102,6 +5528,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5111,7 +5546,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5153,6 +5588,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5162,7 +5606,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5204,6 +5648,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5213,7 +5666,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5255,7 +5708,16 @@ export interface operations {
                     "application/json": components["schemas"]["Session"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5308,7 +5770,16 @@ export interface operations {
                     "application/json": components["schemas"]["Session"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5350,6 +5821,15 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5359,7 +5839,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5412,6 +5892,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5421,7 +5910,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5463,6 +5952,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5472,7 +5970,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5514,6 +6012,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5523,7 +6030,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5565,6 +6072,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5574,7 +6090,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5616,6 +6132,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5625,7 +6150,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5667,6 +6192,15 @@ export interface operations {
                     "application/json": components["schemas"]["MadeToken"];
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5676,7 +6210,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5718,6 +6252,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5727,7 +6270,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5778,7 +6321,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5820,6 +6363,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5829,7 +6381,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5880,7 +6432,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5922,6 +6474,15 @@ export interface operations {
                     "application/json": null;
                 };
             };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
             401: {
                 headers: {
@@ -5931,7 +6492,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5978,7 +6539,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6027,7 +6588,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6082,7 +6643,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6131,7 +6692,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6180,7 +6741,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6227,7 +6788,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6276,7 +6837,56 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "confirmation.list": {
+        parameters: {
+            query?: {
+                id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Confirmations"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6328,7 +6938,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6377,7 +6987,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6424,7 +7034,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6471,7 +7081,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6520,7 +7130,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6569,7 +7179,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6620,7 +7230,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6671,7 +7281,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6720,7 +7330,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6770,7 +7380,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6808,7 +7418,7 @@ export interface operations {
                     "application/json": components["schemas"]["Session"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6855,7 +7465,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6910,7 +7520,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6960,7 +7570,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7009,7 +7619,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7058,7 +7668,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7109,7 +7719,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7162,7 +7772,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7211,7 +7821,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7258,7 +7868,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7313,7 +7923,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7360,7 +7970,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7409,7 +8019,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
             403: {
                 headers: {
                     [name: string]: unknown;

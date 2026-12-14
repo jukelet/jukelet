@@ -184,6 +184,19 @@ pub enum Audited {
         #[schemars(with = "Option<String>")]
         station: Option<ConfigKey>,
     },
+    /// A command called with a token waits for a person's confirmation (`confirmation-pending`), by the confirmation's
+    /// identifier and the command's name: never its arguments. `who` is the token. Written before the call is kept; a
+    /// call the trail cannot record is refused, not kept.
+    ConfirmationAsked { id: String, operation: String },
+    /// A signed-in person, whom `who` names, approved a call that waited (`confirmation.approve`). Written before the
+    /// node makes it; an approval the trail cannot record is refused, and the call waits on. What the call then did is
+    /// traced as the command traces it, with the token as `who`.
+    ConfirmationApproved { id: String, operation: String },
+    /// A signed-in person denied a call that waited (`confirmation.deny`); nothing of it was made.
+    ConfirmationDenied { id: String, operation: String },
+    /// A call that waited was not answered in time, or its token ended first; nothing of it was made. `who` is the
+    /// node.
+    ConfirmationExpired { id: String, operation: String },
     /// A profile's history was deleted (`history.delete`): of the plays that started on the household dates from `from`
     /// to `to` and the totals of those dates, or all of it without them; never what it held. Written in the batch of
     /// the deletion's first part, so that a deletion the trail cannot record is not made. It marks where a deletion

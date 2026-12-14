@@ -114,7 +114,7 @@
           },
           {
             "const": "confirmation-pending",
-            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7).",
+            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7): a call made with a token that a person\nconfirms first. Nothing was done yet. The reason is the confirmation's identifier, which `confirmation.list`\ntakes to learn what became of it.",
             "type": "string"
           },
           {

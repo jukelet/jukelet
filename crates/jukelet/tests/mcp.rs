@@ -1018,6 +1018,8 @@ fn an_assistant_with_a_token_is_offered_what_its_scopes_allow() {
             ),
             call(4, "playback_stop", json!({ "output": "browser/tab" })),
             call(5, "account_notices", json!({})),
+            call(6, "station_stop-mode", json!({ "station": "demo" })),
+            call(7, "confirmation_list", json!({})),
         ],
     );
     let reading = speak_with(
@@ -1072,6 +1074,30 @@ fn an_assistant_with_a_token_is_offered_what_its_scopes_allow() {
             .starts_with("Tool not offered: account_notices: the token"),
         "{refused}"
     );
+
+    // F-MCP-7: what a person confirms first is offered with a token, and its call waits for that person: not an error,
+    // and the answer says where a person confirms it and how to learn later what became of it.
+    assert!(
+        offered.contains(&"station_stop-mode".to_owned()),
+        "{offered:?}"
+    );
+    let (waits, failed) = controlling.tool(6);
+    assert!(!failed, "{waits}");
+    assert!(
+        waits.starts_with("Not done yet: this waits for a person"),
+        "{waits}"
+    );
+    assert!(
+        waits.contains("WebUI") && waits.contains("confirmation_list"),
+        "{waits}"
+    );
+    let id = waits.rsplit('"').nth(1).unwrap();
+    assert_eq!(id.len(), 16, "{waits}");
+    let (listed, failed) = controlling.tool(7);
+    assert!(!failed, "{listed}");
+    let listed: Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(listed["confirmations"][0]["id"], id);
+    assert_eq!(listed["confirmations"][0]["state"], "pending");
 
     assert_eq!((reading.code, reading.said.as_str()), (Some(0), ""));
     let offered = names(&reading, 1);

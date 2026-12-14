@@ -655,6 +655,94 @@
           },
           {
             "additionalProperties": false,
+            "description": "A command called with a token waits for a person's confirmation (`confirmation-pending`), by the confirmation's\nidentifier and the command's name: never its arguments. `who` is the token. Written before the call is kept; a\ncall the trail cannot record is refused, not kept.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "confirmation-asked",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A signed-in person, whom `who` names, approved a call that waited (`confirmation.approve`). Written before the\nnode makes it; an approval the trail cannot record is refused, and the call waits on. What the call then did is\ntraced as the command traces it, with the token as `who`.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "confirmation-approved",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A signed-in person denied a call that waited (`confirmation.deny`); nothing of it was made.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "confirmation-denied",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A call that waited was not answered in time, or its token ended first; nothing of it was made. `who` is the\nnode.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "confirmation-expired",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "A profile's history was deleted (`history.delete`): of the plays that started on the household dates from `from`\nto `to` and the totals of those dates, or all of it without them; never what it held. Written in the batch of\nthe deletion's first part, so that a deletion the trail cannot record is not made. It marks where a deletion\nbegan, which is made in parts: one left half-way keeps it, and a part asked more than a minute after the one\nbefore has its own.",
             "properties": {
               "from": {
@@ -1353,6 +1441,171 @@
         },
         "type": "object"
       },
+      "Confirmation": {
+        "additionalProperties": false,
+        "description": "A call made with a token that waits, or waited, for a person.",
+        "properties": {
+          "arguments": {
+            "description": "The body of the call, as the token sent it: what the node makes, if a person approves it."
+          },
+          "asked": {
+            "description": "When it was asked, in UTC as RFC 3339 writes it.",
+            "type": "string"
+          },
+          "decided": {
+            "description": "When it was approved, denied or ended, in UTC as RFC 3339 writes it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided-by": {
+            "description": "The user who approved or denied it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the call was not made after it was approved: the node refused it then, in the words of its API."
+          },
+          "expires": {
+            "description": "When it ends unanswered, in UTC as RFC 3339 writes it.",
+            "type": "string"
+          },
+          "id": {
+            "description": "What names it: `confirmation-pending` gives it as its reason.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "The command, by its name.",
+            "type": "string"
+          },
+          "result": {
+            "description": "What the call answered, once it was made: given to the token that asked alone, as it may hold what only the\ntoken is to have, as the secret of a token it made."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConfirmationState"
+          },
+          "token": {
+            "description": "The token that asked, by its name.",
+            "type": "string"
+          },
+          "user": {
+            "description": "The user of the token that asked.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "arguments",
+          "user",
+          "token",
+          "asked",
+          "expires",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ConfirmationApprove": {
+        "additionalProperties": false,
+        "description": "`confirmation.approve`: makes a call that waits for a person, exactly as the token sent it, as the token's user\nwithin the token and within what the person may do, and answers the confirmation with what came of it, without the\ncall's own answer, which is the token's. Only a signed-in user approves, never with a\ntoken: the user of the token that asked, or one that may administer the node, who may make the command itself.\nRefused with `validation` for one the caller may not see or the node does not keep (`no-such-confirmation`), with\n`conflict` for one that no longer waits (`not-pending`), with `permission` for a caller that is no signed-in person\n(`person-needed`) and for one that may not make the command (the permission it lacks).",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ConfirmationDeny": {
+        "additionalProperties": false,
+        "description": "`confirmation.deny`: says no to a call that waits for a person; nothing of it is made. Who may, and the refusals, as\nfor `confirmation.approve`, but for the permission of the command, which denying it does not need.",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ConfirmationList": {
+        "additionalProperties": false,
+        "description": "`confirmation.list`: the confirmations the caller may see, the oldest first. A token sees those it asked for, with\nwhat came of each; a signed-in user those of its own tokens, and one that may administer the node those of every\ntoken; a program of the node's machine every one. Only the token that asked is given the answer of a call that was\nmade (`result`), as it may hold what only it is to have, as a token's secret. `id` gives only that one; a\nconfirmation the caller may not see, or that the node no longer keeps, is not among them.",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ConfirmationState": {
+        "description": "Where a confirmation is.",
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "It waits for a person.",
+            "type": "string"
+          },
+          {
+            "const": "approved",
+            "description": "A person approved it, and the node is making it.",
+            "type": "string"
+          },
+          {
+            "const": "done",
+            "description": "It was approved and made; `result` is what it answered.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "It was approved, and the node refused it then; `error` says why.",
+            "type": "string"
+          },
+          {
+            "const": "denied",
+            "description": "A person denied it; nothing was made.",
+            "type": "string"
+          },
+          {
+            "const": "expired",
+            "description": "Nobody answered it in time, or the token that asked ended; nothing was made.",
+            "type": "string"
+          }
+        ]
+      },
+      "Confirmations": {
+        "additionalProperties": false,
+        "description": "Confirmations, the oldest first.",
+        "properties": {
+          "confirmations": {
+            "items": {
+              "$ref": "#/components/schemas/Confirmation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmations"
+        ],
+        "type": "object"
+      },
       "CounterCount": {
         "additionalProperties": false,
         "description": "A counter's count for the profile today (F-RULE-1).",
@@ -1740,7 +1993,7 @@
           },
           {
             "const": "confirmation-pending",
-            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7).",
+            "description": "The operation waits for a confirmation outside the conversation (F-MCP-7): a call made with a token that a person\nconfirms first. Nothing was done yet. The reason is the confirmation's identifier, which `confirmation.list`\ntakes to learn what became of it.",
             "type": "string"
           },
           {
@@ -6180,7 +6433,7 @@
   "paths": {
     "/api/v1/commands/account.sign-in.begin": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.",
         "operationId": "account.sign-in.begin",
         "requestBody": {
           "content": {
@@ -6221,7 +6474,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6247,7 +6500,7 @@
     },
     "/api/v1/commands/account.sign-in.complete": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.",
         "operationId": "account.sign-in.complete",
         "requestBody": {
           "content": {
@@ -6288,7 +6541,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6314,7 +6567,7 @@
     },
     "/api/v1/commands/account.sign-in.finish": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.",
         "operationId": "account.sign-in.finish",
         "requestBody": {
           "content": {
@@ -6355,7 +6608,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6381,7 +6634,7 @@
     },
     "/api/v1/commands/account.sign-out": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "account.sign-out",
         "requestBody": {
           "content": {
@@ -6404,6 +6657,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6422,7 +6685,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6439,6 +6702,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`account.sign-out`: signs an account out on the node",
@@ -6471,6 +6737,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6489,7 +6765,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6517,7 +6793,7 @@
     },
     "/api/v1/commands/config.history-delete": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "config.history-delete",
         "requestBody": {
           "content": {
@@ -6540,6 +6816,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6558,7 +6844,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6575,6 +6861,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.history-delete`: delete every step of the history of the configuration",
@@ -6584,7 +6873,7 @@
     },
     "/api/v1/commands/config.restore": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "config.restore",
         "requestBody": {
           "content": {
@@ -6607,6 +6896,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6625,7 +6924,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6642,6 +6941,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.restore`: bring the household's documents back to what they were before a step, by taking back that step and every later one, newest first",
@@ -6651,7 +6953,7 @@
     },
     "/api/v1/commands/config.revert": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "config.revert",
         "requestBody": {
           "content": {
@@ -6674,6 +6976,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6692,7 +7004,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6709,6 +7021,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the documents as they are now",
@@ -6741,6 +7056,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6759,7 +7084,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6785,15 +7110,15 @@
         "x-permission": "edit-configuration"
       }
     },
-    "/api/v1/commands/counters.reset": {
+    "/api/v1/commands/confirmation.approve": {
       "post": {
-        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.",
-        "operationId": "counters.reset",
+        "description": "Who may call it: A signed-in caller of any role, a guest too. Never a call made with a token.",
+        "operationId": "confirmation.approve",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CountersReset"
+                "$ref": "#/components/schemas/ConfirmationApprove"
               }
             }
           },
@@ -6804,7 +7129,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "null"
+                  "$ref": "#/components/schemas/Confirmation"
                 }
               }
             },
@@ -6828,7 +7153,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6845,6 +7170,153 @@
           {
             "antiForgery": [],
             "session": []
+          }
+        ],
+        "summary": "`confirmation.approve`: makes a call that waits for a person, exactly as the token sent it, as the token's user within the token and within what the person may do, and answers the confirmation with what came of it, without the call's own answer, which is the token's",
+        "x-permission": "signed-in",
+        "x-privileged": true
+      }
+    },
+    "/api/v1/commands/confirmation.deny": {
+      "post": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too. Never a call made with a token.",
+        "operationId": "confirmation.deny",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmationDeny"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirmation"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`confirmation.deny`: says no to a call that waits for a person; nothing of it is made",
+        "x-permission": "signed-in",
+        "x-privileged": true
+      }
+    },
+    "/api/v1/commands/counters.reset": {
+      "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
+        "operationId": "counters.reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountersReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have",
@@ -6877,6 +7349,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6895,7 +7377,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6923,7 +7405,7 @@
     },
     "/api/v1/commands/history.delete": {
       "post": {
-        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "history.delete",
         "requestBody": {
           "content": {
@@ -6946,6 +7428,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6964,7 +7456,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6981,6 +7473,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`history.delete`: delete what a profile listened to, of a period or whole, and the totals of those days (F-STAT-5, NF-PRIV-1, ADR 0017)",
@@ -6990,7 +7485,7 @@
     },
     "/api/v1/commands/node.clear-state-replaced": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "node.clear-state-replaced",
         "requestBody": {
           "content": {
@@ -7013,6 +7508,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7031,7 +7536,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7048,6 +7553,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else",
@@ -7080,6 +7588,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7098,7 +7616,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7149,6 +7667,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7167,7 +7695,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7218,6 +7746,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7236,7 +7774,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7287,6 +7825,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7305,7 +7853,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7356,6 +7904,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7374,7 +7932,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7425,6 +7983,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7443,7 +8011,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7494,6 +8062,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7512,7 +8090,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7540,7 +8118,7 @@
     },
     "/api/v1/commands/plugin.restart": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "plugin.restart",
         "requestBody": {
           "content": {
@@ -7563,6 +8141,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7581,7 +8169,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7598,6 +8186,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second, whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does (F-PLG-4)",
@@ -7630,6 +8221,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7648,7 +8249,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7699,6 +8300,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7717,7 +8328,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7768,6 +8379,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7786,7 +8407,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7837,6 +8458,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7855,7 +8486,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7906,6 +8537,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7924,7 +8565,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7975,6 +8616,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "403": {
             "content": {
               "application/json": {
@@ -7983,7 +8634,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "429": {
             "content": {
@@ -8054,6 +8705,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "403": {
             "content": {
               "application/json": {
@@ -8062,7 +8723,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8114,6 +8775,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8132,7 +8803,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "429": {
             "content": {
@@ -8203,6 +8874,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8221,7 +8902,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8250,7 +8931,7 @@
     },
     "/api/v1/commands/station.start-mode": {
       "post": {
-        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "station.start-mode",
         "requestBody": {
           "content": {
@@ -8273,6 +8954,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8291,7 +8982,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8308,6 +8999,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does",
@@ -8317,7 +9011,7 @@
     },
     "/api/v1/commands/station.stop-mode": {
       "post": {
-        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "station.stop-mode",
         "requestBody": {
           "content": {
@@ -8340,6 +9034,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8358,7 +9062,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8375,6 +9079,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does",
@@ -8407,6 +9114,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8425,7 +9142,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8476,6 +9193,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8494,7 +9221,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8522,7 +9249,7 @@
     },
     "/api/v1/commands/token.make": {
       "post": {
-        "description": "Who may call it: A signed-in caller of any role, a guest too. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A signed-in caller of any role, a guest too. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "token.make",
         "requestBody": {
           "content": {
@@ -8545,6 +9272,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8563,7 +9300,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8580,6 +9317,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`token.make`: makes a token for the caller's user, and answers with its secret, which no other call gives. Refused with `validation` for a caller without a user (`no-user`), a name that cannot name a token (`invalid-name`), no scope or a time out of bounds (`invalid-token`), and a token that could not act as the profile its user acts as (`acting-profile-left-out`) or names a profile the user may not act as (`no-such-profile`); with `conflict` for a name the user has a token of (`token-exists`) and for a user with as many tokens as a user may have (`too-many-tokens`, 32)",
@@ -8589,7 +9329,7 @@
     },
     "/api/v1/commands/token.revoke": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node, or a user for itself. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "token.revoke",
         "requestBody": {
           "content": {
@@ -8612,6 +9352,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8630,7 +9380,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8647,6 +9397,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`token.revoke`: ends a token at once",
@@ -8656,7 +9409,7 @@
     },
     "/api/v1/commands/user.create": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Never a call made with a token.",
         "operationId": "user.create",
         "requestBody": {
           "content": {
@@ -8697,7 +9450,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8723,7 +9476,7 @@
     },
     "/api/v1/commands/user.remove": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "user.remove",
         "requestBody": {
           "content": {
@@ -8746,6 +9499,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8764,7 +9527,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8781,6 +9544,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`user.remove`: takes a user away",
@@ -8790,7 +9556,7 @@
     },
     "/api/v1/commands/user.set-password": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node, or a user for itself. Never a call made with a token.",
         "operationId": "user.set-password",
         "requestBody": {
           "content": {
@@ -8831,7 +9597,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8857,7 +9623,7 @@
     },
     "/api/v1/commands/user.set-role": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "user.set-role",
         "requestBody": {
           "content": {
@@ -8880,6 +9646,16 @@
             },
             "description": "The answer."
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -8898,7 +9674,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8915,6 +9691,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`user.set-role`: gives a user another role",
@@ -8956,7 +9735,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9029,7 +9808,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9170,7 +9949,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9242,7 +10021,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9269,7 +10048,7 @@
     },
     "/api/v1/queries/config.history": {
       "get": {
-        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.",
         "operationId": "config.history",
         "parameters": [
           {
@@ -9313,7 +10092,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9329,6 +10108,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.history`: the steps of the history of the configuration, oldest first (ADR 0044)",
@@ -9370,7 +10152,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9440,7 +10222,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9462,6 +10244,77 @@
           }
         ],
         "summary": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults",
+        "x-permission": "signed-in"
+      }
+    },
+    "/api/v1/queries/confirmation.list": {
+      "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
+        "operationId": "confirmation.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirmations"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`confirmation.list`: the confirmations the caller may see, the oldest first",
         "x-permission": "signed-in"
       }
     },
@@ -9543,7 +10396,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9611,7 +10464,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9670,7 +10523,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9729,7 +10582,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9797,7 +10650,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9865,7 +10718,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9961,7 +10814,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10056,7 +10909,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10124,7 +10977,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10204,7 +11057,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10253,7 +11106,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10313,7 +11166,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10453,7 +11306,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10534,7 +11387,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10602,7 +11455,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10670,7 +11523,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10754,7 +11607,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10867,7 +11720,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10935,7 +11788,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -10994,7 +11847,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -11137,7 +11990,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -11196,7 +12049,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -11265,7 +12118,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {

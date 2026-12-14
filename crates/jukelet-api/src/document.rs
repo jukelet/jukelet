@@ -14,6 +14,7 @@ use crate::behaviour::Explain;
 use crate::config::{
     Change, Get as ConfigGet, History, HistoryDelete, Overrides, Restore, Revert, Schema, Undo,
 };
+use crate::confirmation;
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
@@ -86,6 +87,9 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Revert>(schemas),
         describe::<Restore>(schemas),
         describe::<HistoryDelete>(schemas),
+        describe::<confirmation::List>(schemas),
+        describe::<confirmation::Approve>(schemas),
+        describe::<confirmation::Deny>(schemas),
         describe::<Compatibility>(schemas),
         describe::<Overview>(schemas),
         describe::<RestartPlugin>(schemas),
@@ -237,9 +241,17 @@ pub fn openapi() -> Value {
                         from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), \
                         it names a host that is not a local one or comes from a page of another site \
                         (`foreign-origin`), or a command of a session lacks the session's anti-forgery token \
-                        (`anti-forgery`). A call made with a token is refused for what a person confirms first \
-                        (`confirmation-needed`), and when its user acts as a profile the token may not act as \
+                        (`anti-forgery`). A call made with a token is refused for what only a person makes, \
+                        signed in (`person-needed`), and when its user acts as a profile the token may not act as \
                         (`token-cannot-act`).",
+        "content": content(error.clone()),
+    });
+    let pending = json!({
+        "description": "A call made with a token that a person confirms first was not made: the node keeps it, and a \
+                        signed-in person approves or denies it (`confirmation-pending`, with the confirmation's \
+                        identifier as the reason, which `confirmation.list` takes). A command of the kind that each \
+                        operation says waits so, and so does one the node finds to need it once it has read it, as \
+                        a press that would start a mode.",
         "content": content(error.clone()),
     });
     let throttled = json!({
@@ -267,15 +279,21 @@ pub fn openapi() -> Value {
         }
         described.insert(
             "description".into(),
-            json!(match operation.by_token == ByToken::Confirmed {
-                true => format!(
-                    "Who may call it: {} Not a call made with a token, until a person can confirm it.",
+            json!(match operation.by_token {
+                ByToken::Allowed => format!("Who may call it: {}", operation.permission.described()),
+                ByToken::Confirmed => format!(
+                    "Who may call it: {} A call made with a token waits for a signed-in person to confirm it \
+                     (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only \
+                     once that person approves it.",
                     operation.permission.described()
                 ),
-                false => format!("Who may call it: {}", operation.permission.described()),
+                ByToken::Never => format!(
+                    "Who may call it: {} Never a call made with a token.",
+                    operation.permission.described()
+                ),
             }),
         );
-        if operation.by_token == ByToken::Confirmed {
+        if operation.by_token != ByToken::Allowed {
             described.insert("x-privileged".into(), json!(true));
         }
         described.insert("x-permission".into(), json!(operation.permission.word()));
@@ -288,6 +306,9 @@ pub fn openapi() -> Value {
             responses.insert("401".into(), not_signed_in.clone());
         }
         responses.insert("403".into(), refused.clone());
+        if operation.kind == Kind::Command && operation.by_token != ByToken::Never {
+            responses.insert("202".into(), pending.clone());
+        }
         if THROTTLED.contains(&operation.name) {
             responses.insert("429".into(), throttled.clone());
         }
@@ -300,7 +321,7 @@ pub fn openapi() -> Value {
             Kind::Query => session.clone(),
         };
         let open = matches!(operation.permission, Permission::Anyone | Permission::Setup);
-        let privileged = operation.by_token == ByToken::Confirmed;
+        let privileged = operation.by_token == ByToken::Never;
         described.insert(
             "security".into(),
             match (open, privileged) {

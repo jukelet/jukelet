@@ -34,6 +34,7 @@
 //! stream's name makes the node fetch from the internet, so the names are as much a secret as the files'.
 
 mod access;
+mod confirmations;
 mod mcp;
 mod sessions;
 
@@ -80,7 +81,7 @@ use jukelet_api::surface::{Press, Screen};
 use jukelet_api::token::{ListTokens, MakeToken, RevokeToken};
 use jukelet_api::tree::ListTree;
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
-use jukelet_api::{Kind, Operation, VERSION};
+use jukelet_api::{Kind, Operation, VERSION, confirmation};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::SeekFrom;
@@ -127,6 +128,13 @@ enum Ask {
     Webhook(String, oneshot::Sender<bool>),
     /// A command, by its name, that the caller calls with a token: counted for the audit trail before it is checked.
     TokenUsed(Box<Caller>, String),
+    /// An entry of the audit trail of what the caller did, or of what the node did where there is none; the answer says
+    /// whether the trail took it.
+    Audit(
+        Option<Box<Caller>>,
+        jukelet_api::audit::Audited,
+        oneshot::Sender<bool>,
+    ),
     /// A line for the node's log, from the server's side.
     Note(String),
     /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
@@ -287,6 +295,8 @@ struct Api {
     /// The plugin call the node is in, to name one that holds it.
     watch: Watch,
     access: Arc<Access>,
+    /// The calls made with a token that wait for a person (F-MCP-7).
+    confirmations: Arc<confirmations::Confirmations>,
 }
 
 /// Where and how the server listens.
@@ -498,6 +508,7 @@ impl Server {
                 Network::system(),
                 clock,
             )),
+            confirmations: Arc::default(),
         };
         // Who may reach the API depends on the networks of the machine's interfaces: the owner sees them in the log.
         if !address.ip().is_loopback() {
@@ -668,6 +679,13 @@ fn run(
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
             Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
             Ok(Ask::TokenUsed(caller, operation)) => node.token_used(&caller, &operation),
+            Ok(Ask::Audit(caller, what, answer)) => {
+                let written = match caller {
+                    Some(caller) => node.audit(&caller, what),
+                    None => node.audit_by(jukelet_api::audit::Who::Local, what, true),
+                };
+                let _ = answer.send(written.is_some());
+            }
             Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Detail(line)) => node.note_detail(line),
             Ok(Ask::SetupNeeded(answer)) => drop(answer.send(node.needs_setup())),
@@ -963,19 +981,22 @@ fn needs_a_caller(caller: &Caller, what: &str) -> Option<Response> {
 /// Whether `caller` may call the operation `name` of the kind `kind`, as far as its permission says before the call is
 /// read; nothing for a name the API does not have, which is answered as it is.
 async fn permitted(api: &Api, caller: &Caller, name: &str, kind: Kind) -> Option<Response> {
+    (refusal(api, caller, name, kind).await).map(|error| respond(&error))
+}
+
+/// Why `caller` may not call the operation `name` of the kind `kind`, as [`permitted`] answers it.
+async fn refusal(api: &Api, caller: &Caller, name: &str, kind: Kind) -> Option<Error> {
     let (_, permission) = crate::permissions::of(name).filter(|(found, _)| *found == kind)?;
     // The setup of a node is open to anyone while it waits for its first administrator, which the node is asked; any
     // other caller may call it whether or not it waits.
     let setup_needed = match permission == jukelet_api::Permission::Setup && caller.is_anonymous() {
         true => match sessions::setup_needed(api).await {
             Ok(needed) => Some(needed),
-            Err(error) => return Some(respond(&error)),
+            Err(error) => return Some(error),
         },
         false => None,
     };
-    crate::permissions::permit(caller, name, permission, setup_needed)
-        .err()
-        .map(|error| respond(&error))
+    crate::permissions::permit(caller, name, permission, setup_needed).err()
 }
 
 /// How long open downloads of media may go on when the server stops.
@@ -1113,11 +1134,35 @@ async fn command(
     if caller.token().is_some() && known {
         let _ = (api.node).send(Ask::TokenUsed(Box::new(caller.clone()), name.clone()));
     }
-    if let Some(refused) = permitted(&api, &caller, &name, Kind::Command).await {
-        return refused;
+    run_command(&api, &caller, &asked, &name, body).await
+}
+
+/// Answers the command `name` as `caller` asked for it with `body`, as its route does but for the count of a token's
+/// use: for the route itself, and for a call a person approved, which was counted when the token sent it.
+///
+/// A command called with a token that a person confirms first, as the command says or as the node finds once it has
+/// read it, is not made: it is kept for a person to approve (`confirmations::hold`), and the token is answered that it
+/// waits. What the node finds is a refusal it makes before any of the command runs, so that a command kept did nothing.
+async fn run_command(
+    api: &Api,
+    caller: &Caller,
+    asked: &Asked,
+    name: &str,
+    body: axum::body::Body,
+) -> Response {
+    let holds = caller.token().is_some() && !caller.confirmed();
+    let most = body_most(name);
+    if let Some(refused) = refusal(api, caller, name, Kind::Command).await {
+        if !(holds && confirmations::waits(&refused)) {
+            return respond(&refused);
+        }
+        // The body of a call kept for a person is read only so far as such a call is kept.
+        let Ok(body) = axum::body::to_bytes(body, most.min(confirmation::BODY_MOST)).await else {
+            return confirmations::too_large();
+        };
+        return confirmations::hold(api, caller, asked, name, &body).await;
     }
     // The body is read once the caller may call the command, and no further than it may be long.
-    let most = body_most(&name);
     let Ok(body) = axum::body::to_bytes(body, most).await else {
         return failure(
             ErrorKind::Validation,
@@ -1127,104 +1172,143 @@ async fn command(
             ),
         );
     };
-    match name.as_str() {
-        SessionSignIn::NAME => sessions::sign_in(&api, &asked, &body).await,
-        SessionSignOut::NAME => match serde_json::from_slice::<SessionSignOut>(&body) {
-            Ok(SessionSignOut {}) => sessions::sign_out(&api, &asked).await,
+    let response = perform_command(api, caller, asked, name, &body).await;
+    if !holds || response.status() != StatusCode::FORBIDDEN {
+        return response;
+    }
+    // A refusal is an error of the API, small and whole in memory.
+    let (parts, answer) = response.into_parts();
+    let answer = axum::body::to_bytes(answer, usize::MAX)
+        .await
+        .unwrap_or_default();
+    match serde_json::from_slice::<Error>(&answer) {
+        Ok(refused) if confirmations::waits(&refused) => {
+            if body.len() > confirmation::BODY_MOST {
+                return confirmations::too_large();
+            }
+            confirmations::hold(api, caller, asked, name, &body).await
+        }
+        _ => Response::from_parts(parts, axum::body::Body::from(answer)),
+    }
+}
+
+/// Makes the command `name` with its whole body, as `caller` asked for it, once the caller may call it.
+async fn perform_command(
+    api: &Api,
+    caller: &Caller,
+    asked: &Asked,
+    name: &str,
+    body: &axum::body::Bytes,
+) -> Response {
+    let caller = caller.clone();
+    match name {
+        confirmation::Approve::NAME => {
+            match serde_json::from_slice::<confirmation::Approve>(body) {
+                Ok(approve) => confirmations::approve(api, &caller, asked, &approve.id).await,
+                Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+            }
+        }
+        confirmation::Deny::NAME => match serde_json::from_slice::<confirmation::Deny>(body) {
+            Ok(deny) => confirmations::deny(api, &caller, &deny.id).await,
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Press::NAME => match serde_json::from_slice::<Press>(&body) {
-            Ok(press) => answer(&api, caller, |reply| Call::Press(press, reply))
+        SessionSignIn::NAME => sessions::sign_in(api, asked, body).await,
+        SessionSignOut::NAME => match serde_json::from_slice::<SessionSignOut>(body) {
+            Ok(SessionSignOut {}) => sessions::sign_out(api, asked).await,
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Press::NAME => match serde_json::from_slice::<Press>(body) {
+            Ok(press) => answer(api, caller, |reply| Call::Press(press, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Change::NAME => match serde_json::from_slice::<Change>(&body) {
-            Ok(change) => answer(&api, caller, |reply| Call::ConfigChange(change, reply))
+        Change::NAME => match serde_json::from_slice::<Change>(body) {
+            Ok(change) => answer(api, caller, |reply| Call::ConfigChange(change, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ConfigUndo::NAME => match serde_json::from_slice::<ConfigUndo>(&body) {
-            Ok(command) => answer(&api, caller, |reply| Call::ConfigUndo(command, reply))
+        ConfigUndo::NAME => match serde_json::from_slice::<ConfigUndo>(body) {
+            Ok(command) => answer(api, caller, |reply| Call::ConfigUndo(command, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ConfigRevert::NAME => match serde_json::from_slice::<ConfigRevert>(&body) {
-            Ok(command) => answer(&api, caller, |reply| Call::ConfigRevert(command, reply))
+        ConfigRevert::NAME => match serde_json::from_slice::<ConfigRevert>(body) {
+            Ok(command) => answer(api, caller, |reply| Call::ConfigRevert(command, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ConfigRestore::NAME => match serde_json::from_slice::<ConfigRestore>(&body) {
-            Ok(command) => answer(&api, caller, |reply| Call::ConfigRestore(command, reply))
+        ConfigRestore::NAME => match serde_json::from_slice::<ConfigRestore>(body) {
+            Ok(command) => answer(api, caller, |reply| Call::ConfigRestore(command, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ConfigHistoryDelete::NAME => match serde_json::from_slice::<ConfigHistoryDelete>(&body) {
-            Ok(command) => answer(&api, caller, |reply| {
+        ConfigHistoryDelete::NAME => match serde_json::from_slice::<ConfigHistoryDelete>(body) {
+            Ok(command) => answer(api, caller, |reply| {
                 Call::ConfigHistoryDelete(command, reply)
             })
             .await
             .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Stop::NAME => match serde_json::from_slice::<Stop>(&body) {
-            Ok(stop) => answer(&api, caller, |reply| Call::Stop(stop, reply))
+        Stop::NAME => match serde_json::from_slice::<Stop>(body) {
+            Ok(stop) => answer(api, caller, |reply| Call::Stop(stop, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Play::NAME => match serde_json::from_slice::<Play>(&body) {
-            Ok(play) => answer(&api, caller, |reply| Call::Play(play, reply))
+        Play::NAME => match serde_json::from_slice::<Play>(body) {
+            Ok(play) => answer(api, caller, |reply| Call::Play(play, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Pause::NAME => match serde_json::from_slice::<Pause>(&body) {
-            Ok(pause) => answer(&api, caller, |reply| Call::Pause(pause, reply))
+        Pause::NAME => match serde_json::from_slice::<Pause>(body) {
+            Ok(pause) => answer(api, caller, |reply| Call::Pause(pause, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Resume::NAME => match serde_json::from_slice::<Resume>(&body) {
-            Ok(resume) => answer(&api, caller, |reply| Call::Resume(resume, reply))
+        Resume::NAME => match serde_json::from_slice::<Resume>(body) {
+            Ok(resume) => answer(api, caller, |reply| Call::Resume(resume, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        NextEntry::NAME => match serde_json::from_slice::<NextEntry>(&body) {
-            Ok(next) => answer(&api, caller, |reply| Call::Next(next, reply))
+        NextEntry::NAME => match serde_json::from_slice::<NextEntry>(body) {
+            Ok(next) => answer(api, caller, |reply| Call::Next(next, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Previous::NAME => match serde_json::from_slice::<Previous>(&body) {
-            Ok(previous) => answer(&api, caller, |reply| Call::Previous(previous, reply))
+        Previous::NAME => match serde_json::from_slice::<Previous>(body) {
+            Ok(previous) => answer(api, caller, |reply| Call::Previous(previous, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SetVolume::NAME => match serde_json::from_slice::<SetVolume>(&body) {
-            Ok(set) => answer(&api, caller, |reply| Call::SetVolume(set, reply))
+        SetVolume::NAME => match serde_json::from_slice::<SetVolume>(body) {
+            Ok(set) => answer(api, caller, |reply| Call::SetVolume(set, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         jukelet_api::rules::RunScene::NAME => {
-            match serde_json::from_slice::<jukelet_api::rules::RunScene>(&body) {
-                Ok(run) => answer(&api, caller, |reply| Call::RunScene(run, reply))
+            match serde_json::from_slice::<jukelet_api::rules::RunScene>(body) {
+                Ok(run) => answer(api, caller, |reply| Call::RunScene(run, reply))
                     .await
                     .map(json)
                     .into_response_or_error(),
@@ -1232,140 +1316,140 @@ async fn command(
             }
         }
         jukelet_api::rules::Reset::NAME => {
-            match serde_json::from_slice::<jukelet_api::rules::Reset>(&body) {
-                Ok(reset) => answer(&api, caller, |reply| Call::ResetCounter(reset, reply))
+            match serde_json::from_slice::<jukelet_api::rules::Reset>(body) {
+                Ok(reset) => answer(api, caller, |reply| Call::ResetCounter(reset, reply))
                     .await
                     .map(json)
                     .into_response_or_error(),
                 Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
             }
         }
-        RestartPlugin::NAME => match serde_json::from_slice::<RestartPlugin>(&body) {
-            Ok(restart) => answer(&api, caller, |reply| Call::RestartPlugin(restart, reply))
+        RestartPlugin::NAME => match serde_json::from_slice::<RestartPlugin>(body) {
+            Ok(restart) => answer(api, caller, |reply| Call::RestartPlugin(restart, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ClearStateReplaced::NAME => match serde_json::from_slice::<ClearStateReplaced>(&body) {
-            Ok(ClearStateReplaced {}) => answer(&api, caller, Call::ClearStateReplaced)
+        ClearStateReplaced::NAME => match serde_json::from_slice::<ClearStateReplaced>(body) {
+            Ok(ClearStateReplaced {}) => answer(api, caller, Call::ClearStateReplaced)
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(&body) {
-            Ok(set) => answer(&api, caller, |reply| Call::SetFavourite(set, reply))
+        SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(body) {
+            Ok(set) => answer(api, caller, |reply| Call::SetFavourite(set, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Finish::NAME => match serde_json::from_slice::<Finish>(&body) {
-            Ok(finish) => answer(&api, caller, |reply| Call::Finish(finish, reply))
+        Finish::NAME => match serde_json::from_slice::<Finish>(body) {
+            Ok(finish) => answer(api, caller, |reply| Call::Finish(finish, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        StepBack::NAME => match serde_json::from_slice::<StepBack>(&body) {
-            Ok(step) => answer(&api, caller, |reply| Call::StepBack(step, reply))
+        StepBack::NAME => match serde_json::from_slice::<StepBack>(body) {
+            Ok(step) => answer(api, caller, |reply| Call::StepBack(step, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         jukelet_api::history::Delete::NAME => {
-            match serde_json::from_slice::<jukelet_api::history::Delete>(&body) {
-                Ok(delete) => answer(&api, caller, |reply| Call::HistoryDelete(delete, reply))
+            match serde_json::from_slice::<jukelet_api::history::Delete>(body) {
+                Ok(delete) => answer(api, caller, |reply| Call::HistoryDelete(delete, reply))
                     .await
                     .into_response_or_error(),
                 Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
             }
         }
-        Restart::NAME => match serde_json::from_slice::<Restart>(&body) {
-            Ok(restart) => answer(&api, caller, |reply| Call::Restart(restart, reply))
+        Restart::NAME => match serde_json::from_slice::<Restart>(body) {
+            Ok(restart) => answer(api, caller, |reply| Call::Restart(restart, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        Refresh::NAME => match serde_json::from_slice::<Refresh>(&body) {
-            Ok(refresh) => answer(&api, caller, |reply| Call::Refresh(refresh, reply))
+        Refresh::NAME => match serde_json::from_slice::<Refresh>(body) {
+            Ok(refresh) => answer(api, caller, |reply| Call::Refresh(refresh, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SwitchProfile::NAME => match serde_json::from_slice::<SwitchProfile>(&body) {
-            Ok(switch) => answer(&api, caller, |reply| Call::SwitchProfile(switch, reply))
+        SwitchProfile::NAME => match serde_json::from_slice::<SwitchProfile>(body) {
+            Ok(switch) => answer(api, caller, |reply| Call::SwitchProfile(switch, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        StartMode::NAME => match serde_json::from_slice::<StartMode>(&body) {
-            Ok(start) => answer(&api, caller, |reply| Call::StartMode(start, reply))
+        StartMode::NAME => match serde_json::from_slice::<StartMode>(body) {
+            Ok(start) => answer(api, caller, |reply| Call::StartMode(start, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        StopMode::NAME => match serde_json::from_slice::<StopMode>(&body) {
-            Ok(stop) => answer(&api, caller, |reply| Call::StopMode(stop, reply))
+        StopMode::NAME => match serde_json::from_slice::<StopMode>(body) {
+            Ok(stop) => answer(api, caller, |reply| Call::StopMode(stop, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(&body) {
-            Ok(begin) => answer(&api, caller, |reply| {
+        BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(body) {
+            Ok(begin) => answer(api, caller, |reply| {
                 Call::BeginSignIn(begin, asked.origin.clone(), reply)
             })
             .await
             .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SignOut::NAME => match serde_json::from_slice::<SignOut>(&body) {
-            Ok(out) => answer(&api, caller, |reply| Call::SignOut(out, reply))
+        SignOut::NAME => match serde_json::from_slice::<SignOut>(body) {
+            Ok(out) => answer(api, caller, |reply| Call::SignOut(out, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        ShowSetupCode::NAME => match serde_json::from_slice::<ShowSetupCode>(&body) {
+        ShowSetupCode::NAME => match serde_json::from_slice::<ShowSetupCode>(body) {
             Ok(ShowSetupCode {}) => {
                 let call = |reply| Call::User(UserCall::ShowSetupCode(reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        RemoveUser::NAME => match serde_json::from_slice::<RemoveUser>(&body) {
+        RemoveUser::NAME => match serde_json::from_slice::<RemoveUser>(body) {
             Ok(remove) => {
                 let call = |reply| Call::User(UserCall::Remove(remove, reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SetRole::NAME => match serde_json::from_slice::<SetRole>(&body) {
+        SetRole::NAME => match serde_json::from_slice::<SetRole>(body) {
             Ok(set) => {
                 let call = |reply| Call::User(UserCall::SetRole(set, reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         // What a body with a password or a code that cannot be read says is not passed on: it may hold them.
-        FinishSetup::NAME => match serde_json::from_slice::<FinishSetup>(&body) {
-            Ok(finish) => sessions::finish_setup(&api, caller, &asked, finish).await,
+        FinishSetup::NAME => match serde_json::from_slice::<FinishSetup>(body) {
+            Ok(finish) => sessions::finish_setup(api, caller, asked, finish).await,
             Err(_) => failure(
                 ErrorKind::Validation,
                 "malformed",
                 "the command takes `code`, `name` and `password`, each a text",
             ),
         },
-        CreateUser::NAME => match serde_json::from_slice::<CreateUser>(&body) {
+        CreateUser::NAME => match serde_json::from_slice::<CreateUser>(body) {
             Ok(create) => {
                 let call = |reply| Call::User(UserCall::Create(create, reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(_) => failure(
                 ErrorKind::Validation,
@@ -1374,22 +1458,22 @@ async fn command(
                  `guest`",
             ),
         },
-        MakeToken::NAME => match serde_json::from_slice::<MakeToken>(&body) {
+        MakeToken::NAME => match serde_json::from_slice::<MakeToken>(body) {
             Ok(make) => {
                 let call = |reply| Call::User(UserCall::MakeToken(make, reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        RevokeToken::NAME => match serde_json::from_slice::<RevokeToken>(&body) {
+        RevokeToken::NAME => match serde_json::from_slice::<RevokeToken>(body) {
             Ok(revoke) => {
                 let call = |reply| Call::User(UserCall::RevokeToken(revoke, reply));
-                answer(&api, caller, call).await.into_response_or_error()
+                answer(api, caller, call).await.into_response_or_error()
             }
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
-        SetPassword::NAME => match serde_json::from_slice::<SetPassword>(&body) {
-            Ok(set) => sessions::set_password(&api, caller, &asked, set).await,
+        SetPassword::NAME => match serde_json::from_slice::<SetPassword>(body) {
+            Ok(set) => sessions::set_password(api, caller, asked, set).await,
             Err(_) => failure(
                 ErrorKind::Validation,
                 "malformed",
@@ -1397,8 +1481,8 @@ async fn command(
             ),
         },
         // What a body that cannot be read says is not passed on: it may hold what a person brought back.
-        FinishSignIn::NAME => match serde_json::from_slice::<FinishSignIn>(&body) {
-            Ok(finish) => answer(&api, caller, |reply| Call::FinishSignIn(finish, reply))
+        FinishSignIn::NAME => match serde_json::from_slice::<FinishSignIn>(body) {
+            Ok(finish) => answer(api, caller, |reply| Call::FinishSignIn(finish, reply))
                 .await
                 .into_response_or_error(),
             Err(_) => failure(
@@ -1407,8 +1491,8 @@ async fn command(
                 "the command takes `source`, `account` and `answer`, each a text",
             ),
         },
-        CompleteSignIn::NAME => match serde_json::from_slice::<CompleteSignIn>(&body) {
-            Ok(complete) => answer(&api, caller, |reply| Call::CompleteSignIn(complete, reply))
+        CompleteSignIn::NAME => match serde_json::from_slice::<CompleteSignIn>(body) {
+            Ok(complete) => answer(api, caller, |reply| Call::CompleteSignIn(complete, reply))
                 .await
                 .into_response_or_error(),
             Err(_) => failure(
@@ -1445,6 +1529,10 @@ async fn query(
             })
     }
     let answer = match name.as_str() {
+        confirmation::List::NAME => match read::<confirmation::List>(&uri) {
+            Ok(query) => Ok(json(confirmations::list(&api, &caller, &query))),
+            Err(error) => Err(error),
+        },
         SessionStatus::NAME => {
             return match read::<SessionStatus>(&uri) {
                 Ok(SessionStatus {}) => sessions::status(&api, &caller, &asked).await,
@@ -2392,6 +2480,7 @@ mod callers {
             changes,
             watch: crate::watch::Watch::default(),
             access: Arc::new(Access::new(users, 4000, local, network, held())),
+            confirmations: Arc::default(),
         }
     }
 

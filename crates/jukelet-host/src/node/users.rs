@@ -422,6 +422,7 @@ impl Node {
             scopes: &make.scopes,
             profiles: make.profiles.as_deref(),
             expires: at.now.saturating_add(u64::from(days) * 24 * 60 * 60),
+            within: caller.token_limit(),
         };
         let made = Audited::TokenMade {
             user: user.clone(),
@@ -647,6 +648,7 @@ fn refused(refused: Refused) -> Error {
         Refused::NoSuchToken => (ErrorKind::Validation, "no-such-token"),
         Refused::TooManyTokens => (ErrorKind::Conflict, "too-many-tokens"),
         Refused::TokenCannotAct(_) => (ErrorKind::Validation, "acting-profile-left-out"),
+        Refused::TokenGivesMore => (ErrorKind::Permission, "token-gives-more"),
         Refused::NotKept(_) => return not_kept(refused),
         Refused::Untraced => {
             return Error {

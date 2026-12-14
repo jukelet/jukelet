@@ -35,7 +35,9 @@ pub enum ErrorKind {
     NotPlayable,
     /// The state changed under the caller.
     Conflict,
-    /// The operation waits for a confirmation outside the conversation (F-MCP-7).
+    /// The operation waits for a confirmation outside the conversation (F-MCP-7): a call made with a token that a person
+    /// confirms first. Nothing was done yet. The reason is the confirmation's identifier, which `confirmation.list`
+    /// takes to learn what became of it.
     ConfirmationPending,
     /// What the operation needs is not there now: an output, a surface, a plugin.
     Unavailable,

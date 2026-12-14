@@ -1,0 +1,577 @@
+//! Calls made with a token that wait for a person (ADR 0023, F-MCP-7, S-24).
+//!
+//! A command that a person confirms first is not made when a token calls it: the server keeps the call here, exactly
+//! as the token sent it, with the token that sent it, and answers `confirmation-pending` with an identifier as the
+//! reason ([`hold`]). A signed-in person who may make the command approves it ([`approve`]), and the server then makes
+//! the call as the token's user within the token, as it is at that moment, narrowed to what the person may do too
+//! ([`Caller::confirmed_by`]), through the route the token's call took; or the person denies it ([`deny`]). The token
+//! learns what came of it from `confirmation.list` ([`list`]).
+//!
+//! What confirms is a signed-in person in a session: never a token, whatever its scopes, so that no assistant confirms
+//! its own call, and never a program of the node's machine that did not sign in, which may be the assistant itself. A
+//! PIN the caller types itself confirms nothing (ADR 0023), so none is asked for.
+//!
+//! The calls are kept in memory only: a restart forgets them, and a token asks again. The table is bounded: a call
+//! waits [`PENDING_MINUTES`] at most, what came of one is kept [`KEPT_MINUTES`], a token has at most
+//! [`PENDING_MOST_A_TOKEN`] waiting and all tokens together [`KEPT_MOST`] kept, and a body is at most [`BODY_MOST`]
+//! bytes. Each step is in the audit trail: asked, approved, denied, expired; what the call then did is traced as the
+//! command traces it, with the token as who did it.
+
+use super::access::Asked;
+use super::{Api, Ask, respond};
+use crate::caller::Caller;
+use crate::users::Hashed;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Json, Response};
+use jukelet_api::audit::Audited;
+use jukelet_api::confirmation::{
+    BODY_MOST, Confirmation, Confirmations as Listed, KEPT_MINUTES, KEPT_MOST, List,
+    PENDING_MINUTES, PENDING_MOST_A_TOKEN, State,
+};
+use jukelet_api::error::{Error, ErrorKind};
+use serde_json::Value;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+/// How long a call waits for a person.
+const PENDING: Duration = Duration::from_secs(PENDING_MINUTES as u64 * 60);
+
+/// How long what came of a call is kept once it was answered or ended.
+const KEPT: Duration = Duration::from_secs(KEPT_MINUTES as u64 * 60);
+
+/// The calls that wait for a person, and what came of those answered lately.
+#[derive(Debug, Default)]
+pub(super) struct Confirmations {
+    kept: Mutex<Vec<Kept>>,
+}
+
+/// A call kept for a person.
+#[derive(Debug, Clone)]
+struct Kept {
+    id: String,
+    operation: String,
+    arguments: Value,
+    /// The token's user and the token's name, as the token's caller names them.
+    user: String,
+    token: String,
+    /// The hash of the token's secret, by which its caller is made anew when a person approves the call.
+    hashed: Hashed,
+    /// When it was asked, by the server's clock and in seconds since 1970.
+    asked: Instant,
+    asked_unix: u64,
+    state: State,
+    decided_by: Option<String>,
+    decided: Option<(Instant, u64)>,
+    result: Option<Value>,
+    error: Option<Error>,
+}
+
+impl Kept {
+    /// What `caller` is told of it: the answer of the call only if the caller is the token that asked.
+    fn told(&self, caller: &Caller) -> Confirmation {
+        let utc = |unix: u64| crate::node::utc(unix.saturating_mul(1000));
+        Confirmation {
+            id: self.id.clone(),
+            operation: self.operation.clone(),
+            arguments: self.arguments.clone(),
+            user: self.user.clone(),
+            token: self.token.clone(),
+            asked: utc(self.asked_unix),
+            expires: utc(self.asked_unix + PENDING.as_secs()),
+            state: self.state,
+            decided_by: self.decided_by.clone(),
+            decided: self.decided.map(|(_, unix)| utc(unix)),
+            result: (self.result.clone()).filter(|_| self.asked_by(caller)),
+            error: self.error.clone(),
+        }
+    }
+
+    /// Whether `caller` is the token that asked for it.
+    fn asked_by(&self, caller: &Caller) -> bool {
+        caller.token() == Some(self.token.as_str())
+            && caller.user_name() == Some(self.user.as_str())
+    }
+
+    /// Whether `caller` may see it: the token that asked; the token's user, signed in; or one that may administer the
+    /// node. Another token of the same user does not see it.
+    fn seen_by(&self, caller: &Caller) -> bool {
+        match caller.token() {
+            Some(_) => self.asked_by(caller),
+            None => caller.grants().administer || caller.user_name() == Some(self.user.as_str()),
+        }
+    }
+
+    /// Whether it is answered or ended, and when.
+    fn decided_at(&self) -> Option<Instant> {
+        self.decided.map(|(at, _)| at)
+    }
+}
+
+impl Confirmations {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Kept>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether a refusal of a call made with a token is one that waits for a person.
+pub(super) fn waits(refused: &Error) -> bool {
+    refused.kind == ErrorKind::Permission
+        && refused.reason.as_deref() == Some(crate::permissions::CONFIRMATION_NEEDED)
+}
+
+/// The refusal of a call that would wait for a person, but whose body is too long to keep.
+pub(super) fn too_large() -> Response {
+    respond(&Error {
+        kind: ErrorKind::Validation,
+        message: format!(
+            "a call that waits for a person is kept up to {BODY_MOST} bytes, and this one is longer: make it signed in"
+        ),
+        reason: Some("too-large-to-keep".into()),
+    })
+}
+
+/// Ends what waited too long, and forgets what came of a call kept long enough, as `now` says; answers what ended, for
+/// the audit trail.
+fn tidy(kept: &mut Vec<Kept>, now: Instant, unix: u64) -> Vec<(String, String)> {
+    let mut ended = Vec::new();
+    for call in kept.iter_mut() {
+        if call.state == State::Pending && now.saturating_duration_since(call.asked) >= PENDING {
+            call.state = State::Expired;
+            call.decided = Some((now, unix));
+            ended.push((call.id.clone(), call.operation.clone()));
+        }
+    }
+    kept.retain(|call| {
+        (call.decided_at()).is_none_or(|decided| now.saturating_duration_since(decided) < KEPT)
+    });
+    ended
+}
+
+/// [`tidy`] on the server's table, with an entry in the audit trail of each call that ended unanswered.
+fn tidied(api: &Api) {
+    let ended = {
+        let mut kept = api.confirmations.lock();
+        tidy(
+            &mut kept,
+            api.access.clock.instant(),
+            api.access.clock.unix(),
+        )
+    };
+    for (id, operation) in ended {
+        let (answer, _) = oneshot::channel();
+        let what = Audited::ConfirmationExpired { id, operation };
+        let _ = api.node.send(Ask::Audit(None, what, answer));
+    }
+}
+
+/// Writes `what` to the audit trail as `caller`'s; answers whether the trail took it.
+async fn audited(api: &Api, caller: &Caller, what: Audited) -> bool {
+    let written = super::ask(api, |answer| {
+        Ask::Audit(Some(Box::new(caller.clone())), what, answer)
+    })
+    .await;
+    written.unwrap_or(false)
+}
+
+fn not_traced() -> Response {
+    respond(&Error {
+        kind: ErrorKind::Unavailable,
+        message: "the audit trail did not take it, so it was not done".into(),
+        reason: Some("not-traced".into()),
+    })
+}
+
+/// A new identifier: 64 random bits in hexadecimal, so that one does not name a call of before a restart.
+fn identifier() -> Option<String> {
+    let mut bytes = [0_u8; 8];
+    crate::identity::random(&mut bytes).ok()?;
+    Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Keeps the command `name`, which `caller` called with a token and a person confirms first, with its `body`, and
+/// answers that it waits (`confirmation-pending`). Refused, and not kept, where the body is no JSON, the token has as
+/// many calls waiting as it may, the table is full of calls that wait, or the trail does not take it.
+pub(super) async fn hold(
+    api: &Api,
+    caller: &Caller,
+    asked: &Asked,
+    name: &str,
+    body: &[u8],
+) -> Response {
+    let (Some(token), Some(user), Some(secret)) =
+        (caller.token(), caller.user_name(), asked.bearer.as_deref())
+    else {
+        return respond(&crate::permissions::confirmation_needed(&format!(
+            "'{name}'"
+        )));
+    };
+    let arguments: Value = match serde_json::from_slice(body) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            return super::failure(ErrorKind::Validation, "malformed", &error.to_string());
+        }
+    };
+    let Some(id) = identifier() else {
+        return super::failure(
+            ErrorKind::Unavailable,
+            "no-random",
+            "the system gave no random bytes for the confirmation's identifier",
+        );
+    };
+    tidied(api);
+    let room = |kept: &mut Vec<Kept>| -> Result<(), Error> {
+        let waiting = |call: &&Kept| call.state == State::Pending;
+        let of_token = (kept.iter().filter(waiting))
+            .filter(|call| call.token == token && call.user == user)
+            .count();
+        if of_token >= PENDING_MOST_A_TOKEN {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "the token has {PENDING_MOST_A_TOKEN} calls that wait for a person already: a person answers them \
+                     first"
+                ),
+                reason: Some("too-many-pending".into()),
+            });
+        }
+        // What came of answered calls gives way to a new call, the oldest first; calls that wait do not.
+        while kept.len() >= KEPT_MOST {
+            match kept.iter().position(|call| call.state != State::Pending) {
+                Some(oldest) => drop(kept.remove(oldest)),
+                None => {
+                    return Err(Error {
+                        kind: ErrorKind::Conflict,
+                        message: format!(
+                            "{KEPT_MOST} calls wait for a person already: a person answers them first"
+                        ),
+                        reason: Some("too-many-pending".into()),
+                    });
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Err(full) = room(&mut api.confirmations.lock()) {
+        return respond(&full);
+    }
+    // Written before the call is kept: a call the trail cannot have waits for no one.
+    let what = Audited::ConfirmationAsked {
+        id: id.clone(),
+        operation: name.to_owned(),
+    };
+    if !audited(api, caller, what).await {
+        return not_traced();
+    }
+    let call = Kept {
+        id: id.clone(),
+        operation: name.to_owned(),
+        arguments,
+        user: user.to_owned(),
+        token: token.to_owned(),
+        hashed: Hashed::of(secret),
+        asked: api.access.clock.instant(),
+        asked_unix: api.access.clock.unix(),
+        state: State::Pending,
+        decided_by: None,
+        decided: None,
+        result: None,
+        error: None,
+    };
+    {
+        let mut kept = api.confirmations.lock();
+        if let Err(full) = room(&mut kept) {
+            return respond(&full);
+        }
+        kept.push(call);
+    }
+    respond(&Error {
+        kind: ErrorKind::ConfirmationPending,
+        message: format!(
+            "'{name}' was not made: it waits for a person to confirm it in the WebUI, signed in, within \
+             {PENDING_MINUTES} minutes; nothing is done until then. `confirmation.list` with the identifier '{id}' \
+             says what became of it"
+        ),
+        reason: Some(id),
+    })
+}
+
+/// `confirmation.list`: the calls `caller` may see, the oldest first.
+pub(super) fn list(api: &Api, caller: &Caller, query: &List) -> Listed {
+    tidied(api);
+    let kept = api.confirmations.lock();
+    Listed {
+        confirmations: (kept.iter())
+            .filter(|call| call.seen_by(caller))
+            .filter(|call| query.id.as_ref().is_none_or(|id| *id == call.id))
+            .map(|call| call.told(caller))
+            .collect(),
+    }
+}
+
+/// Why `caller` may not answer a call that waits: only a signed-in person, in a session, does.
+fn person_needed(caller: &Caller) -> Option<Error> {
+    (caller.token().is_some() || caller.session().is_none() || caller.user_name().is_none()).then(
+        || Error {
+            kind: ErrorKind::Permission,
+            message: "only a signed-in person answers a call that waits for a person: not a token, and not a program \
+                      that has not signed in"
+                .into(),
+            reason: Some("person-needed".into()),
+        },
+    )
+}
+
+fn no_such(id: &str) -> Response {
+    super::failure(
+        ErrorKind::Validation,
+        "no-such-confirmation",
+        &format!("no call waits or waited for a person as '{id}'"),
+    )
+}
+
+fn not_pending(call: &Kept) -> Response {
+    super::failure(
+        ErrorKind::Conflict,
+        "not-pending",
+        &format!(
+            "'{}' no longer waits for a person: it is {:?}",
+            call.id, call.state
+        ),
+    )
+}
+
+/// Takes the call `id` that waits, for `caller` to answer, and marks it as `state`; or the answer why not.
+fn take(api: &Api, caller: &Caller, id: &str, state: State) -> Result<Kept, Box<Response>> {
+    if let Some(refused) = person_needed(caller) {
+        return Err(Box::new(respond(&refused)));
+    }
+    tidied(api);
+    let mut kept = api.confirmations.lock();
+    let Some(call) = (kept.iter_mut()).find(|call| call.id == id && call.seen_by(caller)) else {
+        return Err(Box::new(no_such(id)));
+    };
+    if call.state != State::Pending {
+        return Err(Box::new(not_pending(call)));
+    }
+    // Who may not make the command may not approve it; the call waits on.
+    if state == State::Approved {
+        let permission = crate::permissions::of(&call.operation).map(|(_, permission)| permission);
+        let refused = permission.and_then(|permission| {
+            crate::permissions::permit(caller, &call.operation, permission, None).err()
+        });
+        if let Some(refused) = refused {
+            return Err(Box::new(respond(&refused)));
+        }
+    }
+    call.state = state;
+    call.decided_by = caller.user_name().map(str::to_owned);
+    call.decided = Some((api.access.clock.instant(), api.access.clock.unix()));
+    Ok(call.clone())
+}
+
+/// Puts `call` back as it is now in the table, by its identifier.
+fn put(api: &Api, call: &Kept) {
+    let mut kept = api.confirmations.lock();
+    if let Some(found) = kept.iter_mut().find(|found| found.id == call.id) {
+        *found = call.clone();
+    }
+}
+
+/// `confirmation.approve`: makes the call `id` as the token sent it, once `caller`, a signed-in person who may make
+/// it, approves it; answers the confirmation with what came of it, without the call's answer, which is the token's.
+pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str) -> Response {
+    let mut call = match take(api, caller, id, State::Approved) {
+        Ok(call) => call,
+        Err(refused) => return *refused,
+    };
+    let what = Audited::ConfirmationApproved {
+        id: call.id.clone(),
+        operation: call.operation.clone(),
+    };
+    if !audited(api, caller, what).await {
+        call.state = State::Pending;
+        call.decided_by = None;
+        call.decided = None;
+        put(api, &call);
+        return not_traced();
+    }
+    // The token's caller as the token and its user are now: a token revoked or ended meanwhile makes nothing.
+    let made = token_caller(api, &call.hashed)
+        .await
+        .and_then(|token| match token {
+            Some(token) => token.confirmed_by(caller).map_err(|cannot| Error {
+                kind: ErrorKind::Permission,
+                message: format!(
+                    "the call acts as the profile '{}', which the person who approved it may not act as",
+                    cannot.0
+                ),
+                reason: Some("token-cannot-act".into()),
+            }),
+            None => Err(Error {
+                kind: ErrorKind::Validation,
+                message: "the token that asked has ended or was revoked, so nothing was made".into(),
+                reason: Some("token-not-valid".into()),
+            }),
+        });
+    let response = match made {
+        Ok(token) => {
+            // The call goes the way the token's went, as the token, with nothing of the person's request but who the
+            // token's user is; its body is the one the token sent.
+            let replay = Asked {
+                from: asked.from,
+                token: None,
+                user: None,
+                bearer: None,
+                device: None,
+                secure: false,
+                this_machine: false,
+                origin: None,
+            };
+            let body = axum::body::Body::from(call.arguments.to_string());
+            // Boxed: the route of a command is the route of an approval too, though no token reaches it.
+            let made = Box::pin(super::run_command(
+                api,
+                &token,
+                &replay,
+                &call.operation,
+                body,
+            ));
+            Some(made.await)
+        }
+        Err(error) => {
+            call.state = State::Failed;
+            call.error = Some(error);
+            None
+        }
+    };
+    if let Some(response) = response {
+        let status = response.status();
+        let answer = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        let answer: Value = match answer.is_empty() {
+            true => Value::Null,
+            false => serde_json::from_slice(&answer).unwrap_or(Value::Null),
+        };
+        match status == StatusCode::OK {
+            true => {
+                call.state = State::Done;
+                call.result = Some(answer);
+            }
+            false => {
+                call.state = State::Failed;
+                call.error = Some(serde_json::from_value(answer).unwrap_or_else(|_| Error {
+                    kind: ErrorKind::Unavailable,
+                    message: format!("the node answered {status} without an error of its API"),
+                    reason: None,
+                }));
+            }
+        }
+    }
+    put(api, &call);
+    Json(call.told(caller)).into_response()
+}
+
+/// `confirmation.deny`: says no to the call `id`, which is then never made.
+pub(super) async fn deny(api: &Api, caller: &Caller, id: &str) -> Response {
+    let mut call = match take(api, caller, id, State::Denied) {
+        Ok(call) => call,
+        Err(refused) => return *refused,
+    };
+    let what = Audited::ConfirmationDenied {
+        id: call.id.clone(),
+        operation: call.operation.clone(),
+    };
+    if !audited(api, caller, what).await {
+        call.state = State::Pending;
+        call.decided_by = None;
+        call.decided = None;
+        put(api, &call);
+        return not_traced();
+    }
+    Json(call.told(caller)).into_response()
+}
+
+/// The caller of the token whose secret hashes to `hashed`, as the token and its user are now; none for a token that
+/// ended, was revoked or lost its user.
+async fn token_caller(api: &Api, hashed: &Hashed) -> Result<Option<Caller>, Error> {
+    let users = api.access.users.clone();
+    let hashed = hashed.clone();
+    let now = api.access.clock.token_now();
+    let found = tokio::task::spawn_blocking(move || users.token_hashed(&hashed, now)).await;
+    let unreadable = |message: String| Error {
+        kind: ErrorKind::Unavailable,
+        message,
+        reason: Some("users-not-kept".into()),
+    };
+    match found {
+        Ok(Ok(Some(carried))) => Ok((carried.user.caller())
+            .and_then(|caller| caller.with_token(&carried.name, &carried.limit))
+            .ok()),
+        Ok(Ok(None)) => Ok(None),
+        Ok(Err(refused)) => Err(unreadable(format!("the tokens cannot be read: {refused}"))),
+        Err(_) => Err(unreadable("the tokens could not be read".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(id: &str, state: State, asked: Instant) -> Kept {
+        Kept {
+            id: id.into(),
+            operation: "station.start-mode".into(),
+            arguments: serde_json::json!({ "station": "kitchen", "mode": "bedtime" }),
+            user: "ada".into(),
+            token: "assistant".into(),
+            hashed: Hashed::of("jukelet-made-up"),
+            asked,
+            asked_unix: 1_800_000_000,
+            state,
+            decided_by: None,
+            decided: None,
+            result: None,
+            error: None,
+        }
+    }
+
+    /// A call that waited too long ends, and what came of a call is forgotten once kept long enough.
+    #[test]
+    fn a_call_ends_unanswered_and_is_forgotten_later() {
+        let start = Instant::now();
+        let mut kept = vec![call("a", State::Pending, start)];
+        assert!(tidy(&mut kept, start + PENDING - Duration::from_secs(1), 0).is_empty());
+        assert_eq!(kept[0].state, State::Pending);
+        let ended = tidy(&mut kept, start + PENDING, 1);
+        assert_eq!(ended, vec![("a".into(), "station.start-mode".into())]);
+        assert_eq!(kept[0].state, State::Expired);
+        assert_eq!(kept.len(), 1);
+        tidy(&mut kept, start + PENDING + KEPT, 2);
+        assert!(kept.is_empty());
+    }
+
+    /// Only the token that asked is given what the call answered, and another token of its user does not see it.
+    #[test]
+    fn only_the_token_that_asked_is_given_the_answer() {
+        let mut done = call("a", State::Done, Instant::now());
+        done.result = Some(serde_json::json!({ "secret": "jukelet-made-up" }));
+        let user = |name: &str, role| {
+            Caller::user(name, role, None, Default::default(), Default::default()).unwrap()
+        };
+        let ada = user("ada", crate::caller::Role::Member);
+        let token = (ada.clone())
+            .with_token("assistant", &crate::caller::Grants::every())
+            .unwrap();
+        let other = (ada.clone())
+            .with_token("other", &crate::caller::Grants::every())
+            .unwrap();
+        let bob = user("bob", crate::caller::Role::Member);
+        let admin = user("eve", crate::caller::Role::Administrator);
+        assert!(done.told(&token).result.is_some());
+        assert!(done.told(&ada).result.is_none());
+        assert!(done.seen_by(&ada) && done.seen_by(&admin) && done.seen_by(&token));
+        assert!(!done.seen_by(&other) && !done.seen_by(&bob));
+    }
+}

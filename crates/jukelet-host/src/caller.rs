@@ -219,6 +219,24 @@ impl Grants {
         }
     }
 
+    /// Whether these grants give everything `other` gives: a token that `other` limits gives no more than one these
+    /// limit.
+    pub fn covers(&self, other: &Self) -> bool {
+        let access = |these: &Access, those: &Access| match (these, those) {
+            (Access::Every, _) => true,
+            (Access::Only(_), Access::Every) => false,
+            (Access::Only(these), Access::Only(those)) => those.is_subset(these),
+        };
+        (self.control_playback || !other.control_playback)
+            && (self.edit_screens || !other.edit_screens)
+            && (self.edit_rules || !other.edit_rules)
+            && access(&self.activate_private, &other.activate_private)
+            && (self.override_restrictions || !other.override_restrictions)
+            && access(&self.see_profiles, &other.see_profiles)
+            && self.manage_profiles >= other.manage_profiles
+            && (self.administer || !other.administer)
+    }
+
     /// What these grants and `limit` both give.
     fn and(&self, limit: &Self) -> Self {
         Self {
@@ -255,6 +273,11 @@ pub struct Caller {
     narrowed: bool,
     /// The name of the token the user calls with, if it calls with one.
     token: Option<String>,
+    /// The most the token gives, by its scopes and profiles, whatever its user may now: a token asks for another token
+    /// that gives no more.
+    token_limit: Option<Grants>,
+    /// The signed-in user who confirmed the one call this caller makes with its token (F-MCP-7), if one did.
+    confirmed_by: Option<String>,
 }
 
 impl Caller {
@@ -272,6 +295,8 @@ impl Caller {
             session: None,
             narrowed: false,
             token: None,
+            token_limit: None,
+            confirmed_by: None,
         }
     }
 
@@ -287,6 +312,8 @@ impl Caller {
             session: None,
             narrowed: false,
             token: None,
+            token_limit: None,
+            confirmed_by: None,
         }
     }
 
@@ -308,6 +335,8 @@ impl Caller {
             session: None,
             narrowed: false,
             token: None,
+            token_limit: None,
+            confirmed_by: None,
         }
     }
 
@@ -339,6 +368,8 @@ impl Caller {
             session: None,
             narrowed: false,
             token: None,
+            token_limit: None,
+            confirmed_by: None,
         })
     }
 
@@ -378,7 +409,35 @@ impl Caller {
             return Err(NotPermittedToAct(profile));
         }
         narrower.token = Some(name.into());
+        narrower.token_limit = Some(limit.clone());
         Ok(narrower)
+    }
+
+    /// The same caller with a token, making the one call that the signed-in user `person` confirmed (ADR 0023,
+    /// F-MCP-7): what a person confirms first is no longer refused to it, and it has only what both it and `person`
+    /// may do, so that a person approves no more than the person could do. Refused where the narrower caller could not
+    /// act as its user's acting profile, as [`with_token`](Self::with_token) refuses it. A caller made this way is made
+    /// for one call, which the person saw, and is not kept.
+    pub fn confirmed_by(self, person: &Caller) -> Result<Self, NotPermittedToAct> {
+        let acting = self.acting_profile.clone();
+        let mut narrower = self.within(person.grants());
+        if let Some(profile) = acting
+            && narrower.acting_profile.is_none()
+        {
+            return Err(NotPermittedToAct(profile));
+        }
+        narrower.confirmed_by = person.user.clone();
+        Ok(narrower)
+    }
+
+    /// The most the token this caller calls with gives by its scopes and profiles, if it calls with one.
+    pub fn token_limit(&self) -> Option<&Grants> {
+        self.token_limit.as_ref()
+    }
+
+    /// Whether a signed-in person confirmed the call this caller makes with its token.
+    pub fn confirmed(&self) -> bool {
+        self.confirmed_by.is_some()
     }
 
     /// The user who asks; none for whoever uses the API on this machine, and for someone who has not signed in.
@@ -419,9 +478,10 @@ impl Caller {
     /// Whether the caller's call of an operation that cannot be undone, as deleting a history, stands as confirmed by
     /// a person: one who uses this machine or a signed-in user, whose program asks before it calls. An integration is
     /// not, nor a caller narrowed as for a token ([`Caller::within`]) or calling with one ([`Caller::with_token`]), as
-    /// a program may hold the token without a person.
+    /// a program may hold the token without a person, unless a signed-in person confirmed the call
+    /// ([`Caller::confirmed_by`]).
     pub fn confirms(&self) -> bool {
-        !self.narrowed && self.integration.is_none()
+        (!self.narrowed || self.confirmed()) && self.integration.is_none()
     }
 }
 

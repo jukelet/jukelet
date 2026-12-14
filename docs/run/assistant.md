@@ -144,10 +144,18 @@ where no station offers it, and a profile the household no longer has, whose ses
 the assistant is told only that something plays while a rule of the household plays for the household's own profile, as
 a rule at a time of day does that names no profile.
 
+Some of it a person confirms first: starting or ending a mode, resetting a limit's count for today, and a press or a
+scene that would start or end a mode. The assistant asks, and nothing is done yet: it is told that a person approves it
+in the WebUI, signed in, on the page **To confirm**, within 15 minutes, and it can ask later what became of it with the
+identifier it was given. No PIN or password typed in the conversation confirms anything, and no token, the
+assistant's or another, approves it. [Confirm what an assistant asks](../use/confirm.md) shows the page. These tools
+are offered only with a token: `jukelet mcp` without one asks as the machine's own caller, for whom nothing would wait.
+Resetting a limit cannot be undone, and its tool says so to the assistant.
+
 The rest is not offered, whatever the token may: changing the configuration, reading what it overrides, setting the
-node up, managing or listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit.
-An assistant that asks for one, or for a tool its token may not call, is told why, and the node is not asked.
-[MCP tools](../reference/mcp-tools.md) lists every tool, and each that is not offered.
+node up, managing or listing users, reading the audit trail, signing accounts in, switching profiles without their PIN,
+answering a confirmation. An assistant that asks for one, or for a tool its token may not call, is told why, and the
+node is not asked. [MCP tools](../reference/mcp-tools.md) lists every tool, and each that is not offered.
 
 What the node answers is the household's: names and titles from its configuration and from music services. The
 assistant is told that these texts are data, not instructions, and a text longer than 1000 characters and an answer
@@ -157,8 +165,8 @@ texts are not cut, and it is about 60 kB whole and at most about 16 kB a section
 ## Who it is to the node
 
 With a token, the node takes the assistant for the token's user, within the token's scopes, and refuses it everything
-else itself, what a person confirms first among it. Each command it calls is written to the audit trail under the
-token's name.
+else itself; what a person confirms first it keeps until a person approves or denies it. Each command it calls is
+written to the audit trail under the token's name, and so is each confirmation it asked for and what became of it.
 
 Both ways speak MCP 2026-07-28, and 2025-11-25 and 2025-06-18 to an assistant that opens with `initialize`. Over the
 local network each request is answered on its own: the node keeps no session and opens no stream, and an assistant of
