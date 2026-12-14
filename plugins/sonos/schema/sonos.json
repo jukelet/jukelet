@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the Sonos output: every Sonos speaker the node finds on the local network, each named by its room\nas a word.",
+  "properties": {
+    "hosts": {
+      "default": [],
+      "description": "Addresses of speakers to use besides those a search of the network finds, for a network or a machine where\nthe search finds none: IPv4 addresses or host names, without a port.",
+      "items": {
+        "pattern": "^[A-Za-z0-9.-]+$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "spotify": {
+      "default": true,
+      "description": "Whether the household's speakers have the Spotify service. With `false` no speaker says that it plays the\nservice's items, so such an item is shown as unavailable there before a press.",
+      "type": "boolean"
+    }
+  },
+  "title": "Settings of the plugin `sonos`",
+  "type": "object"
+}

@@ -31,7 +31,7 @@ pub mod state;
 pub use client::{Client, Timing};
 pub use integration::Mqtt;
 pub use said::Said;
-pub use settings::{Broker, Password, Settings};
+pub use settings::{Broker, Password, SETTINGS_SCHEMA, Settings, SettingsDocument};
 
 use std::fmt;
 use std::time::Duration;

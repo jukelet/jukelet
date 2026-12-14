@@ -13,6 +13,9 @@
 //! in [`LOOK`], and a device that stops answering is forgotten at once and found again at the next look.
 
 pub mod hid;
+mod settings;
+
+pub use settings::{SETTINGS_SCHEMA, SettingsDocument};
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::surface::{Device, Image, KeyGrid, Surface};

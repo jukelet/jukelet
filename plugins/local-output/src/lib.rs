@@ -17,6 +17,9 @@
 pub mod decode;
 pub mod http;
 pub mod player;
+mod settings;
+
+pub use settings::{SETTINGS_SCHEMA, SettingsDocument};
 
 use decode::{Chunk, Origin};
 use jukelet_plugin_api::host_events::HostEvents;

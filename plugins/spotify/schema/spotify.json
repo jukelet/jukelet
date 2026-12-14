@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the Spotify source: the app the household registered with the service, which its accounts sign\nin to.",
+  "properties": {
+    "audiobooks": {
+      "default": false,
+      "description": "Whether the market of the household's accounts has audiobooks.",
+      "type": "boolean"
+    },
+    "client-id": {
+      "description": "The client ID of the app the household registered with the service, letters and digits as the service's\ndashboard shows it. It is no secret.",
+      "pattern": "^[A-Za-z0-9]+$",
+      "type": "string"
+    },
+    "redirect": {
+      "default": "https://auth.jukelet.org/callback",
+      "description": "The redirect address registered for the app, exactly as registered, where it is not the project's.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "client-id"
+  ],
+  "title": "Settings of the plugin `spotify`",
+  "type": "object"
+}

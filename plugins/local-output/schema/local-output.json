@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The settings of the local output: the default sound device of the node's machine, the device `speaker`.",
+  "properties": {
+    "volume": {
+      "default": 30,
+      "description": "The volume the output starts at, in per cent.",
+      "format": "uint8",
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "title": "Settings of the plugin `local-output`",
+  "type": "object"
+}

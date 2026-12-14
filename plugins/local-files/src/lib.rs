@@ -17,8 +17,11 @@ use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, Item, ItemKind, ItemPage, LocalFile, Page, Picture,
     PlayableForm,
 };
+mod settings;
 mod tags;
 pub mod tree;
+
+pub use settings::{SETTINGS_SCHEMA, SettingsDocument};
 
 use std::cell::RefCell;
 use std::cmp::Ordering;

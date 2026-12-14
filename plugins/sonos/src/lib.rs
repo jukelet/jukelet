@@ -18,11 +18,14 @@
 pub mod events;
 pub mod http;
 mod logged;
+pub mod settings;
 pub mod speaker;
 pub mod ssdp;
 pub mod topology;
 pub mod worker;
 pub mod xml;
+
+pub use settings::{SETTINGS_SCHEMA, SettingsDocument};
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::naming::device_word;

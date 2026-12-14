@@ -22,6 +22,10 @@ use jukelet_plugin_api::types::{
     Artwork, Encoding, Error, ExternalId, HttpStream, Item, ItemKind, ItemPage, Page, Picture,
     PlayableForm,
 };
+pub mod settings;
+
+pub use settings::{Configured, SETTINGS_SCHEMA, SettingsDocument};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -40,13 +44,17 @@ pub const EVERY: Duration = Duration::from_secs(3600);
 pub const SHORTEST: Duration = Duration::from_secs(5 * 60);
 
 /// A feed named in the configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct Feed {
-    /// The key it was given, a word: the identifier is `feed/<key>`.
+    /// The feed's key, a word of lower-case letters, digits and hyphens: the feed is the item `feed/<key>`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = settings::KEY)))]
     pub key: String,
     /// The address of the feed, `http` or `https`.
     pub url: String,
-    /// The name it is shown under in place of the title the feed gives itself, if one is given.
+    /// The name the feed is shown under in place of the title it gives itself.
+    #[serde(default)]
     pub name: Option<String>,
 }
 
