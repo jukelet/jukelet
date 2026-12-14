@@ -5,3 +5,6 @@ CLAUDE.local.md
 .claude/
 # Output of cargo-mutants
 mutants.out/
+
+# Local state and credentials of the network demo
+/panel-demo/
