@@ -634,6 +634,50 @@ fn speakers_are_found_and_named_by_their_rooms() {
 }
 
 #[test]
+fn a_look_finds_the_speakers_and_asks_nothing_of_what_they_play() {
+    let speakers = Speakers::default();
+    speakers.add("192.0.2.38", "Speaker A");
+    speakers.add("192.0.2.39", "Pokój Mii");
+    speakers.with("192.0.2.39", |speaker| speaker.state = "PLAYING".into());
+
+    let found = jukelet_plugin_sonos::look(&speakers).expect("the search works");
+
+    let found: Vec<(&str, &str, &str)> = (found.iter())
+        .map(|(id, description)| {
+            (
+                id.as_str(),
+                description.room.as_str(),
+                description.model.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("speaker-a", "Speaker A", "SYMFONISK Bookshelf"),
+            ("pokoj-mii", "Pokój Mii", "SYMFONISK Bookshelf")
+        ]
+    );
+    assert!(
+        speakers.subscribed().is_empty(),
+        "no speaker is subscribed to"
+    );
+    for host in ["192.0.2.38", "192.0.2.39"] {
+        assert_eq!(speakers.asked(host), 0, "no speaker is asked how it plays");
+        speakers.with(host, |speaker| {
+            assert_eq!(
+                (speaker.stops, speaker.emptied, speaker.uri.as_str()),
+                (0, 0, "")
+            );
+        });
+    }
+    assert_eq!(
+        speakers.with("192.0.2.39", |speaker| speaker.state.clone()),
+        "PLAYING"
+    );
+}
+
+#[test]
 fn a_speaker_named_in_the_settings_is_found_without_a_search() {
     let speakers = Arc::new(Speakers::default());
     speakers.add("192.0.2.38", "Speaker A");
