@@ -2516,6 +2516,20 @@ impl Core {
             .is_some_and(|defined| defined.newest)
     }
 
+    /// Whether the node `parent` of a tree of the configuration has a child node with the key `child`, as its tree
+    /// lists it; nothing for a node of a source's tree, which only its tree can tell.
+    pub fn tree_lists(&self, parent: &NodeAt, child: &str) -> Option<bool> {
+        let tree = self.trees.get(&parent.source)?;
+        let children = match parent.node.as_deref() {
+            None => &tree.roots,
+            Some(key) => match tree.nodes.get(key) {
+                Some(defined) => &defined.children,
+                None => return Some(false),
+            },
+        };
+        Some(children.iter().any(|key| key == child))
+    }
+
     /// How `node` opens for `profile` as it acts on `station`, when no surface opened it: refused by the rule that
     /// keeps the profile from it, or else the nodes of sources' trees to list for it, as a press that opens it asks
     /// them. `routes` are the ways it is known to be reached, each the nodes it is below, the nearest

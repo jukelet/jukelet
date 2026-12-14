@@ -72,6 +72,7 @@ fn list(tree: &str, node: Option<&str>) -> ListTree {
         profile: None,
         cursor: None,
         limit: None,
+        via: None,
     }
 }
 
@@ -409,33 +410,38 @@ screens:
 /// it there.
 fn unnested() -> jukelet_plugin_simulators::SimulatedSource {
     use jukelet_plugin_simulators::Node as Entry;
+    let track = |id: &str| Entry::track(id, id, stream(&format!("https://service.example/{id}")));
     jukelet_plugin_simulators::SimulatedSource::new(vec![
         Entry::folder(
             "kids",
             "Kids",
-            vec![Entry::folder(
-                "tales",
-                "Tales",
-                vec![Entry::track(
-                    "tale",
-                    "A tale",
-                    stream("https://service.example/tale"),
-                )],
-            )],
+            vec![
+                Entry::folder("tales", "Tales", vec![track("tale")]),
+                Entry::folder(
+                    "lots",
+                    "Lots",
+                    (1..=150).map(|n| track(&format!("lot-{n}"))).collect(),
+                ),
+            ],
         ),
-        Entry::folder("grown-ups", "Grown-ups", Vec::new()),
+        Entry::folder(
+            "grown-ups",
+            "Grown-ups",
+            vec![Entry::folder("secret", "Secret", vec![track("whisper")])],
+        ),
     ])
 }
 
-/// A node is inside the nodes it was listed below, whatever its key: one a profile may explore only through an allowed
-/// branch is refused when asked for at once, as from the library, and listed once the branch listed it.
+/// A profile limited to a branch of a source.
+const KIDS_ONLY: &str = "rules:\n  kid-explores-kids:\n    scope: { profile: kid }\n    then:\n      - restrict: { explore: deny, nodes: \
+     [catalogue], except: [catalogue/kids] }\n";
+
+/// A node is inside the nodes it was opened through, whatever its key: one a profile may explore only through an
+/// allowed branch is refused as from the library without a way, and listed through the way the answer that listed it
+/// gave, once the node sees that way. A way the node does not see lets nobody in.
 #[test]
-fn a_node_listed_below_an_allowed_branch_is_allowed_through_it() {
-    let document = format!(
-        "{HOUSEHOLD}rules:\n  kid-explores-kids:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
-         {{ explore: deny, nodes: [catalogue], except: [catalogue/kids] }}\n"
-    );
-    let (mut node, plugins) = start(&document);
+fn a_node_opened_through_an_allowed_branch_is_allowed_through_it() {
+    let (mut node, plugins) = start(&format!("{HOUSEHOLD}{KIDS_ONLY}"));
     plugins.changed.set(Some(unnested));
     let tales = by("kid", list("catalogue", Some("tales")));
     assert_eq!(
@@ -443,16 +449,118 @@ fn a_node_listed_below_an_allowed_branch_is_allowed_through_it() {
         Some("explore-denied")
     );
     let top = listed(&mut node, &by("kid", list("catalogue", None)));
-    assert_eq!(nodes(&top), [("kids", "kids")]);
+    assert_eq!(
+        (nodes(&top), top.children_via.as_deref()),
+        (vec![("kids", "kids")], None)
+    );
     let kids = listed(&mut node, &by("kid", list("catalogue", Some("kids"))));
-    assert_eq!(nodes(&kids), [("tales", "Tales")]);
-    assert_eq!(paths(&listed(&mut node, &tales)), ["tale"]);
+    assert_eq!(nodes(&kids), [("tales", "Tales"), ("lots", "Lots")]);
+    assert_eq!(kids.children_via.as_deref(), Some(r#"["kids"]"#));
+    let through = ListTree {
+        via: kids.children_via.clone(),
+        ..tales.clone()
+    };
+    let opened = listed(&mut node, &through);
+    assert_eq!(paths(&opened), ["tale"]);
+    assert_eq!(opened.children_via.as_deref(), Some(r#"["tales","kids"]"#));
+    // Without the way, or through a node that does not list it, it is opened as from the library.
+    for via in [None, Some(r#"["grown-ups"]"#), Some(r#"["nowhere"]"#)] {
+        let query = ListTree {
+            via: via.map(Into::into),
+            ..tales.clone()
+        };
+        assert_eq!(
+            refused(&mut node, &query).reason.as_deref(),
+            Some("explore-denied"),
+            "{via:?}"
+        );
+    }
     assert_eq!(
         refused(&mut node, &by("kid", list("catalogue", Some("grown-ups"))))
             .reason
             .as_deref(),
         Some("explore-denied")
     );
+}
+
+/// The node sees a way by listing the nodes on it when it holds nothing of them, `pending` meanwhile within the
+/// source's requests; once seen, the node's next pages are listed through it.
+#[test]
+fn a_way_is_seen_by_listing_the_nodes_on_it() {
+    let document = format!("{HOUSEHOLD}{KIDS_ONLY}").replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1 }\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(unnested));
+    let lots = |cursor: &str| {
+        by(
+            "kid",
+            ListTree {
+                cursor: Some(cursor.into()),
+                limit: Some(40),
+                via: Some(r#"["kids"]"#.into()),
+                ..list("catalogue", Some("lots"))
+            },
+        )
+    };
+    // The node lists `kids` to see it lists `lots`, then `lots` itself: one request a second.
+    let mut answer = node.list_tree(&Caller::local(), &lots("0")).unwrap();
+    for _ in 0..4 {
+        if answer.state == TreeState::Listed {
+            break;
+        }
+        node.advance(Duration::from_secs(1));
+        answer = node.list_tree(&Caller::local(), &lots("0")).unwrap();
+    }
+    assert_eq!(
+        (answer.state, answer.items[0].path.as_str()),
+        (TreeState::Listed, "lot-1")
+    );
+    let second = listed(&mut node, &lots("40"));
+    assert_eq!(second.items[0].path, "lot-41");
+}
+
+/// Whether a node opens depends on the way the query names and on what the trees list, not on what anyone listed
+/// before: a way through a node a rule denies refuses the node before and after that node was listed, and a node
+/// asked for without a way opens as from the library each time.
+#[test]
+fn whether_a_node_opens_does_not_depend_on_what_was_listed_before() {
+    let document = format!(
+        "{HOUSEHOLD}rules:\n  kid-not-grown-ups:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
+         {{ explore: deny, nodes: [catalogue/grown-ups] }}\n"
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(unnested));
+    let secret = |via: Option<&str>| {
+        by(
+            "kid",
+            ListTree {
+                via: via.map(Into::into),
+                ..list("catalogue", Some("secret"))
+            },
+        )
+    };
+    let answers = |node: &mut Node| {
+        [
+            node.list_tree(&Caller::local(), &secret(Some(r#"["grown-ups"]"#)))
+                .map_err(|error| error.reason),
+            node.list_tree(&Caller::local(), &secret(None))
+                .map_err(|error| error.reason),
+        ]
+        .map(|answer| answer.map(|page| paths(&page).join(",")))
+    };
+    let before = answers(&mut node);
+    assert_eq!(
+        before,
+        [Err(Some("explore-denied".into())), Ok("whisper".into())]
+    );
+    // Another profile lists the denied branch: the answers stay as they were.
+    let grown = listed(&mut node, &list("catalogue", Some("grown-ups")));
+    assert_eq!(nodes(&grown), [("secret", "Secret")]);
+    assert_eq!(answers(&mut node), before);
+    node.advance(Duration::from_secs(6 * 60));
+    assert_eq!(answers(&mut node), before);
 }
 
 /// What a tree listed is kept in the node's cache, as for a device: once a node with that cache is restarted with its
@@ -540,111 +648,6 @@ fn a_tree_that_failed_is_asked_again() {
         (again.items[0].path.as_str(), again.next.as_deref()),
         ("many/121", Some("160"))
     );
-}
-
-/// The way a node was just listed through is kept however many ways to it were learnt before: a profile may open a
-/// node it was shown below an allowed branch, though other profiles listed it below many others first.
-#[test]
-fn the_way_a_node_was_just_listed_through_is_kept() {
-    use jukelet_plugin_simulators::Node as Entry;
-    let document = format!(
-        "{HOUSEHOLD}rules:\n  kid-explores-kids:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
-         {{ explore: deny, nodes: [catalogue], except: [catalogue/kids] }}\n"
-    );
-    let (mut node, plugins) = start(&document);
-    plugins.changed.set(Some(|| {
-        let tales = || {
-            Entry::folder(
-                "tales",
-                "Tales",
-                vec![Entry::track(
-                    "tale",
-                    "A tale",
-                    stream("https://service.example/tale"),
-                )],
-            )
-        };
-        let shelves = ["one", "two", "three", "four", "five", "kids"];
-        jukelet_plugin_simulators::SimulatedSource::new(
-            (shelves.iter())
-                .map(|shelf| Entry::folder(shelf, shelf, vec![tales()]))
-                .collect(),
-        )
-    }));
-    for shelf in ["one", "two", "three", "four", "five"] {
-        node.advance(Duration::from_secs(1));
-        let listed = listed(&mut node, &list("catalogue", Some(shelf)));
-        assert_eq!(nodes(&listed), [("tales", "Tales")]);
-    }
-    node.advance(Duration::from_secs(1));
-    let kids = listed(&mut node, &by("kid", list("catalogue", Some("kids"))));
-    assert_eq!(nodes(&kids), [("tales", "Tales")]);
-    node.advance(Duration::from_secs(1));
-    assert_eq!(
-        paths(&listed(
-            &mut node,
-            &by("kid", list("catalogue", Some("tales")))
-        )),
-        ["tale"]
-    );
-}
-
-/// When the node has learnt ways to as many nodes as it keeps, the ways learnt from other listings are given up, and
-/// not those of the page just listed: each node of it may be opened through it.
-#[test]
-fn the_ways_of_a_page_are_kept_past_the_most_nodes() {
-    use jukelet_plugin_simulators::Node as Entry;
-    let document = format!(
-        "{HOUSEHOLD}rules:\n  kid-explores-kids:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
-         {{ explore: deny, nodes: [catalogue], except: [catalogue/kids] }}\n"
-    )
-    .replace(
-        "  catalogue: { plugin: simulated-source }\n",
-        "  catalogue: { plugin: simulated-source, requests-per-second: 1000 }\n",
-    );
-    let (mut node, plugins) = start(&document);
-    plugins.changed.set(Some(|| {
-        let tale = |id: &str| {
-            Entry::folder(
-                id,
-                id,
-                vec![Entry::track(
-                    &format!("{id}-tale"),
-                    "A tale",
-                    stream("https://service.example/tale"),
-                )],
-            )
-        };
-        // Nine nodes of 455 child nodes each, as a node lists at most 500 child nodes.
-        let lots = |shelf: usize| {
-            let lots = (1..=455)
-                .map(|index| tale(&format!("lot-{shelf}-{index}")))
-                .collect();
-            Entry::folder(&format!("lots-{shelf}"), "Lots", lots)
-        };
-        let mut shelves = vec![Entry::folder(
-            "kids",
-            "Kids",
-            vec![tale("one"), tale("two")],
-        )];
-        shelves.extend((1..=9).map(lots));
-        jukelet_plugin_simulators::SimulatedSource::new(shelves)
-    }));
-    // The ways to the 4095 nodes below the nine are learnt.
-    for shelf in 1..=9 {
-        let last = ListTree {
-            cursor: Some("454".into()),
-            limit: Some(1),
-            ..list("catalogue", Some(&format!("lots-{shelf}")))
-        };
-        assert_eq!(nodes(&listed(&mut node, &last)).len(), 1);
-    }
-    let kids = listed(&mut node, &by("kid", list("catalogue", Some("kids"))));
-    assert_eq!(nodes(&kids), [("one", "one"), ("two", "two")]);
-    for shown in ["one", "two"] {
-        let opened = listed(&mut node, &by("kid", list("catalogue", Some(shown))));
-        assert_eq!(paths(&opened), [format!("{shown}-tale")]);
-    }
 }
 
 /// A wait the service asked for refuses only what its tree must be asked for: a node listed before is answered from

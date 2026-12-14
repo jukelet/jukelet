@@ -154,6 +154,7 @@ fn tree(profile: Option<&str>) -> ListTree {
         profile: profile.map(key),
         cursor: None,
         limit: None,
+        via: None,
     }
 }
 

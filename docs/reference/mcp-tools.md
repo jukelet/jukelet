@@ -43,7 +43,7 @@ token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` 
 | `station_profile` | reads | Which profile is active on a station, and which can be chosen there. | `station` | any |
 | `surface_press` | changes | A key of a surface was pressed, by someone who sees its screen elsewhere. | `key`, `surface`; optional: `gesture` | control |
 | `surface_screen` | reads | What a surface shows now. | `surface` | any |
-| `tree_list` | reads | What a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them. | `tree`; optional: `cursor`, `limit`, `node`, `profile`, `station` | any |
+| `tree_list` | reads | What a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them. | `tree`; optional: `cursor`, `limit`, `node`, `profile`, `station`, `via` | any |
 
 ## Resources
 
@@ -72,7 +72,7 @@ A query that takes fields is also a resource template, its fields after `?`:
 - `jukelet://queries/station.mode{?station}`
 - `jukelet://queries/station.profile{?station}`
 - `jukelet://queries/surface.screen{?surface}`
-- `jukelet://queries/tree.list{?cursor,limit,node,profile,station,tree}`
+- `jukelet://queries/tree.list{?cursor,limit,node,profile,station,tree,via}`
 
 ## Not offered
 
