@@ -961,7 +961,7 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
              10, item: { source: catalogue, path: album } }\n",
             1,
         );
-    let server = serve_files("configuration-grandma", household);
+    let server = serve_files("configuration-unoffered", household);
     let at = server.address();
     let administrator = token(at, "ada", json!(["read", "control", "administration"]));
     for (id, uri) in [

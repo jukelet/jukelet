@@ -962,6 +962,10 @@ pub struct Kept {
 }
 
 impl jukelet_host::node::Configuration for Kept {
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.editor.folder())
+    }
+
     fn change(
         &mut self,
         node: &mut Node,

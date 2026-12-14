@@ -1270,6 +1270,51 @@ rules:
     (node, folder)
 }
 
+/// The node judges a document's name within the folder of the household's documents: a private profile keyed as a
+/// word of the folders the documents lie in leaves the household's own documents named, and a document of a folder of
+/// its own within is withheld.
+#[test]
+fn a_document_is_named_within_the_folder_of_the_household() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    // The tests' folders lie under `…/tmp/editor/`.
+    assert!(env!("CARGO_TARGET_TMPDIR").contains("tmp"));
+    let household = written().replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories, screens: [stories] }\n  tmp: { name: Tom, home: stories, \
+         visibility: private }\n",
+    );
+    let folder = folder("named-within", &household);
+    std::fs::create_dir_all(folder.join("profiles/tmp")).unwrap();
+    std::fs::write(
+        folder.join("profiles/tmp/rules.yaml"),
+        "schema: 1\nrules:\n  quiet:\n    scope: household\n    then:\n      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }\n",
+    )
+    .unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = node.config_get(&member, &Get { section: None }).unwrap();
+    let document = |entry: &str| {
+        (shown.origins.iter())
+            .find(|origin| origin.path.get(1).map(String::as_str) == Some(entry))
+            .map(|origin| origin.document.clone())
+            .unwrap_or_else(|| panic!("{entry}: {:?}", shown.origins))
+    };
+    assert!(
+        document("stories").ends_with("home.yaml"),
+        "{}",
+        document("stories")
+    );
+    assert_eq!(document("quiet"), "[withheld]");
+}
+
 /// That `error` refuses a step as at a key in use, as one that would change what is withheld from its caller is.
 fn assert_taken(error: &jukelet_api::error::Error) {
     assert_eq!(

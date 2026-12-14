@@ -1484,7 +1484,17 @@ impl Node {
                 || owned.iter().any(|entry| path.starts_with(entry))
         };
         // The document of a value withheld is said, as a person edits it there.
-        crate::config::withheld::withhold_documents(&mut current.origins, &gone, &hidden, &[]);
+        let folder = self
+            .configuration
+            .as_ref()
+            .and_then(|configuration| configuration.folder());
+        crate::config::withheld::withhold_documents(
+            &mut current.origins,
+            &gone,
+            &hidden,
+            &[],
+            folder.as_deref(),
+        );
         Ok(current)
     }
 

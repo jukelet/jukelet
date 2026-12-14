@@ -1498,6 +1498,10 @@ struct Kept {
 }
 
 impl jukelet_host::node::Configuration for Kept {
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.editor.folder())
+    }
+
     fn change(
         &mut self,
         node: &mut jukelet_host::node::Node,
@@ -1568,7 +1572,7 @@ fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
              10, item: { source: catalogue, path: radio } }\n",
             1,
         );
-    let folder = std::env::temp_dir().join(format!("jukelet-mcp-grandma-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("jukelet-mcp-unoffered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("home.yaml"), &household).unwrap();
