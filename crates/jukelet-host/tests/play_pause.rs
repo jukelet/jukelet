@@ -325,3 +325,29 @@ fn someone_elses_playback_is_said_again_after_the_output_comes_back() {
     let log = node.take_lines();
     assert_eq!(said(&log), 1, "said again once it is back: {log:?}");
 }
+
+/// What someone else plays on the output is reported as nothing of Jukelet's, with no owner, and a call pauses it as
+/// the key does: a guard that keeps a key from a private profile's session has no session to keep it from.
+#[test]
+fn a_call_pauses_what_someone_else_plays_which_is_no_session_of_jukelet_s() {
+    let household = HOUSEHOLD.replace("plugin: simulated-output", "plugin: fickle-output");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    state.borrow_mut().elsewhere(Some("Blue in Green"));
+    node.pump();
+    let output = || "browser/tab".parse().unwrap();
+    let query = jukelet_api::playback::NowPlaying { output: output() };
+    let playing = node.now_playing(&Caller::local(), &query).unwrap();
+    assert_eq!(playing.now, None);
+    node.take_log();
+    let pause = jukelet_api::playback::Pause { output: output() };
+    assert_eq!(node.pause_playback(&Caller::local(), &pause), Ok(()));
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line.contains("pause")),
+        "the output is asked to pause what someone else plays: {log:?}"
+    );
+}

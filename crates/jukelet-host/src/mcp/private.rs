@@ -226,7 +226,8 @@ pub fn rule(operation: &str) -> Option<Rule> {
 
 /// Why a key of playback is not pressed on the output whose answer of `playback.now-playing` is `now`: what plays
 /// there is the session of a profile that no station offers, or the node did not say whose it is. Nothing where the
-/// output plays nothing of Jukelet's, or the session of a profile a station offers.
+/// output plays nothing of Jukelet's, as where someone else plays, whose session has no owner and is not reported, or
+/// the session of a profile a station offers.
 pub fn plays_for_unnamed(now: Option<&Value>, offer: &Offer) -> Option<&'static str> {
     let Some(now) = now.filter(|now| now["state"] != "pending") else {
         return Some(OWNER_UNKNOWN);
@@ -814,7 +815,8 @@ mod tests {
             Some(PLAYS_FOR_PRIVATE)
         );
         assert_eq!(plays_for_unnamed(Some(&now(Some("mia"))), &offered()), None);
-        // Nothing of Jukelet's plays: nothing of a profile's to guard.
+        // Nothing of Jukelet's plays, as where someone else plays, which `playback.now-playing` does not report: nothing
+        // of a profile's to guard.
         assert_eq!(plays_for_unnamed(Some(&now(None)), &offered()), None);
         // What the node did not say is not taken for nothing: no answer, one still pending, a session without an
         // owner, an answer without `now`.
