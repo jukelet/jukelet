@@ -1380,6 +1380,20 @@ impl Node {
     /// section as `config.overrides` shows it, and without what can grant access or names a profile the caller may not
     /// be told of ([`crate::config::withheld`]). An administrator, and this machine, are shown every section.
     pub fn config_get(&mut self, caller: &Caller, query: &ConfigGet) -> Result<Current, Error> {
+        self.config_get_as(caller, query, false)
+    }
+
+    /// `config.get` as [`config_get`](Self::config_get) answers it, and, for an assistant (`assistant`), as an
+    /// assistant is told of profiles: a profile that no station offers is not told of either, as one the caller may
+    /// not be, so the profiles, the entries and the documents of such a profile alone are left out and a value that
+    /// names it reads `private`. The node judges this, as it knows every profile and every station whatever the
+    /// caller may see; a token's caller is shown the screens alone, which name no profile by themselves.
+    pub fn config_get_as(
+        &mut self,
+        caller: &Caller,
+        query: &ConfigGet,
+        assistant: bool,
+    ) -> Result<Current, Error> {
         crate::permissions::check::<ConfigGet>(caller, None)?;
         let shown = |section: &str, private: &dyn Fn(&str) -> bool| match section {
             // Each profile is asked about by itself below: the section is shown to a caller that may edit a public one.
@@ -1448,6 +1462,19 @@ impl Node {
             })
             .cloned()
             .collect();
+        let hidden: BTreeSet<String> = match assistant {
+            false => hidden,
+            true => {
+                let offered: BTreeSet<String> = (self.config.stations.iter())
+                    .flat_map(|station| station.profiles.selectable())
+                    .map(|profile| profile.key.to_string())
+                    .collect();
+                (profiles.iter())
+                    .filter(|key| hidden.contains(*key) || !offered.contains(*key))
+                    .cloned()
+                    .collect()
+            }
+        };
         let profile_shown = |key: &str| {
             !hidden.contains(key)
                 && crate::permissions::may_edit_at(

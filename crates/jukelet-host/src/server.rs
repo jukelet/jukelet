@@ -210,7 +210,12 @@ enum Call {
     SignOut(SignOut, oneshot::Sender<Result<serde_json::Value, Error>>),
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
-    ConfigGet(ConfigGet, oneshot::Sender<Result<serde_json::Value, Error>>),
+    /// `config.get`, and whether it is asked for an assistant.
+    ConfigGet(
+        ConfigGet,
+        bool,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigHistory(
         ConfigHistory,
@@ -822,8 +827,8 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::ConfigChange(change, answer) => {
             drop(answer.send(node.change_configuration(caller, &change)))
         }
-        Call::ConfigGet(query, answer) => {
-            drop(answer.send(node.config_get(caller, &query).map(json)))
+        Call::ConfigGet(query, assistant, answer) => {
+            drop(answer.send(node.config_get_as(caller, &query, assistant).map(json)))
         }
         Call::ConfigOverrides(answer) => drop(answer.send(node.overrides(caller).map(json))),
         Call::ConfigHistory(query, answer) => {
@@ -1626,7 +1631,13 @@ async fn query(
             Err(error) => Err(error),
         },
         ConfigGet::NAME => match read::<ConfigGet>(&uri) {
-            Ok(query) => answer(&api, caller, |reply| Call::ConfigGet(query, reply)).await,
+            Ok(query) => {
+                let assistant = asked.assistant;
+                answer(&api, caller, |reply| {
+                    Call::ConfigGet(query, assistant, reply)
+                })
+                .await
+            }
             Err(error) => Err(error),
         },
         Overrides::NAME => match read::<Overrides>(&uri) {

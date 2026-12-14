@@ -942,6 +942,65 @@ fn the_configuration_is_a_resource_over_http() {
     }
 }
 
+/// F-MCP-4, F-PRF-3 over HTTP with a token, which the node shows the screens alone: a screen that only a profile no
+/// station offers has, Grandma's, is left out of what an assistant reads, its key and its items too, whole or the
+/// section of the screens; the node judges it, as it knows every profile while the token is shown none. The API asked
+/// with the same token, not for an assistant, shows it, as Grandma's profile is not private.
+#[test]
+fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories, screens: [stories] }\n  grandma: { name: Grandma, home: \
+             grandma-audiobooks, screens: [grandma-audiobooks] }\n",
+            1,
+        )
+        .replacen(
+            "screens:\n",
+            "screens:\n  grandma-audiobooks:\n    name: Audiobooks\n    placements:\n      grandma-crime: { order: \
+             10, item: { source: catalogue, path: album } }\n",
+            1,
+        );
+    let server = serve_files("configuration-grandma", household);
+    let at = server.address();
+    let administrator = token(at, "ada", json!(["read", "control", "administration"]));
+    for (id, uri) in [
+        (1, "jukelet://queries/config.get"),
+        (2, "jukelet://queries/config.get?section=screens"),
+    ] {
+        let answer = call(
+            at,
+            &administrator,
+            modern(id, "resources/read", json!({ "uri": uri })),
+        )
+        .json();
+        let text = answer["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answer}"));
+        assert!(!text.contains("grandma"), "{uri}: {text}");
+        let given: Value = serde_json::from_str(text).unwrap();
+        let screens: Vec<&String> = given["configuration"]["screens"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(screens, ["stories"], "{uri}: {text}");
+        assert!(
+            (given["withheld"].as_array().into_iter().flatten())
+                .any(|path| *path == json!(["screens"])),
+            "{uri}: {text}"
+        );
+    }
+    let bearer = format!("Authorization: Bearer {administrator}");
+    let plain = request(at, "GET", "/api/v1/queries/config.get", &[&bearer], "");
+    assert_eq!(plain.status, 200);
+    let plain: Value = serde_json::from_slice(&plain.body).unwrap();
+    assert!(
+        plain["configuration"]["screens"]["grandma-audiobooks"].is_object(),
+        "{plain}"
+    );
+}
+
 /// The protocol as `jukelet mcp` serves it without a token, asking the node at `at` over HTTP as the machine's local
 /// caller, which the node shows everything.
 fn local_assistant(at: SocketAddr) -> jukelet_host::mcp::Server {

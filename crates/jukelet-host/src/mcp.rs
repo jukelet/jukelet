@@ -848,26 +848,30 @@ impl Server {
         let answer = (self.ask_patiently(asked))
             .map_err(|problem| Guarded::Refused(private::refusal(problem, &offered)))?;
         if rule == private::Rule::Configuration {
-            return Ok(self.configuration(answer, arguments, &offered));
+            return self.configuration(answer, arguments, &offered);
         }
         private::after(rule, answer, &offered).map_err(Guarded::Withheld)
     }
 
     /// `config.get` as an assistant is given it ([`private::configuration`]): one section is judged by the whole
     /// configuration, asked of the node as the same caller, which says which texts are keys of profiles. Where the node
-    /// does not give it, the section is judged by itself.
+    /// does not give it, the section is not given either: it is not judged without the profiles. The node itself
+    /// leaves out what belongs to profiles no station offers, for an assistant, as it knows every profile.
     fn configuration(
         &mut self,
         mut answer: Value,
         arguments: &Map<String, Value>,
         offered: &private::Offer,
-    ) -> Value {
+    ) -> Result<Value, Guarded> {
         let whole = match arguments.contains_key("section") {
-            true => (self.ask_patiently(&Asked::Query("config.get".into(), String::new()))).ok(),
+            true => Some(
+                (self.ask_patiently(&Asked::Query("config.get".into(), String::new())))
+                    .map_err(|problem| Guarded::Refused(private::refusal(problem, offered)))?,
+            ),
             false => None,
         };
         private::configuration(&mut answer, offered, whole.as_ref());
-        answer
+        Ok(answer)
     }
 
     /// `surface.screen` as an assistant is given it ([`private::screen`]). What the output of the surface's station
@@ -2377,6 +2381,41 @@ mod tests {
                 |asked| matches!(asked, Asked::Query(name, _) if name == "playback.now-playing")
             )
         );
+    }
+
+    /// One section of the configuration is not given where the whole configuration, which it is judged by, cannot be
+    /// read: without the profiles, a screen that only one profile has would not be known for one.
+    #[test]
+    fn a_section_is_not_given_where_the_whole_configuration_is_not() {
+        let (mut server, _) = serving(|asked| {
+            if let Some(answer) = offering(asked) {
+                return answer;
+            }
+            match asked {
+                Asked::Query(query, argument)
+                    if query == "config.get" && argument.contains("section=") =>
+                {
+                    Ok(json!({
+                        "configuration": { "screens": { "dad-audiobooks": { "name": "Audiobooks" } } },
+                        "origins": [],
+                        "revision": "0123",
+                    }))
+                }
+                Asked::Query(query, _) if query == "config.get" => {
+                    Err(Problem::from("the node is busy".to_owned()))
+                }
+                _ => Ok(Value::Null),
+            }
+        });
+        let read = server
+            .answer(&modern(
+                1,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/config.get?section=screens" }),
+            ))
+            .unwrap();
+        assert!(read["result"].is_null(), "{read}");
+        assert!(!read.to_string().contains("dad"), "{read}");
     }
 
     /// F-MCP-4, F-PRF-3: the configuration reaches an assistant without the profiles no station offers, and without
