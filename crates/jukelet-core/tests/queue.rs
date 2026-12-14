@@ -1107,12 +1107,17 @@ fn a_call_s_next_that_waits_for_its_entry_tells_its_refusal_as_a_call_s() {
     });
     let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
     report(&mut core, play, Transport::Playing);
-    assert!(!core.call_skip_awaited(&key("speaker")));
     let waits = core.step(Input::Skip {
         output: key("speaker"),
         forward: true,
     });
-    assert!(core.call_skip_awaited(&key("speaker")), "this call waits");
+    assert_eq!(
+        waits.first(),
+        Some(&Output::Event(Event::CallWaits {
+            output: key("speaker")
+        })),
+        "this call waits: {waits:?}"
+    );
     assert!(
         effects(&waits).contains(&&Effect::DescribeNext {
             output: key("speaker"),
@@ -1133,7 +1138,6 @@ fn a_call_s_next_that_waits_for_its_entry_tells_its_refusal_as_a_call_s() {
         refused: None,
     });
     assert_eq!(asked(&refused), None);
-    assert!(!core.call_skip_awaited(&key("speaker")));
     assert!(
         refused.contains(&Output::Event(Event::CallRefused {
             output: key("speaker")
@@ -1177,5 +1181,10 @@ fn the_queue_s_own_wait_is_no_call_s() {
         }),
         "{waits:?}"
     );
-    assert!(!core.call_skip_awaited(&key("speaker")));
+    assert!(
+        !waits.contains(&Output::Event(Event::CallWaits {
+            output: key("speaker")
+        })),
+        "{waits:?}"
+    );
 }

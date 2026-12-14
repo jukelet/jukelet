@@ -1134,6 +1134,11 @@ pub enum Event {
     CallRefused {
         output: ConfigKey,
     },
+    /// A call of the API's next or previous on `output` waits for the node to describe the entry it goes on to: it is
+    /// answered that it waits, and what refuses it later is told with [`Event::CallRefused`].
+    CallWaits {
+        output: ConfigKey,
+    },
     /// `volume.set` asked for more than the station's ceiling, and the volume is set to the ceiling (ADR 0009): the
     /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on. Without a surface, a
     /// rule's action asked (D101).
@@ -5028,14 +5033,15 @@ impl Core {
         let surface = at.map(|(surface, _)| surface);
         let following = match self.next_to_play(following, GoingOn::Skip { at, by }) {
             Next::Play(following) => following,
-            Next::Wait(outputs) => {
+            Next::Wait(mut outputs) => {
                 match at {
                     Some((surface, key)) => self.stations[s].navigation.await_list(surface, key),
-                    // A call goes on on its station once the entry is known.
+                    // A call is answered that it waits, and goes on on its station once the entry is known.
                     None => {
                         if let Some(awaited) = self.awaiting_next.get_mut(&output) {
                             awaited.called = Some(self.stations[s].key.clone());
                         }
+                        outputs.insert(0, Output::Event(Event::CallWaits { output }));
                     }
                 }
                 return outputs;
@@ -10580,13 +10586,6 @@ impl Core {
             | rules::Action::StartMode { .. }
             | rules::Action::StopMode(_) => Vec::new(),
         }
-    }
-
-    /// Whether a call of the API's next or previous on `output` waits for the node to describe the entry it goes on
-    /// to: not a press's, nor the queue's going on by itself.
-    pub fn call_skip_awaited(&self, output: &ConfigKey) -> bool {
-        (self.awaiting_next.get(output))
-            .is_some_and(|awaited| matches!(awaited.going, GoingOn::Skip { at: None, .. }))
     }
 
     /// The station that plays on `output`, by its place; none for an output on which no station plays.

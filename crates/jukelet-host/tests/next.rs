@@ -351,3 +351,49 @@ fn artist_on_an_artists_placement_leaves_a_track_of_its_album_to_the_album() {
         );
     }
 }
+
+/// A call of next whose entry its source has not described yet is answered that it waits; a call of previous that plays
+/// at once meanwhile is not, though the first still waits.
+#[test]
+fn only_the_call_that_waits_for_its_entry_is_answered_so() {
+    // One key to a page besides those that turn it: the third is not in sight, so the node has not described it.
+    let household = household("group")
+        .replace("rows: 2, columns: 3", "rows: 1, columns: 3")
+        .replace("      next: { order: 40, action: playback.next }\n", "");
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_an_artist));
+    let config = parse(&household, "home.yaml").unwrap();
+    plugins.describing.set(u32::MAX);
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    plugins.describing.set(0);
+    let output = || "browser/tab".parse().unwrap();
+    let call = |node: &mut Node, forward: bool| {
+        let asked = match forward {
+            true => node.next_entry(
+                &Caller::local(),
+                &jukelet_api::playback::Next { output: output() },
+            ),
+            false => node.previous_entry(
+                &Caller::local(),
+                &jukelet_api::playback::Previous { output: output() },
+            ),
+        };
+        let played = (node.take_events().into_iter()).find_map(|event| match event {
+            Event::PlayRequested { item, .. } => Some(item),
+            _ => None,
+        });
+        (asked.unwrap().waiting, played)
+    };
+    press(&mut node, &plugins, 0);
+    node.advance(Duration::from_millis(1));
+    node.take_events();
+    assert_eq!(call(&mut node, true), (false, Some(item("loose/1"))));
+    plugins.describing.set(1);
+    assert_eq!(
+        call(&mut node, true),
+        (true, None),
+        "the third is asked for"
+    );
+    assert_eq!(call(&mut node, false), (false, Some(item("band/one/2"))));
+}
