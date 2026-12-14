@@ -2037,7 +2037,10 @@ export interface components {
         DeviceKind: "output" | "surface";
         /** @description The devices of one plugin. */
         DevicePlugin: {
-            /** @description The instance to write where the configuration has none of the plugin. */
+            /**
+             * @description The instance to write where the configuration has none of the plugin and a search can find its devices. None
+             *     for a plugin that is not searchable, whose instance needs settings the node does not know.
+             */
             add?: components["schemas"]["NewInstance"] | null;
             /**
              * @description Its devices: those of each instance in the order of the instances, then those a search found, each in the order

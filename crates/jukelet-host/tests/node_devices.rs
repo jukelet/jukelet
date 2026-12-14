@@ -470,3 +470,23 @@ fn a_search_that_does_not_end_is_given_up_after_half_a_minute() {
     );
     search.released.store(true, Ordering::SeqCst);
 }
+
+#[test]
+fn a_plugin_that_cannot_be_searched_proposes_no_instance() {
+    let plugins = Simulators::default();
+    plugins.findable.borrow_mut().push(Findable {
+        kind: DeviceKind::Output,
+        plugin: "made-by-settings".parse().unwrap(),
+        finding: Finding::Not("its device is made by its settings".into()),
+    });
+    let (mut node, _) = start(HOUSEHOLD, plugins);
+
+    let seen = node.devices(&Caller::local()).unwrap().plugins;
+
+    let settings = plugin(&seen, "made-by-settings");
+    assert_eq!(
+        (settings.found_by, &settings.add),
+        (FoundBy::NotSearchable, &None),
+        "an instance without its settings would be refused"
+    );
+}

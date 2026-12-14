@@ -207,7 +207,12 @@ impl Node {
                 devices: Vec::new(),
             };
             match &findable.finding {
-                Finding::Not(reason) => listed.reason = Some(reason.clone()),
+                // Such a plugin's instance needs settings the node does not know, as a source or the keys of a deck,
+                // so an instance without them would be refused: none is proposed.
+                Finding::Not(reason) => {
+                    listed.reason = Some(reason.clone());
+                    listed.add = None;
+                }
                 Finding::Search(search) => {
                     let searched = self.searches.entry(key.clone()).or_default();
                     searched.take(now);
