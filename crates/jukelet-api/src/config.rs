@@ -407,15 +407,16 @@ pub struct Edited {
     /// `private`: those are left out, and counted in `edits-withheld`.
     pub edits: Vec<Edit>,
     /// How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told
-    /// of or a tile that names one. The change is made all the same.
+    /// of or a tile that names one, or set what can grant access. The change is made all the same.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub edits_withheld: u32,
     /// The lines of the household's documents that the change makes and takes away, as a unified diff without the
     /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
     /// where it is withheld.
     pub patch: String,
-    /// Whether the patch is withheld: its lines name a profile the caller may not be told of. The change is made all
-    /// the same, and `config.undo` takes it back.
+    /// Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant
+    /// access, as an address with a password, which `config.get` leaves out. The change is made all the same, and
+    /// `config.undo` takes it back.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub patch_withheld: bool,
     /// The household's profiles that the patch's lines name, of those the caller may be told of.
