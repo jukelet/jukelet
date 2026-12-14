@@ -154,6 +154,11 @@ pub(super) async fn post(
         },
     };
     let modern = revision.is_some();
+    // What the assistant asks of the node is sent for an assistant, as the bridge's requests say they are.
+    let asked = Asked {
+        assistant: true,
+        ..asked
+    };
     let handle = tokio::runtime::Handle::current();
     let served = tokio::task::spawn_blocking(move || {
         // The server asks the node as the API's routes do, on this blocking thread, while the server's own thread
@@ -375,7 +380,7 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Asks the node for an operation as the route of the API would, as `caller`, and gives its answer or its refusal.
-async fn operate(
+pub(super) async fn operate(
     api: &Api,
     caller: &Caller,
     asked: &Asked,

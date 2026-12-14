@@ -65,6 +65,8 @@ struct Kept {
     decided: Option<(Instant, u64)>,
     result: Option<Value>,
     error: Option<Error>,
+    /// Whether an assistant called it over MCP: then it is held to the assistant's guards again when it is approved.
+    assistant: bool,
 }
 
 impl Kept {
@@ -298,6 +300,7 @@ pub(super) async fn hold(
         decided: None,
         result: None,
         error: None,
+        assistant: asked.assistant,
     };
     {
         let mut kept = api.confirmations.lock();
@@ -402,6 +405,29 @@ fn put(api: &Api, call: &Kept) {
     }
 }
 
+/// Why an assistant's call `call` would not be made for it now, as the token `token` asks the node: the guard of
+/// private profiles of MCP's server ([`crate::mcp::Server::refused_now`]), asked again as when the call was made.
+async fn assistant_refuses(
+    api: &Api,
+    token: &Caller,
+    asked: &Asked,
+    call: &Kept,
+) -> Option<&'static str> {
+    let handle = tokio::runtime::Handle::current();
+    let (api, token, asked) = (api.clone(), token.clone(), asked.clone());
+    let (operation, arguments) = (call.operation.clone(), call.arguments.clone());
+    let checked = tokio::task::spawn_blocking(move || {
+        let ask: crate::mcp::Ask = Box::new(move |operation| {
+            handle.block_on(super::mcp::operate(&api, &token, &asked, operation))
+        });
+        crate::mcp::Server::with_token(ask).refused_now(&operation, &arguments)
+    })
+    .await;
+    checked.unwrap_or(Some(
+        "Not done: whether the station listens as a private profile could not be asked.",
+    ))
+}
+
 /// `confirmation.approve`: makes the call `id` as the token sent it, once `caller`, a signed-in person who may make
 /// it, approves it; answers the confirmation with what came of it, without the call's answer, which is the token's.
 pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str) -> Response {
@@ -451,7 +477,24 @@ pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str)
                 secure: false,
                 this_machine: false,
                 origin: None,
+                assistant: false,
             };
+            // A call an assistant made passed the guards of private profiles when it was made, and is held to them
+            // again now: the station it acts on may listen as a private profile by now.
+            let refused = match call.assistant {
+                true => assistant_refuses(api, &token, &replay, &call).await,
+                false => None,
+            };
+            if let Some(why) = refused {
+                call.state = State::Failed;
+                call.error = Some(Error {
+                    kind: ErrorKind::Permission,
+                    message: why.to_owned(),
+                    reason: Some("private-profile".into()),
+                });
+                put(api, &call);
+                return Json(call.told(caller, None)).into_response();
+            }
             let body = axum::body::Body::from(call.arguments.to_string());
             // Boxed: the route of a command is the route of an approval too, though no token reaches it.
             let made = Box::pin(super::run_command(
@@ -558,6 +601,7 @@ mod tests {
             decided: None,
             result: None,
             error: None,
+            assistant: false,
         }
     }
 

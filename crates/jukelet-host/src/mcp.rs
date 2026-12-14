@@ -35,6 +35,10 @@ use std::time::{Duration, Instant};
 /// The revision that is spoken request by request.
 pub const MODERN: &str = "2026-07-28";
 
+/// The header of a request of the API that an assistant's server sends for it, with the value `mcp`, on both
+/// transports: a call of it that waits for a person is held to the assistant's guards again when it is approved.
+pub const VIA_HEADER: &str = "jukelet-via";
+
 /// The revisions that are spoken after `initialize`, the newest first.
 pub const LEGACY: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
@@ -693,6 +697,22 @@ impl Server {
         fields.insert("output".into(), Value::String(output?.to_owned()));
         let argument = catalogue::query_string(&fields).ok()?;
         (self.ask)(&Asked::Query("playback.now-playing".into(), argument)).ok()
+    }
+
+    /// Why the command `operation` with `arguments`, which an assistant called and a person approved later, would not
+    /// be made for the assistant now: the guard of private profiles that it passed when it was called, asked again, as
+    /// the station may listen as a private profile by now (F-PRF-3). Nothing where it would be made.
+    pub fn refused_now(&mut self, operation: &str, arguments: &Value) -> Option<&'static str> {
+        let rule = private::rule(operation)?;
+        if !private::needs_offer(rule) {
+            return None;
+        }
+        let Some(offered) = self.offered_profiles() else {
+            return Some(private::OFFER_UNKNOWN);
+        };
+        let empty = Map::new();
+        let arguments = arguments.as_object().unwrap_or(&empty);
+        private::before(rule, arguments, &offered)
     }
 
     /// The profiles that the node's stations offer, asked anew for each request, as the configuration may change

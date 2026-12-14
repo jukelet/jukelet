@@ -150,7 +150,10 @@ in the WebUI, signed in, on the page **To confirm**, within 15 minutes, and it c
 identifier it was given. No PIN or password typed in the conversation confirms anything, and no token, the
 assistant's or another, approves it. [Confirm what an assistant asks](../use/confirm.md) shows the page. These tools
 are offered only with a token: `jukelet mcp` without one asks as the machine's own caller, for whom nothing would wait.
-Resetting a limit cannot be undone, and its tool says so to the assistant.
+Resetting a limit cannot be undone, and its tool says so to the assistant. What waited is held to the same care for
+private profiles when the person approves it: a call for a station that listens as a private profile by then is not
+made, and the person and the assistant are told why. What an approved call answered is given to the assistant only
+as far as the tool itself would give it.
 
 The rest is not offered, whatever the token may: changing the configuration, reading what it overrides, setting the
 node up, managing or listing users, reading the audit trail, signing accounts in, switching profiles without their PIN,
