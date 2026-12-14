@@ -38,13 +38,41 @@ pub const DEVICE_NAME: &str = "Audio output";
 
 /// The name the system gives the machine's default sound device, or none while it has none: for a program that shows
 /// a household the device before it has an instance of the plugin. The device is not opened, so what plays on it is
-/// not disturbed.
+/// not disturbed. On Linux, ALSA's `default` is a virtual device that is there with no sound card at all, so the
+/// machine has a device only where the kernel lists a card, and it is named by the first card the kernel lists.
 pub fn default_device() -> Option<String> {
-    use rodio::cpal::traits::{DeviceTrait, HostTrait};
-    let device = rodio::cpal::default_host().default_output_device()?;
-    Some(match device.description() {
-        Ok(description) => description.to_string(),
-        Err(_) => String::new(),
+    #[cfg(target_os = "linux")]
+    {
+        first_card(&std::fs::read_to_string("/proc/asound/cards").ok()?)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use rodio::cpal::traits::{DeviceTrait, HostTrait};
+        let device = rodio::cpal::default_host().default_output_device()?;
+        Some(match device.description() {
+            Ok(description) => description.to_string(),
+            Err(_) => String::new(),
+        })
+    }
+}
+
+/// The name of the first sound card in the kernel's list of them, as `/proc/asound/cards` writes it: a line
+/// ` 0 [Id             ]: driver - Name` for each card, and `--- no soundcards ---` without one. A card without a
+/// name is named by its identifier.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn first_card(cards: &str) -> Option<String> {
+    cards.lines().find_map(|line| {
+        let line = line.trim_start();
+        let (number, rest) = line.split_once(' ')?;
+        if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let (id, rest) = rest.trim_start().strip_prefix('[')?.split_once("]:")?;
+        let name = rest.split_once(" - ").map_or("", |(_, name)| name.trim());
+        Some(match name.is_empty() {
+            true => id.trim().to_owned(),
+            false => name.to_owned(),
+        })
     })
 }
 
@@ -645,6 +673,27 @@ fn origin(form: PlayableForm) -> Result<Origin, Error> {
 #[cfg(test)]
 mod tests {
     use super::player::amplitude;
+
+    /// The kernel lists its sound cards in `/proc/asound/cards`; a machine without one has no device, whatever ALSA's
+    /// virtual `default` says.
+    #[test]
+    fn a_machine_whose_kernel_lists_no_card_has_no_device() {
+        assert_eq!(super::first_card("--- no soundcards ---\n"), None);
+        assert_eq!(super::first_card(""), None);
+        let cards = " 0 [Headphones     ]: bcm2835_headpho - bcm2835 Headphones\n\
+                     \x20                     bcm2835 Headphones\n\
+                     \x201 [Device         ]: USB-Audio - Made-up USB DAC\n\
+                     \x20                     Made-up Maker Made-up USB DAC at usb-0000:01:00.0-1.2, full speed\n";
+        assert_eq!(
+            super::first_card(cards),
+            Some("bcm2835 Headphones".to_owned())
+        );
+        assert_eq!(
+            super::first_card(" 0 [Card           ]: driver\n"),
+            Some("Card".to_owned()),
+            "a card without a name is named by its identifier"
+        );
+    }
 
     #[test]
     fn the_volume_follows_hearing_rather_than_the_amplitude() {
