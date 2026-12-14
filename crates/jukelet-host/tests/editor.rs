@@ -1087,3 +1087,31 @@ fn a_member_is_not_shown_a_profile_whose_key_is_no_profile_s() {
     let whole = node.config_get(&Caller::local(), &Get::default()).unwrap();
     assert!(whole.configuration["profiles"].get("Ola").is_some());
 }
+
+/// A profile the documents on disk make private is private to `config.get` before the node runs it so.
+#[test]
+fn a_profile_made_private_on_disk_is_not_shown_before_it_is_applied() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let household = written().replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  ola: { name: Ola, home: stories }\n",
+    );
+    let (mut node, folder, _) = running("get-made-private", &household).kept();
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = node.config_get(&member, &Get::default()).unwrap();
+    assert!(shown.configuration["profiles"].get("ola").is_some());
+    let text = home_yaml(&folder).replace(
+        "ola: { name: Ola, home: stories }",
+        "ola: { name: Ola, home: stories, visibility: private }",
+    );
+    std::fs::write(folder.join("home.yaml"), text).unwrap();
+    let shown = node.config_get(&member, &Get::default()).unwrap();
+    assert!(
+        shown.configuration["profiles"].get("ola").is_none(),
+        "{shown:?}"
+    );
+    assert!((shown.origins.iter()).all(|origin| origin.path.get(1).is_none_or(|key| key != "ola")));
+}

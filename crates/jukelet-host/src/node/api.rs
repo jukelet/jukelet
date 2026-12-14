@@ -1057,7 +1057,18 @@ impl Node {
         let current = configuration.current(self);
         self.configuration = Some(configuration);
         let mut current = current?;
-        let private = self.private_for(caller);
+        // A profile is private where the node runs it so or the documents now make it so, as an edit not applied yet.
+        let written_private: BTreeSet<String> = (current.configuration.get("profiles"))
+            .and_then(serde_json::Value::as_object)
+            .map(|profiles| {
+                (profiles.iter())
+                    .filter(|(_, profile)| profile["visibility"] == "private")
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let running_private = self.private_for(caller);
+        let private = |profile: &str| running_private(profile) || written_private.contains(profile);
         let profiles: Vec<String> = (current.configuration.get("profiles"))
             .and_then(serde_json::Value::as_object)
             .map(|profiles| profiles.keys().cloned().collect())
@@ -1066,7 +1077,13 @@ impl Node {
             // A key that is no profile's key, as in documents not valid yet, is told only to a caller that sees every
             // profile.
             .filter(|key| match key.parse() {
-                Ok(key) => self.hidden_from(caller, &key),
+                Ok(profile) => {
+                    let grants = caller.grants();
+                    self.hidden_from(caller, &profile)
+                        || (written_private.contains(key.as_str())
+                            && !grants.see_profiles.allows(&profile)
+                            && !grants.activate_private.allows(&profile))
+                }
                 Err(_) => caller.grants().see_profiles != crate::caller::Access::Every,
             })
             .cloned()
@@ -1076,7 +1093,7 @@ impl Node {
                 && crate::permissions::may_edit_at(
                     caller,
                     &["profiles".to_owned(), key.to_owned()],
-                    &private,
+                    private,
                 )
         };
         current.configuration.retain(|section, _| {
