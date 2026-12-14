@@ -1927,6 +1927,12 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
+             * @description Asked for an assistant, with `jukelet-via: mcp`: the node judged the documents of `origins` as for one, by
+             *     their paths within the folder of the household's documents, with every profile no station offers taken as one
+             *     the caller may not be told of. Missing otherwise.
+             */
+            "judged-for-assistant"?: boolean;
+            /**
              * @description Where each value of `configuration` is written, value by value: each value that is not a map, and each empty
              *     map, in the order of their paths. The layer `files` is the household's own documents, which `config.change`
              *     edits in place; a value of `packs` or `defaults` is overridden there.

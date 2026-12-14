@@ -279,7 +279,7 @@ settings under a member named as a password, a token, a secret or a key, and wha
 lists each such value in `withheld`, a list as a whole; its `revision` changes with every change of the documents it is
 merged from, a person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no
 station offers as one the caller may not be told of, also where the caller may see every profile or is shown no section
-of the profiles.
+of the profiles, and says so in `judged-for-assistant`.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.

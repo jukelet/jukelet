@@ -147,6 +147,11 @@ pub struct Current {
     /// history, and while a person's edit of a file is not yet a step of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    /// Asked for an assistant, with `jukelet-via: mcp`: the node judged the documents of `origins` as for one, by
+    /// their paths within the folder of the household's documents, with every profile no station offers taken as one
+    /// the caller may not be told of. Missing otherwise.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub judged_for_assistant: bool,
 }
 
 /// Where one value of the configuration is written.
