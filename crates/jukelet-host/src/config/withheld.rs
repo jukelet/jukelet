@@ -233,13 +233,15 @@ pub fn withhold_documents(
 }
 
 /// Whether a document's path names `key`: where the key's words are words of the path, one after the other, a word
-/// being what lies between `/`, `.`, `-` and `_`, in any case. So `dad.yaml` and `profiles/big-sister/home.yaml` name
+/// being a run of letters `a` to `z` and digits, in any case, and every other character, a space or an apostrophe
+/// too, lying between two. So `dad.yaml`, `Dad screens.yaml`, `dad's.yaml` and `profiles/big-sister/home.yaml` name
 /// `dad` and `big-sister`, and `/home/jana/household.yaml` does not name `ana`.
 fn names(document: &str, key: &str) -> bool {
     let words = |text: &str| -> Vec<String> {
-        (text.split(['/', '.', '-', '_']))
+        let text = text.to_lowercase();
+        (text.split(|letter: char| !(letter.is_ascii_lowercase() || letter.is_ascii_digit())))
             .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
+            .map(str::to_owned)
             .collect()
     };
     let (document, key) = (words(document), words(key));
@@ -551,6 +553,19 @@ mod tests {
         assert!(names("/etc/jukelet/Ana_screens.yaml", "ana"));
         assert!(names("/etc/jukelet/big-sister.yaml", "big-sister"));
         assert!(!names("/etc/jukelet/sister.yaml", "big-sister"));
+        for document in [
+            "/etc/jukelet/Dad screens.yaml",
+            "/etc/jukelet/dad's.yaml",
+            "/etc/jukelet/dad+mum.yaml",
+            "/etc/jukelet/Ola (private).yaml",
+        ] {
+            let key = match document.contains("Ola") {
+                true => "ola",
+                false => "dad",
+            };
+            assert!(names(document, key), "{document}");
+        }
+        assert!(!names("/etc/jukelet/daddy.yaml", "dad"));
         let origin = |document: &str| jukelet_api::config::Origin {
             path: vec!["screens".into(), "stories".into()],
             layer: "files".into(),
