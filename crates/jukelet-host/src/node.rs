@@ -317,11 +317,12 @@ pub trait Configuration {
         node: &Node,
         edits: &[jukelet_api::config::Edit],
     ) -> Result<String, jukelet_api::error::Error>;
-    /// The configuration as its layers write it, merged, for the commands that change it one thing at a time.
+    /// The configuration as its layers write it, merged, and what the defaults and the packs say below the
+    /// household's documents, for the commands that change it one thing at a time.
     fn written(
         &mut self,
         node: &Node,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, jukelet_api::error::Error>;
+    ) -> Result<crate::config::commands::Layered, jukelet_api::error::Error>;
     /// What the household's documents override of the packs and the defaults. It is given the node, whose
     /// configuration says whether what was listed before still holds; the node's thread should not read files for
     /// every question.
