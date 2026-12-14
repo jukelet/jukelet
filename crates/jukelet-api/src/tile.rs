@@ -362,8 +362,8 @@ impl Operation for UnbindTile {
 }
 
 /// `tile.hide-for`: a profile no longer sees a tile of a screen attached to it (`hidden-placements`). A profile that
-/// has every screen of the library, without a list of its screens, is given the list of every screen it has now, so
-/// that a screen added later is not attached to it until someone attaches it.
+/// has every screen of the library, without a list of its screens, is refused (`screens-list-needed`): the tiles it
+/// hides are written in that list, and a list made up of today's screens would keep it from every screen made later.
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.

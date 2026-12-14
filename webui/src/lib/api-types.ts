@@ -3031,8 +3031,8 @@ export interface components {
         };
         /**
          * @description `tile.hide-for`: a profile no longer sees a tile of a screen attached to it (`hidden-placements`). A profile that
-         *     has every screen of the library, without a list of its screens, is given the list of every screen it has now, so
-         *     that a screen added later is not attached to it until someone attaches it.
+         *     has every screen of the library, without a list of its screens, is refused (`screens-list-needed`): the tiles it
+         *     hides are written in that list, and a list made up of today's screens would keep it from every screen made later.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
@@ -3808,9 +3808,10 @@ export interface components {
         /** @description Why an action was not done. */
         RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy" | "owner-not-active";
         /**
-         * @description `screen.remove`: take a screen out of the library, with its tiles. It is refused, with where, while anything
-         *     still needs the screen: a profile's home or list of screens, or a tile that opens it; those are changed first. A
-         *     screen that a pack or the defaults have is removed with the removal marker, so that it stays away.
+         * @description `screen.remove`: take a screen out of the library, with its tiles. The lists that attach it, a profile's `screens`
+         *     and a mode's, give it up in the same step. It is refused (`screen-in-use`, which says what needs it) while it is a
+         *     profile's home, a mode's only screen, opened by a tile of another screen or pressed by a rule; those are changed
+         *     first. A screen that a pack or the defaults have is removed with the removal marker, so that it stays away.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
