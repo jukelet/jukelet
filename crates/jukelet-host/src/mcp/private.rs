@@ -463,7 +463,7 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
         .cloned()
         .collect();
     let owned = whole_document
-        .map(|document| withheld::owned(document, &|key| !told(key)))
+        .map(|document| withheld::owned(document, &withheld::masked(&|key| !told(key))))
         .unwrap_or_default();
     let gone = |path: &[String]| {
         matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile))

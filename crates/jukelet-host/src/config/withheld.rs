@@ -151,13 +151,15 @@ pub fn grants_access(path: &[String], value: &Value) -> bool {
 /// The entries of `document`, a whole configuration, that belong to profiles `untold` alone, by their paths
 /// `[section, key]`: a rule written for one (`scope: { profile }`), and a screen that only such profiles have, as
 /// their `home` or among their `screens`. A profile without `screens` has every screen, so where one has, no screen is
-/// one profile's; and a screen of the profiles is known only where `document` has them.
+/// one profile's; and a screen of the profiles is known only where `document` has them. A profile is judged by its key
+/// alone: where `document` is an answer the node masked already, `untold` takes `private` for such a profile too, as
+/// [`masked`] does, while in the household's own documents `private` may be a profile's key like any other.
 pub fn owned(document: &Map<String, Value>, untold: &dyn Fn(&str) -> bool) -> Vec<Vec<String>> {
     let mut owned = Vec::new();
     let entries = |section: &str| document.get(section).and_then(Value::as_object);
     for (key, rule) in entries("rules").into_iter().flatten() {
         if let Some(profile) = rule.pointer("/scope/profile").and_then(Value::as_str)
-            && (profile == PRIVATE || untold(profile))
+            && untold(profile)
         {
             owned.push(vec!["rules".to_owned(), key.clone()]);
         }
@@ -185,6 +187,12 @@ pub fn owned(document: &Map<String, Value>, untold: &dyn Fn(&str) -> bool) -> Ve
         }
     }
     owned
+}
+
+/// What is untold in an answer the node masked already: what `untold` says, and `private`, which the node wrote in
+/// place of a profile the caller may not be told of.
+pub fn masked(untold: &dyn Fn(&str) -> bool) -> impl Fn(&str) -> bool + '_ {
+    move |key| key == PRIVATE || untold(key)
 }
 
 /// Leaves the entries `owned` ([`owned`]) out of `document`, keys and all, and says of each only that something of
@@ -510,12 +518,20 @@ mod tests {
         };
         let dad = |key: &str| key == "dad";
         let shared = document(json!({ "screens": ["stories"] }));
-        let found: Vec<String> = owned(&shared, &dad)
-            .iter()
-            .map(|path| path.join("."))
-            .collect();
+        let found = |document: &Map<String, Value>, untold: &dyn Fn(&str) -> bool| -> Vec<String> {
+            (owned(document, untold).iter())
+                .map(|path| path.join("."))
+                .collect()
+        };
+        // In the household's documents, `private` is a key like any other.
         assert_eq!(
-            found,
+            found(&shared, &dad),
+            ["rules.dad-bedtime", "screens.dad-audiobooks"]
+        );
+        // In an answer the node masked, `private` stands for a profile that is not told of.
+        let dad = masked(&dad);
+        assert_eq!(
+            found(&shared, &dad),
             [
                 "rules.dad-bedtime",
                 "rules.masked",
@@ -523,11 +539,7 @@ mod tests {
             ]
         );
         let every = document(json!({ "home": "stories" }));
-        let found: Vec<String> = owned(&every, &dad)
-            .iter()
-            .map(|path| path.join("."))
-            .collect();
-        assert_eq!(found, ["rules.dad-bedtime", "rules.masked"]);
+        assert_eq!(found(&every, &dad), ["rules.dad-bedtime", "rules.masked"]);
 
         let mut shown = shared.clone();
         let mut paths = vec![vec![

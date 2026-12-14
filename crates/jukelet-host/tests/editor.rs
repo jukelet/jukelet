@@ -1225,3 +1225,39 @@ rules:
     );
     assert!((whole.origins.iter()).any(|origin| origin.document.ends_with("ola.yaml")));
 }
+
+/// Validation refuses a profile keyed `private`, the word the node writes in place of one a caller may not be told of;
+/// documents not valid yet may still have one, as a person wrote them, and an administrator reads them as written:
+/// the rule written for it is shown, not taken for a hidden profile's.
+#[test]
+fn a_rule_of_a_profile_keyed_private_is_shown_to_an_administrator() {
+    use jukelet_api::config::Get;
+    let (mut node, folder, _) = running("get-keyed-private", &written()).kept();
+    let mut text = home_yaml(&folder).replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  private: { name: Guest, home: stories }\n",
+    );
+    text.push_str(
+        r#"rules:
+  guest-quiet:
+    scope: { profile: private }
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }
+"#,
+    );
+    std::fs::write(folder.join("home.yaml"), text).unwrap();
+    for section in [None, Some("rules")] {
+        let asked = Get {
+            section: section.map(str::to_owned),
+        };
+        let whole = node.config_get(&Caller::local(), &asked).unwrap();
+        assert_eq!(
+            whole.configuration["rules"]["guest-quiet"]["scope"]["profile"], "private",
+            "{section:?}"
+        );
+        assert!(
+            !whole.withheld.contains(&vec!["rules".to_owned()]),
+            "{section:?}"
+        );
+    }
+}
