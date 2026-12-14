@@ -1,0 +1,2118 @@
+{
+  "$defs": {
+    "ActionDocument": {
+      "description": "The action of a placement or of a step, as written.",
+      "oneOf": [
+        {
+          "enum": [
+            "nav.back",
+            "nav.home",
+            "volume.step",
+            "playback.play-pause",
+            "playback.next",
+            "playback.previous",
+            "play",
+            "timer.start",
+            "timer.cancel",
+            "http.request",
+            "scene.run"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "volume.set",
+          "description": "Sets the volume of the station's output, within its ceiling (F-ACT-15).",
+          "type": "string"
+        },
+        {
+          "const": "tile.default",
+          "description": "What the key does without the gesture's binding: a step of a gesture, not a placement's own action.",
+          "type": "string"
+        },
+        {
+          "const": "profile.switch",
+          "description": "Makes the profile of its `with` the station's active one (F-PRF-2).",
+          "type": "string"
+        },
+        {
+          "const": "profile.switcher",
+          "description": "Opens the screen of the station's selectable profiles.",
+          "type": "string"
+        },
+        {
+          "const": "favourite.toggle",
+          "description": "Marks what the station's output plays as a favourite of the active profile, or takes the mark away (F-ACT-14).",
+          "type": "string"
+        },
+        {
+          "const": "playback.oops",
+          "description": "Undoes what the last press that started something on the station changed (F-ACT-3).",
+          "type": "string"
+        },
+        {
+          "const": "say.now-playing",
+          "description": "Says what the station's output plays (F-ACT-8).",
+          "type": "string"
+        },
+        {
+          "const": "say.tile-name",
+          "description": "Says the name of the key, as it is drawn (F-ACT-9).",
+          "type": "string"
+        },
+        {
+          "const": "say.time",
+          "description": "Says the household's time (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "say.profile",
+          "description": "Says who is listening: the station's active profile (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "say.left",
+          "description": "Says how many are left of a limit's count today, in the household's words (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "playback.stop",
+          "description": "Stops what the station's output plays, as a rule's `playback.stop` does.",
+          "type": "string"
+        }
+      ]
+    },
+    "BindingDocument": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OneActionDocument"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/StepDocument"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "What a key does: one action, as `{ action: volume.step, with: { by: 5 } }`, or a list of steps, as `[{ do: volume.set, with: { percent: 20 } }, { do: tile.default }]`."
+    },
+    "CollectionDocument": {
+      "additionalProperties": false,
+      "description": "A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).",
+      "properties": {
+        "behaviours": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are:\n`core.on-enter`, `core.sort`, `core.next`.",
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "smart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SmartDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "static": {
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ConditionDocument": {
+      "additionalProperties": false,
+      "description": "A condition as written: exactly one of its fields.",
+      "properties": {
+        "all": {
+          "items": {
+            "$ref": "#/$defs/ConditionDocument"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "any": {
+          "items": {
+            "$ref": "#/$defs/ConditionDocument"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "at-least": {
+          "description": "With `counter`: how many items.",
+          "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "at-least-minutes": {
+          "description": "For a counter of time: the profile that acts has heard at least this many minutes of it today.",
+          "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "counter": {
+          "description": "A counter's name: the profile that acts has played at least `at-least` items of it today.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode is active on the station of the command."
+        },
+        "not": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time-between": {
+          "description": "The household's time of day from the first, up to the second, as `HH:MM`; over midnight when the second is\nearlier.",
+          "items": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConfigKey": {
+      "description": "The key of an entity of the configuration: one lower-case word of letters a to z, digits and hyphens, as `stories`; an entity of a pack is written with the pack's namespace in front, as `classic-tales/stories`. A key never changes; the name people see is written beside it.",
+      "pattern": "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$",
+      "type": "string"
+    },
+    "CorrectionDocument": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HideDocument"
+        },
+        {
+          "$ref": "#/$defs/RenameDocument"
+        },
+        {
+          "$ref": "#/$defs/MoveDocument"
+        }
+      ],
+      "description": "A correction of a series' list as written: `{ hide: … }`, `{ rename: …, name: … }` or `{ move: …, after: … }`,\neach naming entries by identifier or at their source."
+    },
+    "CounterDocument": {
+      "additionalProperties": false,
+      "description": "A counter as written: its name, unique in the household, its window, and what it counts.",
+      "properties": {
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CountsDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Without it, every item."
+        },
+        "counts-time": {
+          "description": "Whether it counts the minutes its items are heard rather than the items.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "window": {
+          "description": "`day`, the household date.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "window"
+      ],
+      "type": "object"
+    },
+    "CountsDocument": {
+      "additionalProperties": false,
+      "description": "What a counter counts: the items, with every entry listed through them, and the item types, as `play: deny`\nselects them, and whether items that start by themselves count.",
+      "properties": {
+        "automatic-starts": {
+          "description": "Whether an item a queue starts by itself counts; it does unless this says `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "types": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EffectDocument": {
+      "additionalProperties": false,
+      "description": "An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a\nrule with a trigger a one-off action (`do`) and what it is done with (`with`); F-RULE-7 in data.",
+      "properties": {
+        "do": {
+          "description": "The action, as `volume.set`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feedback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedbackDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Without it, a lock for `play: deny` and \"max\" for `volume.max`."
+        },
+        "restrict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RestrictDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FeedbackDocument": {
+      "additionalProperties": false,
+      "description": "What a restriction shows and says when it bites (F-RULE-5).",
+      "properties": {
+        "badge": {
+          "description": "`limit`, `lock` or `max`.",
+          "type": "string"
+        },
+        "say": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What is said, by language tag: the household's own words.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "badge"
+      ],
+      "type": "object"
+    },
+    "FormsDocument": {
+      "additionalProperties": false,
+      "description": "The household's words for a number, as written: a form for each plural category of the language, with `{left}` for\nthe number.",
+      "properties": {
+        "few": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "many": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "one": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "other": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zero": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GestureWithDocument": {
+      "additionalProperties": false,
+      "description": "The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the\nactions a rule does too.",
+      "properties": {
+        "after": {
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fade": {
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "percent": {
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule of a limit whose count `say.left` says."
+        },
+        "say": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FormsDocument"
+          },
+          "description": "The household's words of `say.left`, by language tag, a form for each plural category.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GesturesDocument": {
+      "additionalProperties": false,
+      "description": "What a key does for a press, a long and a double press (F-ACT-7, F-ACT-15): one action, or a list of steps.",
+      "properties": {
+        "double-press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BindingDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "long-press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BindingDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BindingDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HideDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "hide": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "hide"
+      ],
+      "type": "object"
+    },
+    "IconDocument": {
+      "additionalProperties": false,
+      "description": "A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it\nwhile the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji\ninto a picture with one value, and dropping that value brings the emoji back.",
+      "properties": {
+        "emoji": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "A PNG or JPEG file, by its path relative to the folder of the configuration.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ItemId": {
+      "description": "The identifier of an item: `itm_` and 26 characters. Every node derives the same identifier from where a source has the item.",
+      "pattern": "^itm_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+      "type": "string"
+    },
+    "ItemReference": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ItemId"
+        },
+        {
+          "$ref": "#/$defs/SourceReference"
+        }
+      ],
+      "description": "An item, by its Jukelet identifier or by where a source has it."
+    },
+    "LayoutDocument": {
+      "additionalProperties": false,
+      "description": "A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/LayoutMode"
+        },
+        "new-placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a tile that is placed on the screen by the program goes, as one pinned from exploration (F-SCR-4):\n`end`, after the screen's last placement, which is also what holds without it."
+        },
+        "variants": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[a-z0-9][a-z0-9-]*$": {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The variants of a fixed layout, by the grid each is for, written as its columns and rows (`8x4`). A\nvariant gives placements, by their keys, a key of the first page as `[row, column]`, both counted from 1\nfrom the top left. The variants of an automatic layout are checked and not used, so that a layer above can\nturn a fixed layout to automatic with `mode` alone, and dropping that value turns it back.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LayoutMode": {
+      "enum": [
+        "automatic",
+        "fixed"
+      ],
+      "type": "string"
+    },
+    "ModeDocument": {
+      "additionalProperties": false,
+      "description": "A mode as written: its name, the screens a station shows while it is active there, the first of them its\nhome, its behaviour values, written as the household's are, and its own rules, which bind only where it is active.",
+      "properties": {
+        "behaviours": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rules": {
+          "additionalProperties": false,
+          "description": "The mode's own rules, written as the household's are, which bind only where the mode is active.",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "$ref": "#/$defs/WrittenRule"
+            }
+          },
+          "type": "object"
+        },
+        "screens": {
+          "default": [],
+          "description": "None for the screens of the station's active profile.",
+          "items": {
+            "$ref": "#/$defs/ConfigKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MoveDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry it moves after; to the front without it."
+        },
+        "move": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "move"
+      ],
+      "type": "object"
+    },
+    "NamedScopeDocument": {
+      "additionalProperties": false,
+      "description": "A scope that names a profile, a station or an output: exactly one of them.",
+      "maxProperties": 1,
+      "minProperties": 1,
+      "properties": {
+        "output": {
+          "description": "`<output instance>/<device>`, as a station names its output.",
+          "type": "string"
+        },
+        "profile": {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        "station": {
+          "$ref": "#/$defs/ConfigKey"
+        }
+      },
+      "type": "object"
+    },
+    "NewPlacement": {
+      "description": "Where a new tile goes on a screen (F-SCR-4).",
+      "oneOf": [
+        {
+          "const": "end",
+          "description": "After the last placement of the screen.",
+          "type": "string"
+        }
+      ]
+    },
+    "OneActionDocument": {
+      "additionalProperties": false,
+      "description": "One action of a gesture, as a placement writes its own.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionDocument"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GestureWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "OrderDocument": {
+      "enum": [
+        "source",
+        "number",
+        "released",
+        "title-pattern"
+      ],
+      "type": "string"
+    },
+    "ParameterType": {
+      "description": "What the parameter takes: `number`, a whole number; `duration`, a time as `90s`, `20m` or `2h`; `time`, a time of day as `HH:MM`; an item, a list of items, item types or days; a profile's key, another key, or words by language.",
+      "enum": [
+        "number",
+        "boolean",
+        "duration",
+        "time",
+        "item",
+        "items",
+        "types",
+        "days",
+        "profile",
+        "key",
+        "words"
+      ],
+      "type": "string"
+    },
+    "PlacementDocument": {
+      "additionalProperties": false,
+      "description": "A placement stands for at most one thing: an `item`, a `collection`, a `series`, the `series-entries` that a press\nshows, a `screen` that a press opens, a\nnode of a source's tree to `explore`, a bare `action`, or a `widget`, which shows its `label` and `icon` while it\nhas nothing to show.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "behaviours": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Behaviour values on this placement, for everyone and by profile. They come before the item's own for the same\naudience, a screen's, a profile's and the household's; an active mode's come before them.",
+          "type": "object"
+        },
+        "collection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of a collection, which the placement shows as an item (F-COL-1)."
+        },
+        "explore": {
+          "description": "A node of a source's tree, `<source>/<node key>`, or the top of the tree, `<source>`, whose screen a press\nopens.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gestures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GesturesDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a long and a double press on the placement do (F-ACT-7)."
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IconDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "default": 0,
+          "format": "int32",
+          "type": "integer"
+        },
+        "screen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of the screen a press opens."
+        },
+        "series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of the series whose next entry a press plays (\"continue series\")."
+        },
+        "series-entries": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key of a series whose entries a press shows on a screen of their own."
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GestureWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the action is done with: `by` for `volume.step`."
+        }
+      },
+      "type": "object"
+    },
+    "PlayDocument": {
+      "description": "The value of `play`.",
+      "enum": [
+        "deny"
+      ],
+      "type": "string"
+    },
+    "RecipeDocument": {
+      "additionalProperties": false,
+      "description": "The container a series is made from, at its source, and how its entries are ordered.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/SourceReference"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`source` without it."
+        },
+        "title-pattern": {
+          "description": "The pattern of `order: title-pattern`, such as `S{season}E{episode}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "RenameDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rename": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "rename",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ReplayDocument": {
+      "description": "What the key of play and pause plays again, as written.",
+      "enum": [
+        "always",
+        "after-stop",
+        "never"
+      ],
+      "type": "string"
+    },
+    "RestrictDocument": {
+      "additionalProperties": false,
+      "description": "A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items and types it\nselects, for `explore` the nodes, and for `unlock` the keys of series.",
+      "properties": {
+        "except": {
+          "description": "The nodes `explore` lets be explored, with everything inside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "explore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`deny`: the nodes of trees that `nodes` and `except` select are not explored."
+        },
+        "fade": {
+          "description": "With `overrun`: over how long it fades out, as `30s`.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The items `play` selects, with every entry the node lists through them.",
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "nodes": {
+          "description": "The nodes `explore` denies, as a placement's `explore` writes them; every node without them.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "overrun": {
+          "description": "With `play: deny`: how long what plays when the restriction starts to hold goes on, as `5m`, before it fades out\nand stops; it is not stopped without it.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "play": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "types": {
+          "description": "The item types `play` selects, as `episode`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "unlock": {
+          "description": "The series whose entries after the first one the profile has not finished are not played.",
+          "items": {
+            "$ref": "#/$defs/ConfigKey"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "volume.max": {
+          "description": "The ceiling in per cent.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RuleDocument": {
+      "additionalProperties": false,
+      "description": "A rule as written: whom it binds, when it holds, what it sets, and the counter it keeps, or with a trigger what it\ndoes when the trigger fires.",
+      "properties": {
+        "catch-up": {
+          "description": "For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as\n`30m`; not at all without it.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "counter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CounterDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The counter the rule keeps (F-RULE-1)."
+        },
+        "grace": {
+          "description": "How long an item must be heard before it counts, as `180s`; without it, as soon as it is heard.",
+          "pattern": "^[0-9]+(ms|s|m|h)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "if": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The condition; without it, the rule holds always."
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeDocument",
+          "description": "`household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`."
+        },
+        "then": {
+          "description": "What the rule sets while it holds, or with a trigger what it does when the trigger fires: at least one effect.",
+          "items": {
+            "$ref": "#/$defs/EffectDocument"
+          },
+          "type": "array"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What sets the rule's actions off; without it, the rule sets restrictions."
+        },
+        "when-uncertain": {
+          "description": "For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scope",
+        "then"
+      ],
+      "type": "object"
+    },
+    "RuleTemplate": {
+      "additionalProperties": false,
+      "description": "A rule template: a rule with holes, and the parameters whose values fill them. A hole is a whole value of the rule\nthat is `$` and a parameter's name, or `$rule`, the key of the rule made from the template.",
+      "properties": {
+        "parameters": {
+          "additionalProperties": false,
+          "description": "The parameters, by their names, which are not `rule`; none without it, or with nothing under it.",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "$ref": "#/$defs/TemplateParameter"
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "rule": {
+          "additionalProperties": true,
+          "description": "A rule as `rules` writes one, without `scope`, whose values may be holes.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "type": "object"
+    },
+    "RuleWithDocument": {
+      "additionalProperties": false,
+      "description": "What a rule's action is done with, as written.",
+      "properties": {
+        "after": {
+          "description": "How long after `timer.start` the timer runs out, as `20m`.",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "description": "How far `volume.step` goes.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fade": {
+          "description": "Over how long `playback.stop` fades out what plays, as `30s`.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "for": {
+          "description": "How long after it starts a mode that `mode.start` starts ends by itself, as `2h`.",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "From when `playback.stop` with `after` counts: `start`, the default, or `last-press`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item `play` plays."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode `mode.start` starts, or the only one `mode.stop` stops."
+        },
+        "percent": {
+          "description": "The volume `volume.set` sets, in per cent.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9): a\npublic profile, `active` for the station's active profile or `household` for the household's profile, whatever\nset the rule off. Without it, what a rule written for a profile plays is that profile's; what a rule set off by\na person's press plays, directly or through what the press switched, played or stopped, or through a rule such\na press set off, is the station's active profile's; and what any other rule plays is the household's\nprofile's."
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The HTTP request `http.request` sends."
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The scene `scene.run` runs."
+        },
+        "timer": {
+          "description": "The timer `timer.start` and `timer.cancel` act on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "description": "The household's time of day, as `HH:MM`, at which a mode that `mode.start` starts ends by itself.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SceneDocument": {
+      "additionalProperties": false,
+      "description": "A scene as written: its steps, in order (F-ACT-5).",
+      "properties": {
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/SceneStepDocument"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
+    "SceneStepDocument": {
+      "additionalProperties": false,
+      "description": "A step of a scene as written: an action that a rule does, as `{ do: volume.set, with: { percent: 20 } }`, or\n`scene.run` with the scene it runs.",
+      "properties": {
+        "do": {
+          "type": "string"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "do"
+      ],
+      "type": "object"
+    },
+    "ScopeDocument": {
+      "anyOf": [
+        {
+          "const": "household",
+          "description": "`household`.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/NamedScopeDocument"
+        }
+      ],
+      "description": "A rule's scope as written."
+    },
+    "ScreenDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "behaviours": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Behaviour values on this screen, for everyone and by profile. They come before the household's and a\nprofile's; values set on an item or a placement, or by an active mode, come before them.",
+          "type": "object"
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Without it, the layout is automatic."
+        },
+        "name": {
+          "type": "string"
+        },
+        "placements": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "$ref": "#/$defs/PlacementDocument"
+            }
+          },
+          "type": "object"
+        },
+        "slots": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "Slots of its template the screen does without, each written with `false`. `true` keeps a slot, as having\nno entry does.",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TemplateChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screen's layout template; without it, the household's."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SeriesDocument": {
+      "additionalProperties": false,
+      "description": "A series as written: its name, the recipe it is made by, and the corrections by hand.",
+      "properties": {
+        "corrections": {
+          "items": {
+            "$ref": "#/$defs/CorrectionDocument"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "recipe": {
+          "$ref": "#/$defs/RecipeDocument"
+        }
+      },
+      "required": [
+        "name",
+        "recipe"
+      ],
+      "type": "object"
+    },
+    "SlotActionDocument": {
+      "description": "What a slot of a layout template does, as written.",
+      "oneOf": [
+        {
+          "enum": [
+            "nav.back",
+            "nav.home",
+            "volume.step",
+            "playback.play-pause",
+            "profile.switcher",
+            "playback.next",
+            "playback.previous",
+            "favourite.toggle",
+            "playback.oops",
+            "say.now-playing",
+            "say.time",
+            "say.profile"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "nav.previous-page",
+          "description": "The paging key to the previous page goes here when the content needs paging keys.",
+          "type": "string"
+        },
+        {
+          "const": "nav.next-page",
+          "description": "The paging key to the next page goes here when the content needs paging keys.",
+          "type": "string"
+        }
+      ]
+    },
+    "SlotDocument": {
+      "additionalProperties": false,
+      "description": "A slot holds an `action` or a `widget`, exactly one of the two.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlotActionDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchor": {
+          "description": "Where the slot is: a corner, as `top-left`, or a row and a column, as `row 1, last` or `row -1, column -3`,\ncounted from 1, negative from the end.",
+          "pattern": "^[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*(top-left|top-right|bottom-left|bottom-right|row[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+(first|last|-?(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?))[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*,[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*(first|last|column[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+(first|last|-?(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?))))[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*$",
+          "type": "string"
+        },
+        "gestures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GesturesDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a long and a double press on the slot's key do (F-ACT-7)."
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IconDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key's own icon, as a placement's, in place of the one its action shows; refused where the key shows its\nstate, as on a placement, and on a paging slot."
+        },
+        "label": {
+          "description": "The key's own label, as a placement's: in place of the one its action gives, or what its widget shows while it\nhas nothing to show.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the action is done with: `by` for `volume.step`."
+        }
+      },
+      "required": [
+        "anchor"
+      ],
+      "type": "object"
+    },
+    "SmartDocument": {
+      "additionalProperties": false,
+      "description": "The rule of a smart collection: one of `latest-children-of`, `random-of` and `favourites-of`, and for the first two\nhow many entries it takes.",
+      "properties": {
+        "favourites-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A profile, or `profile` for the active profile of the station where the collection is pressed."
+        },
+        "latest-children-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "description": "How many entries `latest-children-of` and `random-of` list; 10 without it. `favourites-of` lists every\nfavourite and takes none.",
+          "format": "uint",
+          "maximum": 100,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "random-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SourceReference": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The item's identifier at the source, written as `path` for files and as `uri` for services. Exactly\none of the two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        "uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "StepDocument": {
+      "additionalProperties": false,
+      "description": "A step of a list, as rules and scenes write their steps: `{ do: volume.set, with: { percent: 20 } }`.",
+      "properties": {
+        "do": {
+          "$ref": "#/$defs/ActionDocument"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GestureWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "do"
+      ],
+      "type": "object"
+    },
+    "TemplateChoice": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        {
+          "const": false
+        }
+      ],
+      "description": "The key of a layout template, or `false` for none at all."
+    },
+    "TemplateDocument": {
+      "additionalProperties": false,
+      "description": "A layout template: fixed slots, each at an anchor, that hold their keys on every page of every screen that has\nthe template.",
+      "properties": {
+        "slots": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "$ref": "#/$defs/SlotDocument"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "TemplateParameter": {
+      "additionalProperties": false,
+      "description": "A parameter of a rule template.",
+      "properties": {
+        "default": {
+          "description": "The value a rule that gives none fills the holes with, of the kind `type` says.",
+          "not": {
+            "type": "null"
+          }
+        },
+        "max": {
+          "description": "For a number and a duration: the greatest value a rule may give, a whole number or a time as `90s`.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "min": {
+          "description": "For a number and a duration: the least value a rule may give, a whole number or a time as `90s`.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "optional": {
+          "default": false,
+          "description": "Whether a rule may leave the parameter out: a field or an entry of a list that is its hole is then left out of\nthe rule made. An optional parameter has no default.",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/ParameterType",
+          "description": "What the parameter takes."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "TemplatedRule": {
+      "additionalProperties": false,
+      "description": "A rule made from a template of `rule-templates`: the template, the values of its parameters and the rule's own\nscope. Everything else the rule says is the template's.",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/ScopeDocument",
+          "description": "`household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`."
+        },
+        "template": {
+          "$ref": "#/$defs/ConfigKey",
+          "description": "The name of the template, a key of `rule-templates`."
+        },
+        "with": {
+          "additionalProperties": true,
+          "description": "The values of the template's parameters, by their names; none without it, or with nothing under it.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scope",
+        "template"
+      ],
+      "type": "object"
+    },
+    "TreeDocument": {
+      "additionalProperties": false,
+      "description": "A tree as written: its roots, each a node with its child nodes below it.",
+      "properties": {
+        "roots": {
+          "items": {
+            "$ref": "#/$defs/TreeNodeDocument"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roots"
+      ],
+      "type": "object"
+    },
+    "TreeNodeDocument": {
+      "additionalProperties": false,
+      "description": "A node of a tree as written: a key unique in its tree, a name, and at least one of its child nodes, the items it\nlists and the nodes of sources' trees whose entries it lists with them, in `order`.",
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/TreeNodeDocument"
+          },
+          "type": "array"
+        },
+        "from": {
+          "default": [],
+          "description": "Nodes of sources' trees, each written as a placement's `explore` is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "order": {
+          "description": "`listed`, the default, or `newest`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TriggerDocument": {
+      "additionalProperties": false,
+      "description": "A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile`, `timer` and\n`webhook`, with the fields that go with it.",
+      "properties": {
+        "days": {
+          "description": "With `time`: the days of the week it fires on, as `mon` to `sun`; every day without it.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "inactivity": {
+          "description": "How long nobody pressed a key of a station while its output played, as `20m`.",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "With `playback`: the items it fires for, with every entry listed through them, as `play: deny` selects them;\nevery item without them.",
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "playback": {
+          "description": "`started`, `ended` or `stopped`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "press": {
+          "description": "A placement of a screen of the configuration, as `<screen>/<placement>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "description": "`switched`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "The household's time of day, as `HH:MM`.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timer": {
+          "description": "The name of a timer that rules start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With `profile`: the profile it fires for when a station switches to it; any without it."
+        },
+        "types": {
+          "description": "With `playback`: the item types it fires for.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "webhook": {
+          "description": "The name of an incoming webhook, whose token the node's identity data keep.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WidgetDocument": {
+      "description": "A widget, as written (F-ACT-6): a tile that shows something that changes by itself.",
+      "oneOf": [
+        {
+          "const": "now-playing",
+          "description": "What the station's output plays of Jukelet's.",
+          "type": "string"
+        },
+        {
+          "const": "active-profile",
+          "description": "The station's active profile (F-PRF-7).",
+          "type": "string"
+        }
+      ]
+    },
+    "WithDocument": {
+      "additionalProperties": false,
+      "description": "The arguments of an action, as written: `{ by: 5 }` for `volume.step`, `{ replay: after-stop }` for\n`playback.play-pause`.",
+      "properties": {
+        "by": {
+          "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "percent": {
+          "description": "The volume `volume.set` sets, in per cent.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The profile `profile.switch` makes active."
+        },
+        "replay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WrittenRule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RuleDocument"
+        },
+        {
+          "$ref": "#/$defs/TemplatedRule"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A document of a Jukelet content pack, any file of the pack but its manifest `pack.yaml`. It is written as a household's configuration is, with fewer sections, the keys of its entities without a namespace, which the node puts in front of them, and no `$remove`. The documents of a pack add up, and an entity is in one of them, written whole.\n\nThe node checks more than this schema says: what the schema of the whole configuration says it does not check, and what a pack may not do beyond its sections: name what the pack does not define, do an action that reaches beyond what it shows, set a behaviour a pack may not set, or name a plugin its manifest does not require.",
+  "properties": {
+    "collections": {
+      "additionalProperties": false,
+      "description": "Lists of items the household makes, static or by a rule (F-COL-1).",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/CollectionDocument"
+        }
+      },
+      "type": "object"
+    },
+    "modes": {
+      "additionalProperties": false,
+      "description": "Modes (F-PRF-13): overlays that rules and the API start on a station.",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/ModeDocument"
+        }
+      },
+      "type": "object"
+    },
+    "rule-templates": {
+      "additionalProperties": false,
+      "default": {},
+      "description": "Rule templates: rules with holes, each with its `parameters` and its `rule`, which a rule of `rules` names with\n`template` and fills with `with`.",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/RuleTemplate"
+        }
+      },
+      "type": "object"
+    },
+    "scenes": {
+      "additionalProperties": false,
+      "description": "Named lists of steps that a press and a rule run (F-ACT-5).",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/SceneDocument"
+        }
+      },
+      "type": "object"
+    },
+    "schema": {
+      "const": 1,
+      "description": "The version of the schema the document is written in.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "screens": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/ScreenDocument"
+        }
+      },
+      "type": "object"
+    },
+    "series": {
+      "additionalProperties": false,
+      "description": "Series made from a source's structure (F-PRG-2, F-PRG-8).",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/SeriesDocument"
+        }
+      },
+      "type": "object"
+    },
+    "templates": {
+      "additionalProperties": false,
+      "description": "Layout templates, whose slots screens inherit.",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/TemplateDocument"
+        }
+      },
+      "type": "object"
+    },
+    "trees": {
+      "additionalProperties": false,
+      "description": "Trees the household arranges itself, which placements explore (F-EXP-3).",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/TreeDocument"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "title": "Jukelet content pack document",
+  "type": "object"
+}

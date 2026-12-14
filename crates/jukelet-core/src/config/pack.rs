@@ -108,8 +108,11 @@ const MARKER: &str = "a pack removes nothing, since the layers below it are not 
 
 /// A manifest as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ManifestDocument {
+    /// The version of the schema the manifest is written in.
+    #[cfg_attr(feature = "schema", schemars(extend("const" = SCHEMA)))]
     pub schema: u32,
     /// The pack's namespace: a lower-case word, as `classic-tales`.
     pub id: Slug,
@@ -120,8 +123,10 @@ pub struct ManifestDocument {
     /// The licence of what the pack brings, as an SPDX expression: `CC0-1.0`.
     #[serde(default)]
     pub licence: Option<String>,
+    /// Who made the pack, by name.
     #[serde(default)]
     pub authors: Vec<String>,
+    /// What the pack needs of the node it is imported on.
     #[serde(default)]
     pub requires: RequiresDocument,
     /// The keys of the entities a household is meant to use, by section: the screens it attaches to its profiles.
@@ -131,17 +136,21 @@ pub struct ManifestDocument {
 
 /// What a pack needs of the node it is imported on, as written.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RequiresDocument {
+    /// The plugins whose items the pack names, each once; the household plays them from its own source of the plugin.
     #[serde(default)]
     pub plugins: Vec<PluginRequirementDocument>,
-    /// Host capabilities (ADR 0008), as `render.colour-emoji`.
+    /// What the pack needs the devices to be able to do, each once: lower-case words with dots between them, as
+    /// `render.colour-emoji`.
     #[serde(default)]
     pub capabilities: Vec<String>,
 }
 
 /// A plugin a pack needs, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PluginRequirementDocument {
     /// The plugin's identifier, as `spotify`.
@@ -681,7 +690,7 @@ fn namespaced(key: &str) -> Option<String> {
 }
 
 /// The keyed entities inside an entity of a pack's section, by the field that has them: the rules of a mode.
-const NESTED: [(&str, &str); 1] = [("modes", "rules")];
+pub(crate) const NESTED: [(&str, &str); 1] = [("modes", "rules")];
 
 /// Refuses the keys with a namespace among the entities inside a value of a pack's section written at `path`, and
 /// takes them out, as [`gather`] does with the section's own.

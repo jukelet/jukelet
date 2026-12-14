@@ -23,7 +23,7 @@ mod schema;
 pub mod templates;
 
 #[cfg(feature = "schema")]
-pub use schema::{layer_schema, schema};
+pub use schema::{layer_schema, pack_manifest_schema, pack_schema, schema};
 
 use core::num::NonZeroU16;
 
