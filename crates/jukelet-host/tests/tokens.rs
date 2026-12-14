@@ -865,11 +865,27 @@ rules:
     )
     .unwrap();
     assert_eq!(run(&mut node, &user, "warm"), Ok(()));
+    // Leo's session plays on after the station switched back to Mia: the keys of playback that act on it act for Leo,
+    // so Mia's token is refused them, and a token that may act as Leo is not.
+    assert_eq!(run(&mut node, &either, "story"), Ok(()));
+    let speaker = plugins.output.borrow().clone().unwrap();
+    for _ in 0..2 {
+        speaker.borrow_mut().tick();
+        node.pump();
+    }
     let switch = SwitchProfile {
         station: "demo".parse().unwrap(),
         profile: "mia".parse().unwrap(),
     };
     assert_eq!(node.switch_profile(&mia, &switch), Ok(()));
+    assert_eq!(active(&node), "mia");
+    let [_, pause, resume, next, previous] = calls(&mut node, &mia);
+    assert_eq!(
+        [pause, resume, next, previous],
+        ["token-cannot-act"; 4].map(String::from)
+    );
+    let pause = jukelet_api::playback::Pause { output: output() };
+    assert_eq!(node.pause_playback(&either, &pause), Ok(()));
 }
 
 /// The checks of a token's scene look at the scene's own steps, as those of its press look at what the press does:
