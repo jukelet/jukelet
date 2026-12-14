@@ -114,13 +114,18 @@ fn pause(stop: &AtomicBool) {
 }
 
 /// Opens the node's event stream, with the token's secret where one is given.
+/// A connection to the first of the node's addresses that answers, in the order its name resolves to, as the bridge's
+/// requests reach it: a name such as `localhost` may resolve to `::1` before `127.0.0.1`, where the node listens.
+fn reach(node: &str) -> Result<TcpStream, ()> {
+    let addresses = node.to_socket_addrs().map_err(drop)?;
+    addresses
+        .into_iter()
+        .find_map(|address| TcpStream::connect_timeout(&address, PATIENCE).ok())
+        .ok_or(())
+}
+
 fn connect(node: &str, bearer: Option<&str>) -> Result<Socket, ()> {
-    let address = node
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .ok_or(())?;
-    let stream = TcpStream::connect_timeout(&address, PATIENCE).map_err(drop)?;
+    let stream = reach(node)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(drop)?;
     stream.set_write_timeout(Some(PATIENCE)).map_err(drop)?;
     let mut request = format!("ws://{node}/api/v1/stream")
@@ -137,4 +142,20 @@ fn connect(node: &str, bearer: Option<&str>) -> Result<Socket, ()> {
         .set_read_timeout(Some(GLANCE))
         .map_err(drop)?;
     Ok(socket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reach;
+    use std::net::TcpListener;
+
+    /// A node named by a name that resolves to several addresses is reached at the one where it listens: `localhost`
+    /// may name `::1` first, while a node listens on `127.0.0.1`.
+    #[test]
+    fn a_node_is_reached_at_whichever_of_its_addresses_it_listens_on() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port of this machine");
+        let port = listener.local_addr().expect("its address").port();
+        assert!(reach(&format!("localhost:{port}")).is_ok());
+        assert!(reach(&format!("127.0.0.1:{port}")).is_ok());
+    }
 }
