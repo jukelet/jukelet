@@ -129,7 +129,9 @@ may send a request that no key sends or start a mode. A token's `playback.stop` 
 to the profile active on the station, as they play nothing into a history; its volume key and a scene that only sets the
 volume are, as every press and scene of a token is. A token's `playback.play`, `playback.pause`, `playback.resume`,
 `playback.next` and `playback.previous` are held as its press on the station's key is: refused while a profile it may
-not act as is active on the station of the output (`token-cannot-act`).
+not act as is active on the station of the output (`token-cannot-act`). Pause, going on, next and previous act on the
+session the output plays, for its owner, so they are also refused while the session is that of a profile the token may
+not act as, though the station listens as another now. What someone else plays on the output has no owner.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
@@ -172,7 +174,7 @@ again, and is sent what it may see now.
 | 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
 | 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
 | 403 | `confirmation-needed` | A call with a token of what a person confirms first. |
-| 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile. |
+| 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile, or the owner of the session a call of playback acts on. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
 
 ## Permissions

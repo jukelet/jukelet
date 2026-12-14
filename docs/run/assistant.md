@@ -135,7 +135,9 @@ station listens as a private profile, an assistant does not act as it: the stati
 pressed for it, nor anything played, paused, gone on with or skipped, its volume set or a scene run there, and nothing
 is asked that the node would do as the station's profile, such as a search that names no profile. Nor is anything
 played, paused, gone on with or skipped on an output that plays a private profile's session, also after its station
-listens as another profile, nor where the node does not say whose session the output plays. The household's own profile,
+listens as another profile, nor where the node does not say whose session the output plays; where the node refuses
+the token that question, the node itself refuses the token a session whose profile it may not act as. What someone else
+plays on the output, as from a phone, is no profile's, and is paused and gone on with. The household's own profile,
 where no station offers it, and a profile the household no longer has, whose session plays on, count as private too. So
 the assistant is told only that something plays while a rule of the household plays for the household's own profile, as
 a rule at a time of day does that names no profile.
