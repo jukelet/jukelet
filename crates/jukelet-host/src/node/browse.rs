@@ -176,12 +176,6 @@ impl Node {
                     format!("the source '{tree}' has no tree to explore"),
                 ));
             }
-            if let Err(error) = instance.plugin.waiting() {
-                return Err(unavailable(
-                    "rate-limited",
-                    format!("the source '{tree}' cannot list now: {}", said_of(&error)),
-                ));
-            }
         }
 
         // The listing of the node kept from an earlier query, or a new one.
@@ -282,6 +276,20 @@ impl Node {
                     ))
                 })
                 .collect();
+            // A source that keeps a wait its service asked for refuses as a search of it is refused.
+            let limited = (from.iter().zip(&browse.pending.progress))
+                .filter(|(_, progress)| progress.failed.is_some())
+                .find_map(|(asked, _)| {
+                    let error = self.sources.get(&asked.source)?.plugin.waiting().err()?;
+                    Some(format!(
+                        "the source '{}' cannot list now: {}",
+                        asked.source,
+                        said_of(&error)
+                    ))
+                });
+            if let (false, Some(message)) = (unsigned, limited) {
+                return Err(unavailable("rate-limited", message));
+            }
             return Err(match unsigned {
                 true => unavailable(
                     "sign-in-needed",
