@@ -168,6 +168,11 @@ fn connect(node: &str, bearer: Option<&str>) -> Result<Socket, ()> {
         let value = format!("Bearer {secret}").parse().map_err(drop)?;
         request.headers_mut().insert("authorization", value);
     }
+    // Opened for an assistant, as every request of this program's MCP server is.
+    let via = tungstenite::http::HeaderValue::from_static("mcp");
+    request
+        .headers_mut()
+        .insert(jukelet_host::mcp::VIA_HEADER, via);
     let (socket, _) = tungstenite::client(request, stream).map_err(drop)?;
     // Once open, a read waits only a moment, so that what is watched and whether to stop are looked at often.
     socket

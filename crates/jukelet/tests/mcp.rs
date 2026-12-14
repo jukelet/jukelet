@@ -1491,3 +1491,146 @@ fn an_assistant_is_told_when_the_owner_of_a_session_stops_being_offered() {
     );
     client.end();
 }
+
+/// What a node of a test is given so that `config.get` reads the household's documents in its folder.
+struct Kept {
+    editor: jukelet_host::config::editor::Editor,
+}
+
+impl jukelet_host::node::Configuration for Kept {
+    fn change(
+        &mut self,
+        node: &mut jukelet_host::node::Node,
+        change: &jukelet_api::config::Change,
+        author: jukelet_host::node::Author,
+    ) -> Result<(), jukelet_api::error::Error> {
+        (self.editor.change(node, &Simulators, change, author)).map(|_| ())
+    }
+    fn overrides(
+        &mut self,
+        _: &jukelet_host::node::Node,
+    ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error> {
+        self.editor.overrides()
+    }
+    fn current(
+        &mut self,
+        node: &jukelet_host::node::Node,
+    ) -> Result<jukelet_api::config::Current, jukelet_api::error::Error> {
+        self.editor.current(node.config().configuration_history)
+    }
+    fn history(
+        &mut self,
+        node: &jukelet_host::node::Node,
+        after: Option<&str>,
+    ) -> Result<jukelet_api::config::Steps, jukelet_api::error::Error> {
+        self.editor
+            .history(node.config().configuration_history, after)
+    }
+    fn last_step(
+        &mut self,
+        who: &jukelet_api::audit::Who,
+        session: Option<&str>,
+    ) -> Result<(String, Vec<Vec<String>>), jukelet_api::error::Error> {
+        self.editor.last_step(who, session)
+    }
+    fn take_back(
+        &mut self,
+        node: &mut jukelet_host::node::Node,
+        steps: jukelet_host::node::TakeBack,
+        author: jukelet_host::node::Author,
+    ) -> Result<(), jukelet_api::error::Error> {
+        (self.editor.take_back(node, &Simulators, &steps, author)).map(|_| ())
+    }
+    fn delete_history(
+        &mut self,
+        node: &jukelet_host::node::Node,
+    ) -> Result<(), jukelet_api::error::Error> {
+        self.editor
+            .delete_history(node.config().configuration_history)
+    }
+}
+
+/// F-MCP-4, F-PRF-3 with a token on standard input and output, as over HTTP: a screen that only a profile no station
+/// offers has, Grandma's, is left out of what the assistant reads, its key and its items too, whole or the section of
+/// the screens, as the program asks the node for an assistant.
+#[test]
+fn a_screen_of_a_profile_no_station_offers_is_not_read_with_a_token() {
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Family, home: stories }\n",
+            "  family: { name: Family, home: stories, screens: [stories] }\n  grandma: { name: Grandma, home: \
+             grandma-audiobooks, screens: [grandma-audiobooks] }\n",
+            1,
+        )
+        .replacen(
+            "screens:\n",
+            "screens:\n  grandma-audiobooks:\n    name: Audiobooks\n    placements:\n      grandma-crime: { order: \
+             10, item: { source: catalogue, path: radio } }\n",
+            1,
+        );
+    let folder = std::env::temp_dir().join(format!("jukelet-mcp-grandma-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), &household).unwrap();
+    let users = jukelet_host::users::Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let listen = jukelet_host::server::Listen {
+        local: jukelet_host::server::Local::SignsIn,
+        ..jukelet_host::server::Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let documents = folder.clone();
+    let server = jukelet_host::server::Server::start_with(listen, move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let mut node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        node.use_users(users);
+        let mut editor = jukelet_host::config::editor::Editor::new(&documents);
+        editor.start(true).map_err(|error| vec![error.message])?;
+        node.set_configuration(Box::new(Kept { editor }));
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let secret = make_token(
+        &node,
+        "ada",
+        "assistant",
+        json!(["read", "control", "administration"]),
+    );
+    let tokens = folder.join("tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    let spoken = speak_with(
+        &node,
+        Some(&token_file(&tokens, "assistant", &secret)),
+        &[
+            modern(
+                1,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/config.get" }),
+            ),
+            modern(
+                2,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/config.get?section=screens" }),
+            ),
+        ],
+    );
+    server.stop();
+    let _ = std::fs::remove_dir_all(&folder);
+    for id in [1, 2] {
+        let read = spoken.to(id);
+        let text = read["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{read}"));
+        assert!(!text.contains("grandma"), "{id}: {text}");
+        let given: Value = serde_json::from_str(text).unwrap();
+        let screens: Vec<&String> = given["configuration"]["screens"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(screens, ["stories"], "{id}: {text}");
+    }
+}
