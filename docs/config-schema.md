@@ -1876,12 +1876,14 @@ rules:
     branch included, since a search finds what every branch holds; a tree of the configuration over the source's
     nodes is another tree and does not refuse it. What it finds that `play: deny` or `unlock` keeps from the profile is
     found with the rule and its badge, as its key would show it.
-  - The API's query `tree.list` (milestone 0.5, row W2, D590 to D594) lists a node of a source's tree or of a tree of
+  - The API's query `tree.list` (milestone 0.5, row W2, D590 to D596) lists a node of a source's tree or of a tree of
     the configuration for a profile as it acts on a station, as a press that opens it there would: refused by the
     `explore: deny` that keeps the profile from the node, without the child nodes the rules hide and the entries
     `core.hidden` hides, and with the allowed branches for the top of a tree under `except`. A node is inside the nodes
-    an earlier answer listed it below, as a surface's way to it; one asked for without such a way is taken as opened
-    from the library. What `play: deny` or `unlock` keeps from the profile is listed with the rule and its badge.
+    the query names as its way (`via`, as the answer that listed it gave it in `children-via`), once the node has seen
+    each of them list the next; a way through a denied node refuses, and a node asked for without a way it sees is
+    taken as opened from the library. What `play: deny` or `unlock` keeps from the profile is listed with the rule and
+    its badge.
 - Series in order (F-PRG-3, C-07, D155, D156). Mia hears "Fireman Sam" episode by episode:
 
   ```yaml

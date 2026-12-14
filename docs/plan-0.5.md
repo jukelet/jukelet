@@ -112,7 +112,7 @@ that would have to go against a recommendation or an accepted ADR still stops an
 A decision number names one decision in the whole project. D235 to D252 belong to rows of [`plan-0.4.md`](plan-0.4.md)
 that were open on 2026-12-11. This plan has D253 to D297, D311 to D313, D315, D316, D318, D370 to D389, D391 to D408,
 D410, D413, D450 to D469, D490 to D498, D500 to D504, D509 to D514, D525 to D528, D530 to D538, D540, D541, D545 to D549,
-D590 to D595 and D600 to D604; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the
+D590 to D596 and D600 to D604; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the
 highest in all of `docs/plan-*.md`.
 
 ### Stage P
@@ -621,7 +621,7 @@ change it with `config.change`. These rows give them what to read.
 | id | what is built | needs hardware | state |
 |---|---|---|---|
 | W1 | The query `config.get [section]`: the configuration as the household's documents, the packs and the defaults merge, as written (D600), whole or one section, with the layer, document, line and column of each value; a revision of the documents of every layer and the step of the history that left the household's so (D601); what can grant access withheld and listed (D602); shown by the sections the caller may edit, a private profile's key reading `private` elsewhere (D603); refused to an assistant (D604). **Serves** F-WEB-2, F-CFG-6, F-MCP-4 in part. **Files** `crates/jukelet-api/src/config.rs`, `crates/jukelet-host/src/config/editor.rs`, `config/withheld.rs` (new), `node.rs`, `node/api.rs`, `node/operate.rs`, `server.rs`, `crates/jukeletd/src/plugins.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/openapi.json`, `api-types.ts`, `docs/reference/api.md`, `docs/reference/mcp-tools.md` | no | built (2026-12-14): tests of the rules of what is withheld (a header, a password and a token in a plugin's settings, an address with a sign-in and a query, a map that names a secret, a profile that may not be told of, values that grant nothing) and of the query on a node (the whole and by section, the origins of the household's files and of the defaults, the revision after a person's edit of a file, which is no step yet, the step after a change, a section that is not there, a member, a guest, a token of `administration`), over HTTP (a section, the step, the refusal of a section that is not there and of a node without files) and of every operation's permission. Then (2026-12-14) the review of the pull request found seven defects, each fixed in a commit of its own with a test: the step named after the history was switched on while the node ran, a profile whose key is no profile's key shown to a member, a profile made private in a file not yet applied shown, packs and defaults not in the revision, the keys of the household's maps read as credentials' names, elements of a list said to be withheld in place of the list, and a screen's or item's key equal to a private profile's read `private`. A second review found three more, each fixed with a test: a credential's name written in camel case or as `access-key`, `pass` or `pwd` shown, a private profile the node runs and a file no longer has shown where a rule names it, and a revision that was a plain digest of texts a caller is not shown. Not built: a conditional `config.change` that names the revision it was made against; `jukelet config show --node`; the panel's use of it. Not verified: the size and time of an answer for a household's configuration of hundreds of placements; `npm run check` and `npm test`, which could not run as the WebUI's packages could not be fetched (no network to the registry from the session) |
-| W2 | The query `tree.list <tree> [node]`: what a node of a source's tree or of a tree of the configuration holds, child nodes then entries, a page at a time, for a profile as it acts on a station, as a press that opens it there would show it (D590); listed by the device's own code, within each source's requests a second, with `pending` while the trees have not listed as far as the page (D591); bound by the rules of exploration, `core.hidden` and the marks of `play: deny` as a device is, with the profile chosen as for `source.search` (D592); a node inside the nodes an earlier answer listed it below (D593); what the cache kept where a tree does not answer, each entry with its source, path, type, picture and whether it opens and plays (D594); offered to an assistant as `source.search` is (D595). **Serves** F-WEB-2 (exploration of items), F-EXP-3, F-EXP-7, F-MCP-1. **Files** `crates/jukelet-api/src/tree.rs` (new), `crates/jukelet-core/src/lib.rs`, `crates/jukelet-host/src/node/browse.rs` (new), `node.rs`, `node/api.rs`, `node/operate.rs`, `server.rs`, `crates/jukelet-host/src/mcp.rs`, `mcp/catalogue.rs`, `mcp/private.rs`, `docs/config-schema.md`. **Shared** `schemas/openapi.json`, `api-types.ts`, `docs/reference/api.md`, `docs/reference/mcp-tools.md` | no | built (2026-12-14): tests of the core (a node without a surface opened as from the library, allowed through a known way to it, the branches of the top under `except`, the child nodes a profile may not explore left out) and of the query on a node (the roots and a node's entries described, a tree of the configuration with its own items and what it lists `from`, pages within one request a second and `pending` until the budget fills, `pending` while a tree answers `timeout`, a tree given up after ten seconds, `explore-denied` and the hidden child nodes, a node allowed through the branch an earlier answer listed it below, the marks of `play: deny` and what `core.hidden` hides, the profile's account and one signed out, what the cache kept for a source out of reach, the refusals), over HTTP, of a private profile and of every operation's permission. Not built: the panel's item picker that uses it. Not verified: the time of a page of a real source's tree (Spotify, radio-browser) and how a client feels the pace of `pending` |
+| W2 | The query `tree.list <tree> [node]`: what a node of a source's tree or of a tree of the configuration holds, child nodes then entries, a page at a time, for a profile as it acts on a station, as a press that opens it there would show it (D590); listed by the device's own code, within each source's requests a second, with `pending` while the trees have not listed as far as the page (D591); bound by the rules of exploration, `core.hidden` and the marks of `play: deny` as a device is, with the profile chosen as for `source.search` (D592); a node inside the nodes the query names as its way (D593), which the node takes once it sees it, so that whether a node opens does not depend on what was listed before (D596); what the cache kept where a tree does not answer, each entry with its source, path, type, picture and whether it opens and plays (D594); offered to an assistant as `source.search` is (D595). **Serves** F-WEB-2 (exploration of items), F-EXP-3, F-EXP-7, F-MCP-1. **Files** `crates/jukelet-api/src/tree.rs` (new), `crates/jukelet-core/src/lib.rs`, `crates/jukelet-host/src/node/browse.rs` (new), `node.rs`, `node/api.rs`, `node/operate.rs`, `server.rs`, `crates/jukelet-host/src/mcp.rs`, `mcp/catalogue.rs`, `mcp/private.rs`, `docs/config-schema.md`. **Shared** `schemas/openapi.json`, `api-types.ts`, `docs/reference/api.md`, `docs/reference/mcp-tools.md` | no | built (2026-12-14): tests of the core (a node without a surface opened as from the library, allowed through a known way to it, the branches of the top under `except`, the child nodes a profile may not explore left out) and of the query on a node (the roots and a node's entries described, a tree of the configuration with its own items and what it lists `from`, pages within one request a second and `pending` until the budget fills, `pending` while a tree answers `timeout`, a tree given up after ten seconds, `explore-denied` and the hidden child nodes, a node allowed through the branch the answer that listed it named as its way, the marks of `play: deny` and what `core.hidden` hides, the profile's account and one signed out, what the cache kept for a source out of reach, the refusals), over HTTP, of a private profile and of every operation's permission. Then (2026-12-14) the review of the pull request found five defects, each fixed in a commit of its own with a test: the ten seconds counted from when the listing began, a listing whose tree failed kept and reused, the ways to a node capped with the first learnt winning, all ways forgotten at the cap in the middle of a page, and a wait the service asked for refusing what was kept. A second review found seven more, each fixed with a test: a node of the configuration refused when its sources failed though it has its own, the ways of the node being paged forgotten at the cap, listings kept across a plugin made again, a listing that goes on given up after ten seconds, what the API listed kept with what surfaces listed, cursors counting the cache's tail while the tree answered, and whether a node opened depending on what was listed before (D596, with the ways learnt replaced by the way the query names). Not built: the panel's item picker that uses it. Not verified: the time of a page of a real source's tree (Spotify, radio-browser) and how a client feels the pace of `pending` |
 
 **Decisions, taken while building W1; not put to the owner:**
 
@@ -682,14 +682,16 @@ change it with `config.change`. These rows give them what to read.
 - **D591**, **Pacing:** the node lists with the code a press uses (`page` of `node.rs`), each page of a tree a request
   of its source's budget, and keeps the listing for 60 s after its last use (at most 5 minutes, at most 8 listings), so
   that each query sent again and each next page goes on from where the last stopped; a call lists as far as its page
-  and answers `pending` while a tree answers `timeout` or the budget is spent, as `source.search` does. After 10 s
-  (`LISTING_WAIT`, the device's) of waiting for a page, counted from when that page began to wait, what did not come
-  is given up and the page holds what did; with nothing, the node is refused with `failed`, or with `rate-limited`
-  while its source keeps a wait its service asked for. A listing a tree failed or was given up in is not kept, so the
-  next query asks the tree again; a wait the service asked for refuses only what must be asked of the tree, and what
-  the listing or the cache kept is answered. A node of the configuration whose entries come the newest first is listed whole before a page
-  is answered, as their order is known only then. The other option: a listing that starts again at each call, which
-  a tree of more than one request never finishes while the budget is short.
+  and answers `pending` while a tree answers `timeout` or the budget is spent, as `source.search` does. A tree that
+  has listed nothing more for 10 s (`LISTING_WAIT`, the device's) is given up and the page holds what came; a listing
+  that goes on as its source's requests allow is never given up, however long the page takes or however seldom the
+  client asks. With nothing, the node is refused with `failed`, or with `rate-limited` while its source keeps a wait
+  its service asked for, unless a node of the configuration has child nodes or items of its own to show. A listing a
+  tree failed or was given up in is not kept, so the next query asks the tree again; nor is one of a source whose
+  plugin a change of the configuration made again, or of an account signed out or in. A wait the service asked for
+  refuses only what must be asked of the tree. A node of the configuration whose entries come the newest first is
+  listed whole before a page is answered, as their order is known only then. The other option: a listing that starts
+  again at each call, which a tree of more than one request never finishes while the budget is short.
 - **D592**, **The profile and the rules:** the station and the profile are chosen as for `source.search` (D235 to
   D239), now one helper (`acting`) for both. What a device leaves out for the profile, the answer leaves out: a node a
   rule `explore: deny` keeps it from is refused with `restriction` and `explore-denied`, naming the rule; denied child
@@ -698,25 +700,44 @@ change it with `config.change`. These rows give them what to read.
   marks its key, so that a panel can say why. The other option: list everything and mark the denied, which shows a
   profile's caller what the rules keep from the profile's device.
 - **D593**, **The way to a node:** a node is inside the nodes it was reached through (D123), which a surface knows and a
-  client of the API does not say. The node keeps, for each child node an answer listed, the ways to it (the node it
-  was listed below and that node's ways; at most 4 ways of 16 nodes, the latest listed kept, for at most 4096 nodes,
-  past which the ways to the nodes not in the answer are forgotten),
-  and opens a node by them, allowed when one way is, as a screen is; a node no answer listed is opened as from the
-  library, the strictest, as a surface with no known way is. They are facts of the trees, not of a profile, so a way
-  learnt while one profile explored holds for another. The other option: a way the client names, which a client could
-  name to reach what a rule keeps; or no way at all, which keeps a profile limited to a branch of a source whose keys
-  are not paths from all below the branch's first level.
+  client of the API says: the query names the way (`via`, a JSON list of keys, the nearest first, at most 16), as the
+  answer that listed the node gave it (`children-via`: the node followed by its own way). How the node takes it is
+  D596. A node asked for without a way is opened as from the library, as a surface with no known way opens it.
 - **D594**, **What an entry says:** its Jukelet identifier, its source and path (where `config.change` places it),
   its title, type, whether it opens and whether it plays (it has forms), the address of its picture where its source
   gives one, and the rule that denies it. Tiles (`/api/v1/tiles/{hash}`) are images of a surface's keys, made for a
   screen shown; the panel's preview of a tile is not this row's. Where a tree has not answered or is out of reach,
   what the node's cache kept of the node is listed in its place, and `kept` says so, as the device shows it (F-EXP-9,
-  NF-OFF-3); an account a tree says needs a sign-in is refused with `sign-in-needed`, and its cache is not shown. An
+  NF-OFF-3), only for a tree that failed or was given up: while a tree answers, a page holds what it listed, so that
+  the places a cursor counts do not move when its later pages come. An account a tree says needs a sign-in is refused
+  with `sign-in-needed`, and its cache is not shown. What an answer lists is built from what the trees listed and is
+  not kept with what the surfaces listed (where entries are, their titles, pictures and accounts), which only a
+  surface listing a node prunes: the node would grow with all a client explores, and an entry a screen listed for one
+  account would be taken as listed for another. An
   item of a node of the configuration that the node has not described yet is left out, as on a device. Every listed
   entry can be placed: the API has no `pin` of its own, and `config.change` places by source and path.
 - **D595**, **To an assistant:** offered in the local bridge as `source.search` is, with the private-profile rule
   `AboutActive`: its answer names the profile in `profile` and no other, and a call without a profile is not asked
-  while the station's active profile is private. The instructions name `tree_list`.
+  while the station's active profile is private. The instructions name `tree_list` and say to open a child node with
+  the answer's `children-via`.
+- **D596**, **Whether a node opens does not depend on what was listed before** (put to the owner, built as
+  recommended): the first build learnt the ways to each child node an answer listed, for any caller, at most 4 ways
+  of 16 nodes for 4096 nodes, and opened a node by them; whether a node opened then depended on what anyone had
+  listed before and on what the node had forgotten (allowed before someone listed a denied branch, refused after,
+  allowed again once forgotten), and the cap dropped the ways of a node being paged. Recommended and built: the node
+  learns no ways. A query names its way (D593); the node takes it once it sees that each node of it lists the one
+  before, the first the node: a tree of the configuration says so itself, and for a source's tree the node looks at
+  the listing of the node already seen through that way, the listings it keeps of the nodes of the way and what its
+  cache kept of them, and lists a node of the way it holds nothing of, as the profile's account, answering `pending`
+  meanwhile. A way it does not see (a node of it does not list the next, or its tree does not answer for 10 s) is
+  taken only to refuse: a way through a node a rule denies refuses whether seen or not, as it is the caller's word,
+  and otherwise the node is opened as from the library. So the answer depends on the way named and on what the trees
+  list, not on what was listed before. What stays open: a node asked for without a way is opened as from the library,
+  which, for a source whose keys are not paths, cannot tell that it is below a node a rule denies by name, as the
+  device's library cannot; a profile limited to branches (`except`) is not affected, as from the library it is in no
+  allowed branch. The other options: keep the learnt ways (history decides, as above); or refuse a profile bound by a
+  rule on the tree every node whose way is not seen up to the top of the tree, which closes that gap and makes every
+  client name and the node verify the whole way from the top.
 
 ## 4. Runs on the project's devices
 
