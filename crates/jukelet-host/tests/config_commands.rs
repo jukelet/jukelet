@@ -1367,3 +1367,94 @@ fn a_tile_a_private_profile_hides_is_removed_without_telling_of_it() {
     assert!(!home.contains("zebra"), "{home}");
     assert!(home.contains("    screens: [\"music\"]"), "{home}");
 }
+
+/// A member who may not see a private profile is answered the same of it as of a profile there is not, by every
+/// command that names a profile: what the command would do with it, and what the member may do with it, would tell
+/// of it.
+#[test]
+fn a_private_profile_is_answered_as_one_there_is_not() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+    );
+    let folder = folder("private-named");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let answers = |node: &mut Node, profile: &str| {
+        let hide = HideTile {
+            screen: key("music"),
+            tile: key("tune"),
+            profile: key(profile),
+            dry_run: true,
+            session: None,
+            description: None,
+        };
+        let behaviour = SetBehaviour {
+            behaviour: "core.next".into(),
+            value: json!("none"),
+            profile: Some(key(profile)),
+            item_type: None,
+            screen: Some(key("music")),
+            tile: None,
+            item: None,
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        let bind = BindTile {
+            screen: key("music"),
+            tile: key("tune"),
+            gesture: Gesture::LongPress,
+            action: Binding::One(ActionStep {
+                action: "profile.switch".into(),
+                with: Some(json!({ "profile": profile })),
+            }),
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        [
+            node.tile_hide_for(&member, &hide).map(|_| ()),
+            node.tile_show_for(
+                &member,
+                &ShowTile {
+                    screen: key("music"),
+                    tile: key("tune"),
+                    profile: key(profile),
+                    dry_run: false,
+                    session: None,
+                    description: None,
+                },
+            )
+            .map(|_| ()),
+            node.behaviour_set(&member, &behaviour).map(|_| ()),
+            node.tile_bind(&member, &bind).map(|_| ()),
+        ]
+        .map(|answer| {
+            let refused = answer.unwrap_err();
+            (
+                refused.kind,
+                refused.reason,
+                refused.message.replace(profile, "<profile>"),
+            )
+        })
+    };
+    let private = answers(&mut node, "dad");
+    let missing = answers(&mut node, "ghost");
+    assert_eq!(private, missing);
+    assert_eq!(private[0].1.as_deref(), Some("no-such-profile"));
+    assert_eq!(home(&folder), written);
+}
