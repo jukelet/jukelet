@@ -78,7 +78,7 @@
       },
       "AddTile": {
         "additionalProperties": false,
-        "description": "`tile.add`: put a new tile on a screen of the library, standing for an item (as `source.search` found it), a\ncollection, a series or its entries, another screen, a node of a source's tree, or a bare action. It goes where\n`at` says, or at the end. Without `tile`, its key is made from its label or what it stands for, and the answer\nsays it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of\nthe configuration's history, which `config.undo` takes back. A change the configuration would not take is refused\nwith the path and the reason, and nothing is changed.",
+        "description": "`tile.add`: put a new tile on a screen of the library, standing for an item (as `source.search` found it), a\ncollection, a series or its entries, another screen, a node of a source's tree, or a bare action. It goes where\n`at` says, or at the end. Without `tile`, its key is made from its label or what it stands for, and the answer\nsays it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of\nthe configuration's history, which `config.undo` takes back. A change the configuration would not take is refused\nwith the path and the reason, and nothing is changed.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
         "properties": {
           "at": {
             "anyOf": [
@@ -955,7 +955,7 @@
       },
       "BindTile": {
         "additionalProperties": false,
-        "description": "`tile.bind`: what a gesture on a tile does (F-ACT-7, F-ACT-15): one action, or a list of steps done in their order,\nin place of what the gesture did before. The step `tile.default` does what the tile does without the binding. A\npress, a long press and a double press can be bound.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`tile.bind`: what a gesture on a tile does (F-ACT-7, F-ACT-15): one action, or a list of steps done in their order,\nin place of what the gesture did before. The step `tile.default` does what the tile does without the binding. A\npress, a long press and a double press can be bound.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/Binding"
@@ -1204,7 +1204,7 @@
       },
       "ClearBehaviour": {
         "additionalProperties": false,
-        "description": "`behaviour.clear`: take a behaviour's value away from one place of the cascade (ADR 0010), named as\n`behaviour.set` names it, so that the value of the place below applies there again. A value that a pack or the\ndefaults set there is removed with the removal marker.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`behaviour.clear`: take a behaviour's value away from one place of the cascade (ADR 0010), named as\n`behaviour.set` names it, so that the value of the place below applies there again. A value that a pack or the\ndefaults set there is removed with the removal marker.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's\nsection, and waits for a signed-in person to confirm it; nothing is changed until then.",
         "properties": {
           "behaviour": {
             "description": "The behaviour's key: `core.next`.",
@@ -2955,7 +2955,7 @@
       },
       "HideTile": {
         "additionalProperties": false,
-        "description": "`tile.hide-for`: a profile no longer sees a tile of a screen attached to it (`hidden-placements`). A profile that\nhas every screen of the library, without a list of its screens, is given the list of every screen it has now, so\nthat a screen added later is not attached to it until someone attaches it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`tile.hide-for`: a profile no longer sees a tile of a screen attached to it (`hidden-placements`). A profile that\nhas every screen of the library, without a list of its screens, is given the list of every screen it has now, so\nthat a screen added later is not attached to it until someone attaches it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nWith a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is\nchanged until then.",
         "properties": {
           "description": {
             "description": "What the change does, in a few words for the history.",
@@ -5900,7 +5900,7 @@
       },
       "SetBehaviour": {
         "additionalProperties": false,
-        "description": "`behaviour.set`: set a behaviour's value at one place of the cascade (ADR 0010, F-BEH-1), as `core.next: shuffle`\non a screen or `core.on-enter: play` for albums. The place is named as `behaviour.explain` names it; the value is\nchecked against the behaviour's definition, and one it does not take is refused with the reason. `behaviour.explain`\nsays afterwards which value applies and where it comes from.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`behaviour.set`: set a behaviour's value at one place of the cascade (ADR 0010, F-BEH-1), as `core.next: shuffle`\non a screen or `core.on-enter: play` for albums. The place is named as `behaviour.explain` names it; the value is\nchecked against the behaviour's definition, and one it does not take is refused with the reason. `behaviour.explain`\nsays afterwards which value applies and where it comes from.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's\nsection, and waits for a signed-in person to confirm it; nothing is changed until then.",
         "properties": {
           "behaviour": {
             "description": "The behaviour's key: `core.next`.",
@@ -6073,7 +6073,7 @@
       },
       "ShowTile": {
         "additionalProperties": false,
-        "description": "`tile.show-for`: a profile sees a tile again that `tile.hide-for` hid from it. A tile the profile sees already\nchanges nothing.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`tile.show-for`: a profile sees a tile again that `tile.hide-for` hid from it. A tile the profile sees already\nchanges nothing.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nWith a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is\nchanged until then.",
         "properties": {
           "description": {
             "description": "What the change does, in a few words for the history.",
@@ -8108,7 +8108,7 @@
       },
       "UpdateTile": {
         "additionalProperties": false,
-        "description": "`tile.update`: change a tile's label, icon or what it stands for, or take them away with `unset`. What is not\ngiven stays as it is.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`tile.update`: change a tile's label, icon or what it stands for, or take them away with `unset`. What is not\ngiven stays as it is.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
         "properties": {
           "content": {
             "anyOf": [

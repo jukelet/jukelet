@@ -149,7 +149,8 @@ impl Node {
     /// A press: what its key reaches ([`jukelet_core::Core::press_target`]). A scene: its steps, what they and the
     /// scenes they run reach, and the household's requests among it as they are written. A start of a mode: the mode and
     /// the rules, which say what a mode does; an end of one: the mode active on the station, and the rules. An undo: the
-    /// step it takes back.
+    /// step it takes back. A command that changes the configuration one thing at a time: its edits and what they change
+    /// as written now (`node/edits.rs`).
     pub fn target(
         &mut self,
         caller: &Caller,
@@ -199,7 +200,8 @@ impl Node {
                 });
                 step.ok().map(|(step, paths)| format!("{step} {paths:?}"))
             }
-            _ => None,
+            // A command that changes the configuration one thing at a time: its edits against what is written now.
+            name => self.edit_target(name, arguments),
         }
     }
 

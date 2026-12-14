@@ -18,7 +18,7 @@ use jukelet_api::Operation;
 use jukelet_api::behaviour::{ClearBehaviour, SetBehaviour};
 use jukelet_api::config::Edit;
 use jukelet_api::config::{Change, Edited, StepKind};
-use jukelet_api::error::Error;
+use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::screen::{
     CreateScreen, GetScreen, ListScreens, RemoveScreen, ScreenDetails, ScreenList, UpdateScreen,
 };
@@ -98,6 +98,27 @@ impl Node {
         (self.config.screens.get(&key)).is_some_and(|screen| screen.slots_on(grid).takes(index))
     }
 
+    /// What the command `name` of this module with `arguments` would do now ([`fingerprint`]), for a call that waits
+    /// for a person ([`Node::target`]); none for another operation, and none where it would be refused now.
+    pub(super) fn edit_target(&mut self, name: &str, arguments: &Value) -> Option<String> {
+        if !COMMANDS.contains(&name) {
+            return None;
+        }
+        let written = self.written().ok()?;
+        let item = |item: ItemId| self.known_item(item);
+        let slot_takes =
+            |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
+        let grids = self.grids();
+        let context = Context {
+            item: &item,
+            slot_takes: &slot_takes,
+            below: &written.below,
+            grids: &grids,
+        };
+        let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
+        Some(fingerprint(&compiled.edits, &written.merged))
+    }
+
     /// Makes a command that `compile` makes into edits, as `config.change` makes its own, or with `dry-run` says
     /// what it would change.
     fn edit<O: Operation>(
@@ -119,8 +140,23 @@ impl Node {
             grids: &grids,
         };
         let Compiled { key, edits } = compile(&written.merged, &context)?;
+        // A call a person approved is made only while it does what it did when it was kept for the person (D584).
+        if caller.confirmed()
+            && caller.confirmed_target() != Some(fingerprint(&edits, &written.merged).as_str())
+        {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "'{}' would no longer do what it did when it was kept for a person, as the configuration changed \
+                     since, so it was not made",
+                    O::NAME
+                ),
+                reason: Some("changed".into()),
+            });
+        }
         crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
         if caller.token().is_some()
+            && !caller.confirmed()
             && let Some(action) = guarded_action(&edits)
         {
             return Err(crate::permissions::confirmation_needed(&format!(
@@ -317,6 +353,82 @@ impl Node {
     }
 }
 
+/// The commands of this module, by their names.
+const COMMANDS: [&str; 13] = [
+    CreateScreen::NAME,
+    UpdateScreen::NAME,
+    RemoveScreen::NAME,
+    AddTile::NAME,
+    UpdateTile::NAME,
+    MoveTile::NAME,
+    RemoveTile::NAME,
+    BindTile::NAME,
+    UnbindTile::NAME,
+    HideTile::NAME,
+    ShowTile::NAME,
+    SetBehaviour::NAME,
+    ClearBehaviour::NAME,
+];
+
+/// What an edit at `path` changes in `merged`, and the whole tile where it changes something of one.
+fn reached<'a>(path: &[String], merged: &'a Written) -> Option<&'a Value> {
+    let reach = match path {
+        [screens, _, placements, _, ..] if screens == "screens" && placements == "placements" => 4,
+        _ => path.len(),
+    };
+    let (first, rest) = path.split_first()?;
+    (rest.iter().take(reach.saturating_sub(1)))
+        .try_fold(merged.get(first)?, |value, key| value.get(key))
+}
+
+/// What a command would do, for a call that waits for a person (D584): its edits, and what each changes as the
+/// configuration writes it now, the whole tile where it changes something of one. A call approved later is made only
+/// while this is the same, so that a removal takes away the tile the person saw, and a new tile goes where it would
+/// have gone.
+fn fingerprint(edits: &[Edit], merged: &Written) -> String {
+    let reached: Vec<Option<&Value>> = (edits.iter())
+        .map(|edit| match edit {
+            Edit::Set { path, .. } | Edit::Drop { path } => reached(path, merged),
+        })
+        .collect();
+    format!("{edits:?} {reached:?}")
+}
+
+/// A command of this module by its name, with `arguments` as its body, made into edits against `written`; none for
+/// another operation, and none where the body is not the command's.
+fn compile_named(
+    name: &str,
+    arguments: &Value,
+    written: &Written,
+    context: &Context,
+) -> Option<Result<Compiled, Error>> {
+    fn read<T: serde::de::DeserializeOwned>(arguments: &Value) -> Option<T> {
+        T::deserialize(arguments).ok()
+    }
+    Some(match name {
+        CreateScreen::NAME => commands::create_screen(written, &read(arguments)?, context),
+        UpdateScreen::NAME => commands::update_screen(written, &read(arguments)?, context),
+        RemoveScreen::NAME => commands::remove_screen(written, &read(arguments)?),
+        AddTile::NAME => commands::add_tile(written, &read(arguments)?, context),
+        UpdateTile::NAME => commands::update_tile(written, &read(arguments)?, context),
+        MoveTile::NAME => commands::move_tile(written, &read(arguments)?, context),
+        RemoveTile::NAME => commands::remove_tile(written, &read(arguments)?),
+        BindTile::NAME => commands::bind_tile(written, &read(arguments)?),
+        UnbindTile::NAME => commands::unbind_tile(written, &read(arguments)?),
+        HideTile::NAME => commands::hide_tile(written, &read(arguments)?),
+        ShowTile::NAME => commands::show_tile(written, &read(arguments)?),
+        SetBehaviour::NAME => {
+            let set: SetBehaviour = read(arguments)?;
+            commands::set_behaviour(&set.behaviour, &set.place(), &set.value)
+        }
+        ClearBehaviour::NAME => {
+            let clear: ClearBehaviour = read(arguments)?;
+            commands::clear_behaviour(written, &clear.behaviour, &clear.place())
+        }
+        _ => return None,
+    })
+}
+
 /// The actions that a key a token binds waits for a person to confirm (ADR 0023, F-MCP-7): switching the profile,
 /// which can lift what a profile restricts, starting or stopping a mode, which lifts or sets a standing restriction,
 /// and sending an HTTP request, which reaches past the node.
@@ -372,20 +484,7 @@ fn named_by(
         {
             named.insert(profile.clone());
         }
-        // What the edit changes, and the whole tile where it changes something of one.
-        let reach = match path.as_slice() {
-            [screens, _, placements, _, ..]
-                if screens == "screens" && placements == "placements" =>
-            {
-                4
-            }
-            _ => path.len(),
-        };
-        let mut at = merged.get(path.first().map_or("", String::as_str));
-        for key in path.iter().take(reach).skip(1) {
-            at = at.and_then(|value| value.get(key));
-        }
-        if let Some(value) = at {
+        if let Some(value) = reached(path, merged) {
             match path.as_slice() {
                 [section, profile] if section == "profiles" => {
                     named.insert(profile.clone());

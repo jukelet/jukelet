@@ -152,8 +152,8 @@ profile, where no station offers it, and a profile the household no longer has, 
 too. So the assistant is told only that something plays while a rule of the household plays for the household's own
 profile, as a rule at a time of day does that names no profile.
 
-Some of it a person confirms first: starting or ending a mode, resetting a limit's count for today, and a press or a
-scene that would start or end a mode. The assistant asks, and nothing is done yet: it is told that a person approves it
+Some of it a person confirms first: starting or ending a mode, resetting a limit's count for today, a press or a
+scene that would start or end a mode, and the changes of the screens named below. The assistant asks, and nothing is done yet: it is told that a person approves it
 in the WebUI, signed in, on the page **To confirm**, within 15 minutes, and it can ask later what became of it with the
 identifier it was given. No PIN or password typed in the conversation confirms anything, and no token, the
 assistant's or another, approves it. [Confirm what an assistant asks](../use/confirm.md) shows the page. These tools
@@ -172,9 +172,11 @@ lines. A change is checked as a whole, as a person's change in the files is, and
 wrong is refused with the place and the reason, and changes nothing. The files keep their comments and the way they were
 written. Each change is one step of the history of the configuration under the token's name, and the assistant can take
 back its own last step, as "undo that". Its token needs `administration` for this; its changes need a node that reads
-its configuration from files. Some changes need a person's confirmation: removing a screen or a tile, which a key
-press does not bring back; a key that switches the profile, starts or stops a mode or sends a request; who sees a
-tile, which is a profile's list of screens; and a behaviour set or cleared for a profile. A change whose words
+its configuration from files. Some changes wait for a person, as above: removing a screen or a tile; a key, bound or
+added, that switches the profile, starts or stops a mode or sends a request; who sees a tile, which is a profile's
+list of screens; and a behaviour set or cleared at a profile's own place. A change approved later is made only while
+it would change what it would have changed when it was asked: if a person changed that tile or screen meanwhile, it
+is not made, and the assistant is told so. A change whose words
 name a profile no station offers is refused before the node is asked; one that changes such a profile, as taking away
 a tile that it hides, is made, and the assistant is told only that its answer is not given. A change whose lines
 name such a profile, or that changes a tile that names one, is answered without its lines, and a tile that names one

@@ -109,6 +109,9 @@ pub struct BehaviourPlace {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// A token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's
+/// section, and waits for a signed-in person to confirm it; nothing is changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SetBehaviour {
@@ -170,6 +173,9 @@ impl Operation for SetBehaviour {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// A token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's
+/// section, and waits for a signed-in person to confirm it; nothing is changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ClearBehaviour {
