@@ -1,4 +1,4 @@
-<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools -->
+<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib page_of_the_tools -->
 
 # MCP tools
 

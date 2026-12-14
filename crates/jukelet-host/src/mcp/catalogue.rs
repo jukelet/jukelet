@@ -749,7 +749,7 @@ mod tests {
     /// the API or to what is offered, write it again and commit it with the change:
     ///
     /// ```sh
-    /// JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
+    /// JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib page_of_the_tools
     /// ```
     #[test]
     fn the_page_of_the_tools_is_what_is_offered() {
@@ -764,7 +764,7 @@ mod tests {
         assert!(
             stored == generated,
             "{} is not what the code generates. If the change is intended, regenerate it with\n  \
-             JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools\nand commit it.",
+             JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib page_of_the_tools\nand commit it.",
             path.display()
         );
     }
@@ -800,7 +800,7 @@ mod tests {
         let every = every_operation();
         let tools = tools();
         let mut page = String::from(
-            "<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet \
+            "<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib \
              page_of_the_tools -->\n\n\
              # MCP tools\n\n\
              What `jukelet mcp` offers an AI assistant; [An AI assistant](../run/assistant.md) says how to connect \
@@ -868,9 +868,9 @@ mod tests {
     /// (`permissions::callable`), for an administrator without private profiles of its own: the fewest scopes that do,
     /// each set with `+` and the sets with `or`, or `any` where each scope alone does.
     fn scopes(tool: &Tool) -> String {
+        use crate::caller::{Caller, Grants, Role};
+        use crate::permissions;
         use jukelet_api::token::Scope;
-        use jukelet_host::caller::{Caller, Grants, Role};
-        use jukelet_host::permissions;
         use std::collections::BTreeSet;
         let words = [
             (Scope::Read, "read"),
