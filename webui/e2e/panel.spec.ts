@@ -25,3 +25,37 @@ test("the panel fits a phone in both languages and themes", async ({ page }) => 
     }
   }
 });
+
+test("the two halves of an XL keep the physical key numbers", async ({page}) => {
+  const keys = Array.from({length:32}, (_,i) => ({
+    tile:"sample", text:"Key "+(i+1), label:"Key "+(i+1), live:"idle", "double-press":false,
+  }));
+  await page.routeWebSocket("**/api/v1/stream", socket => {
+    socket.onMessage(message => {
+      const surface = JSON.parse(String(message)).topics.find((topic:{surface?:string}) => topic.surface).surface;
+      socket.send(JSON.stringify({position:1,event:{event:"surface-changed",surface,screen:{
+        name:"Music",screen:"music",rows:4,columns:8,keys,page:0,pages:1,
+        "long-press-ms":1000,"double-press-ms":250,
+      }}}));
+    });
+  });
+  await page.route("**/tiles/sample", route => route.fulfill({contentType:"image/svg+xml",
+    body:'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><circle cx="48" cy="48" r="30" fill="orange"/></svg>'}));
+  const pressed:number[] = [];
+  await page.route("**/commands/surface.press", route => {
+    pressed.push(route.request().postDataJSON().key);
+    return route.fulfill({json:{}});
+  });
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto("/");
+  const buttons = page.getByRole("group",{name:"Control surface"}).getByRole("button");
+  await expect(buttons).toHaveCount(32);
+  await page.setViewportSize({width:360,height:800});
+  await expect(buttons).toHaveCount(16);
+  await buttons.last().click();
+  await page.getByRole("button",{name:"Right · 5–8"}).click();
+  await buttons.last().click();
+  await expect.poll(() => pressed).toEqual([27,31]);
+  await expect(buttons.first()).toHaveAccessibleName("Key 5");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});

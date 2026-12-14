@@ -37,6 +37,7 @@
   let problem: string | undefined = $state();
   // What a service sent back to `/accounts/finish`, until the page completes the sign-in with it.
   let answer = $state(answerAt(window.location));
+  let preview = $state<Pick<api.Shown, "screen" | "columns">>();
   let view: View = $state(answerAt(window.location) ? "accounts" : viewOf(window.location.hash));
 
   const administrator = $derived(
@@ -51,6 +52,7 @@
     // A session that ended, as when its user was taken away or the password changed, brings the sign-in back; one
     // another tab signed in to is shown as it is.
     api.onSessionChanged((now) => {
+      preview = undefined;
       session = now ?? { caller: "nobody", "setup-needed": session?.["setup-needed"] ?? false };
     });
     api.sessionStatus().then((found) => {
@@ -77,6 +79,7 @@
 
   function signedIn(next: Session): void {
     problem = undefined;
+    preview = undefined;
     session = next;
     if (next.caller === "user" && !next.operations) {
       api.sessionStatus().then(found => { if (session?.user === next.user) session = found; }, say);
@@ -103,7 +106,7 @@
   );
 </script>
 
-<main>
+<main class:wide={view === "jukebox" || view === "screens"}>
   <header>
     <!-- Focusable from the page's code, as where the focus goes when what had it is gone. -->
     <h1 tabindex="-1">Jukelet</h1>
@@ -165,9 +168,9 @@
       {#if view === "tools" && views.some(v => v.view === view)}
         {#key session.user}<Tools operations={session.operations ?? []} />{/key}
       {:else if (view === "screens" || view === "history") && views.some(v => v.view === view)}
-        {#key view}<Studio history={view === "history"} operations={session.operations ?? []} />{/key}
+        {#key view}<Studio {preview} history={view === "history"} operations={session.operations ?? []} />{/key}
       {:else}
-        <Home operations={session.operations ?? []} />
+        <Home onshown={value => preview = value} operations={session.operations ?? []} />
       {/if}
     {/if}
   {/if}
@@ -180,10 +183,13 @@
     padding: 1.5rem 1.25rem;
   }
 
+  main.wide { max-width: 82rem; }
+  header > div { display:flex; gap:.35rem; }
+  header select { padding-inline:.5rem; font-size:.875rem; }
   header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 0.5rem 1rem;
     margin: 0 0 1rem;
@@ -194,6 +200,11 @@
     font-size: 2rem; letter-spacing: -.06em; text-transform: lowercase;
   }
 
+  h1::before {
+    content:""; display:inline-block; width:.82em; height:.82em; margin-right:.25em;
+    border-radius:50%; background:radial-gradient(var(--text) 0 20%,var(--background) 22% 33%,var(--orange) 35%);
+  }
+  h1::after { content:"."; }
   h2 {
     margin: 0 0 0.5rem;
     font-size: 1.25rem;
@@ -202,24 +213,31 @@
   nav {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1.25rem;
+    width:fit-content; max-width:100%; box-sizing:border-box; gap:.2rem; background:var(--line); padding:.25rem; border-radius:1rem;
     margin: 0 0 1rem;
   }
 
   nav a {
     text-decoration: none;
-    padding: .7rem 0; font-weight: 600;
-    border-bottom: 0.15rem solid transparent;
+    padding:.75rem 1rem; font-weight:600; color:var(--text); font-size:.9rem; border-radius:.8rem;
+
   }
 
   nav a[aria-current="page"] {
     color: var(--text);
-    border-color: var(--accent);
+    background:var(--surface); box-shadow:var(--shade);
   }
 
+  @media(max-width: 640px) {
+    main { padding:1rem; }
+    header { gap:.4rem; }
+    h1 { font-size:1.6rem; }
+    nav { width:100%; }
+    nav a { padding:.65rem .6rem; flex:auto; text-align:center; }
+  }
   .who {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 0.75rem;
     margin: 0;
     color: var(--muted);

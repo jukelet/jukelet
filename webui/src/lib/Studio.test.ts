@@ -44,3 +44,24 @@ it("does not offer to replace a withheld label", async () => {
   await fireEvent.click(await screen.findByText("Jazz"));
   expect(screen.queryByLabelText("Button label")).toBeNull();
 });
+
+it("changes the preview width locally and moves a button by its position", async () => {
+  const {edit} = setup();
+  await fireEvent.click(await screen.findByText("Jazz"));
+  await fireEvent.change(screen.getByLabelText("Preview columns"), {target:{value:"8"}});
+  expect(await screen.findByText("Right · 5–8")).toBeTruthy();
+  expect(edit).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole("button",{name:"2"}));
+  await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+  expect(edit.mock.calls[0]?.[0][1]).toEqual({set:{path:["screens","home","placements","first","order"],value:2}});
+});
+
+it("opens the selected device screen at its width even with just one placement", async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{other:{},music:{placements:{radio:{label:"Radio"}}}}},
+    revision:"a",origins:[],withheld:[],
+  });
+  render(Studio,{history:false,operations:["config.change"],preview:{screen:"music",columns:8}});
+  expect(await screen.findByText("Radio")).toBeTruthy();
+  expect(screen.getByText("Right · 5–8")).toBeTruthy();
+});

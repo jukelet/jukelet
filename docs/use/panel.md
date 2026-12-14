@@ -3,13 +3,19 @@
 Use the two menus beside Jukelet to choose your language and appearance. **System** follows your device.
 
 On **Jukebox**, choose a device if you have several. Tap its buttons as you would on the device.
-When music plays, the controls below the buttons apply to that station.
+When music plays, the controls beside the record apply to that station. On a narrow display, an eight-column
+device has two halves. Choose **Left** for columns 1 to 4 or **Right** for columns 5 to 8.
 
 ## Arrange buttons
 
-On a node that keeps configuration files, open **Screens** and choose a screen.
+On a node that keeps configuration files, open **Screens** and choose a screen. From the remote, **Customize**
+opens the current screen if it can be edited. For devices with three, five or eight columns, the editor starts
+at that width. **Preview columns** changes
+only the editor. Auto uses the number of buttons to choose a width. Select 8 for a Stream Deck XL.
+The editor shows the order of your buttons. The device may also show controls such as the current track.
 
-1. Select a button. Tap **Move earlier** or **Move later**, or drag it to its new position.
+1. Select a button. Tap its new position number, use **Move earlier** or **Move later**, or drag it into place.
+   The buttons in between shift by one place.
 2. To rename it, type a label and leave the field.
 3. If search is available, choose a source, enter a title and select a result to add it.
 

@@ -12,6 +12,9 @@
   // dropped if the surface turned to another screen or page meanwhile, as the node drops it for a device.
   import { tileUrl, type Gesture, type Shown } from "./api";
 
+  import Halves from "./Halves.svelte";
+  let right = $state(false);
+
   interface Props {
     shown: Shown;
     onpress: (key: number, gesture: Gesture) => void;
@@ -117,7 +120,9 @@
   }
 </script>
 
-<div class="surface" style:--columns={shown.columns} role="group" aria-label="Control surface">
+<div class="deck-frame">
+{#if shown.columns === 8}<Halves bind:right />{/if}
+<div class="deck surface" class:split={shown.columns === 8} class:right style:--columns={shown.columns} role="group" aria-label="Control surface">
   {#each shown.keys as key, index (index)}
     <button
       type="button"
@@ -137,37 +142,17 @@
     </button>
   {/each}
 </div>
+</div>
 {#if shown.pages > 1}
   <p class="page">Page {shown.page + 1} of {shown.pages}</p>
 {/if}
 
 <style>
-  .surface {
-    display: grid;
-    grid-template-columns: repeat(var(--columns), minmax(0, 7.5rem));
-    gap: 0.75rem;
-    justify-content: center;
-    padding: 1rem;
-    background: #05070b;
-    border-radius: 1rem;
-  }
-
   .key {
-    aspect-ratio: 1;
-    padding: 0;
-    border: 0;
-    border-radius: 0.6rem;
-    overflow: hidden;
-    background: none;
-    cursor: pointer;
-    touch-action: manipulation;
-    -webkit-touch-callout: none;
-    user-select: none;
-  }
-
-  .key:focus-visible {
-    outline: 3px solid var(--accent);
-    outline-offset: 2px;
+    cursor:pointer;
+    touch-action:manipulation;
+    -webkit-touch-callout:none;
+    user-select:none;
   }
 
   .key.waiting img {
