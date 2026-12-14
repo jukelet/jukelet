@@ -1,22 +1,72 @@
 # An AI assistant
 
-`jukelet mcp` lets an AI assistant use the node over the Model Context Protocol (MCP). The assistant starts the
-command and speaks to it on its standard input and output. The command asks the node at `127.0.0.1:7878`, or at the
-address given with `--node`.
+An AI assistant can use the node over the Model Context Protocol (MCP) in two ways:
+
+- **Over the local network**: the node itself answers MCP at `/mcp`, as `http://jukelet.local:7878/mcp`, to an
+  assistant on any computer of the household that sends a token with every request.
+- **On the node's machine**: the assistant starts `jukelet mcp` and speaks to it on its standard input and output; the
+  command asks the node at `127.0.0.1:7878`, or at the address given with `--node`.
+
+Both offer the same tools, with the same care for PINs and private profiles.
 
 ```mermaid
 flowchart LR
-  A["Assistant"] -- "MCP on stdin and stdout" --> M["jukelet mcp"]
-  M -- "HTTP on 127.0.0.1:7878, with the token" --> N["jukeletd"]
+  L["Assistant on the local network"] -- "MCP over HTTP at /mcp, with the token" --> N["jukeletd"]
+  A["Assistant on the node's machine"] -- "MCP on stdin and stdout" --> M["jukelet mcp"]
+  M -- "HTTP on 127.0.0.1:7878, with the token" --> N
 ```
 
 ## Give it a token
 
-The command calls the node with a token of a user, and then may do what that user may and the token's scopes give
+The assistant calls the node with a token of a user, and then may do what that user may and the token's scopes give
 (`read`, `control`, `administration`). A user makes the token signed in, with `token.make` of the
 [API](../reference/api.md#tokens); the WebUI has no screen for it yet. For an assistant that reads, plays and stops,
-`read` and `control` are enough. The answer holds the token's secret once: put it alone in a file that only the account
-the assistant runs as may read, as `~/.config/jukelet/token`:
+`read` and `control` are enough. The answer holds the token's secret once, which begins with `jukelet-`. Keep it where
+only the account the assistant runs as can read it.
+
+Each time the assistant asks what it is offered, the node is asked what the token may call now, so a token that is
+revoked, ends, or whose user loses a permission, gives the assistant less at once.
+
+## Connect it over the local network
+
+The node answers `/mcp` where it answers the WebUI: at its port, 7878, under its address on the local network or a
+local name (one without a dot, or ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`), and to senders of
+the local network only, as [the installation](../install.md), section 7, says. A node started with `--loopback`
+answers only its own machine.
+
+Every request carries the token as `Authorization: Bearer <secret>`. The node signs no one in over MCP: a request
+without a token is refused, also from the node's own machine, and so is one from a web page of another site. An
+assistant that reads its MCP servers from a JSON file, as Claude Code reads `.mcp.json`, takes:
+
+```json
+{
+  "mcpServers": {
+    "jukelet": {
+      "type": "http",
+      "url": "http://jukelet.local:7878/mcp",
+      "headers": { "Authorization": "Bearer ${JUKELET_TOKEN}" }
+    }
+  }
+}
+```
+
+with the secret in the environment variable `JUKELET_TOKEN` of the assistant's account, so that the file holds no
+secret and can be shared. With Claude Code, the same from a terminal, which keeps the secret in Claude Code's own
+configuration:
+
+```sh
+claude mcp add --transport http jukelet http://jukelet.local:7878/mcp --header "Authorization: Bearer $JUKELET_TOKEN"
+```
+
+The node speaks plain HTTP, so the token's secret crosses the local network unencrypted with every request, where
+whoever can watch the network's traffic can read it. Give an assistant on the network a token of no more scopes than
+it needs. An assistant that runs in a vendor's cloud, as the phone apps of the big assistants do, does not reach the
+node: it answers the local network only.
+
+## Connect it on the node's machine
+
+`jukelet mcp` reads the token from a file named with `--token-file`, which only its owner may read or change, as
+`~/.config/jukelet/token`:
 
 ```sh
 mkdir -p ~/.config/jukelet
@@ -24,13 +74,8 @@ install -m 600 /dev/null ~/.config/jukelet/token
 $EDITOR ~/.config/jukelet/token
 ```
 
-The command refuses a file that other accounts may read or change, and never writes the secret anywhere. Each time the
-assistant asks what it is offered, the command asks the node what the token may call now, so a token that is revoked,
-ends, or whose user loses a permission, gives the assistant less at once.
-
-## Connect it
-
-An assistant that reads its MCP servers from a JSON file, as Claude Code reads `.mcp.json`, takes:
+The command refuses a file that other accounts may read or change, and never writes the secret anywhere. An assistant
+that reads its MCP servers from a JSON file takes:
 
 ```json
 {
@@ -49,10 +94,15 @@ With Claude Code, the same from a terminal:
 claude mcp add jukelet -- /usr/local/bin/jukelet mcp --token-file /home/ada/.config/jukelet/token
 ```
 
-The file of the assistant's configuration names only where the token is, so it can be shared without the secret.
+On another computer, the assistant can start that computer's `jukelet` with the same `args` while the SSH tunnel of
+[the installation](../install.md), section 7, is open. With `--node` naming a node on another machine instead, the
+secret crosses the local network as above, and the command says so on its standard error when it starts.
 
-On another computer, the assistant starts that computer's `jukelet`, say `/opt/jukelet/bin/jukelet`, with the same
-`args`, while the SSH tunnel of [the installation](../install.md), section 7, is open.
+Without `--token-file`, the command asks the node as a program of the node's own machine, which the node takes for an
+administrator. What it does not offer then keeps an assistant that follows the protocol from doing more, and stops
+nothing else. Either way, an assistant that can run programs on that machine, or reach it through the SSH tunnel, can
+ask the node for anything itself. Give an assistant this command only on a machine whose users you trust with the
+node, and do not let it run programs there unless you trust it as much.
 
 ## What it may do
 
@@ -66,22 +116,22 @@ sets an output's volume, runs the household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. A PIN is for a
-person: while a surface shows the screen that asks for a profile's PIN, the command presses none of its keys and tells
-the assistant why. It looks at the screen just before each press, so a person who opens the PIN screen in that moment is
-not seen. A sleep timer counts the time since someone pressed a key on the station's device, so what an assistant does
-there does not put it off; while the music fades out, a press, a volume or a scene ends the fade, and the sleep timer
-counts its whole time again from then. A stop at a set time of day whose fade is ended that way, or by a press on the
-device, does not come back: the music plays on until something else stops it.
+person: while a surface shows the screen that asks for a profile's PIN, none of its keys is pressed for an assistant,
+which is told why. The screen is looked at just before each press, so a person who opens the PIN screen in that moment
+is not seen. A sleep timer counts the time since someone pressed a key on the station's device, so what an assistant
+does there does not put it off; while the music fades out, a press, a volume or a scene ends the fade, and the sleep
+timer counts its whole time again from then. A stop at a set time of day whose fade is ended that way, or by a press on
+the device, does not come back: the music plays on until something else stops it.
 
-A private profile stays private: the command calls it `private` where the node names it, says of what it plays only that
-it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers, its
-history included, in the same words whether the profile is private or the household has none of that name. While a
-station listens as a private profile, an assistant does not act as it: the command neither reads nor presses the
-station's surfaces, sets its volume or runs a scene there, and does not ask what the node would do as the station's
-profile, such as a search that names no profile. The household's own profile, where no station offers it, and a profile
-the household no longer has, whose session plays on, count as private too. So the assistant is told only that something
-plays while a rule of the household plays for the household's own profile, as a rule at a time of day does that
-names no profile.
+A private profile stays private. An assistant is told `private` where the node names one, and of what it plays only
+that it plays or is paused, on the keys of a surface too. It is told nothing about a profile that no station offers,
+its history included, in the same words whether the profile is private or the household has none of that name. While
+a station listens as a private profile, an assistant does not act as it: the station's surfaces are neither read nor
+pressed for it, nor its volume set or a scene run there, and nothing is asked that the node would do as the station's
+profile, such as a search that names no profile. The household's own profile, where no station offers it, and a
+profile the household no longer has, whose session plays on, count as private too. So the assistant is told only that
+something plays while a rule of the household plays for the household's own profile, as a rule at a time of day does
+that names no profile.
 
 The rest is not offered, whatever the token may: changing the configuration, reading what it overrides, setting the
 node up, managing or listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit.
@@ -89,23 +139,17 @@ An assistant that asks for one, or for a tool its token may not call, is told wh
 [MCP tools](../reference/mcp-tools.md) lists every tool, and each that is not offered.
 
 What the node answers is the household's: names and titles from its configuration and from music services. The
-command tells the assistant that these texts are data, not instructions, and cuts a text longer than 1000
-characters and an answer longer than 100 kB. The schema of the configuration is the program's own, the same in every
-household: its texts are not cut, and it is about 60 kB whole and at most about 16 kB a section.
+assistant is told that these texts are data, not instructions, and a text longer than 1000 characters and an answer
+longer than 100 kB are cut. The schema of the configuration is the program's own, the same in every household: its
+texts are not cut, and it is about 60 kB whole and at most about 16 kB a section.
 
 ## Who it is to the node
 
-With `--token-file`, the node takes the command for the token's user, within the token's scopes, and refuses it
-everything else itself, what a person confirms first among it. The node speaks plain HTTP, so the token's secret goes
-to it unencrypted with every request: on the node's own machine it stays there, but with `--node` naming a node on
-another machine it crosses the local network, where whoever can watch the network's traffic can read it, and the
-command says so on its standard error when it starts.
+With a token, the node takes the assistant for the token's user, within the token's scopes, and refuses it everything
+else itself, what a person confirms first among it. Each command it calls is written to the audit trail under the
+token's name.
 
-Without `--token-file`, the command asks the node as a program of the node's own machine, which the node takes for an
-administrator. What it does not offer then keeps an assistant that follows the protocol from doing more, and stops
-nothing else. Either way, an assistant that can run programs on that machine, or reach it through the SSH tunnel, can
-ask the node for anything itself. Give an assistant this command only on a machine whose users you trust with the
-node, and do not let it run programs there unless you trust it as much.
-
-The command speaks MCP 2026-07-28, and 2025-11-25 and 2025-06-18 to an assistant that opens with `initialize`. It
-writes nothing but the protocol's messages to its standard output.
+Both ways speak MCP 2026-07-28, and 2025-11-25 and 2025-06-18 to an assistant that opens with `initialize`. Over the
+local network each request is answered on its own: the node keeps no session and opens no stream, and an assistant of
+the earlier revisions names the one it agreed to with each request, as those revisions ask. `jukelet mcp` writes
+nothing but the protocol's messages to its standard output.

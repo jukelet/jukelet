@@ -5,6 +5,9 @@ The node's WebUI, the `jukelet` command and other programs speak to the node thr
 `/api/v1/stream`. The published documents describe every operation: `schemas/openapi.json` (OpenAPI 3.1) and
 `schemas/asyncapi.json` (AsyncAPI 3.0), in the repository.
 
+An AI assistant reaches the same operations as tools of MCP at `POST /mcp`, behind the same checks, and only with a
+token: [An AI assistant](../run/assistant.md) says how.
+
 ## Who may call
 
 ```mermaid
