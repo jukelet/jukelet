@@ -1717,3 +1717,70 @@ fn a_removal_of_a_tile_a_private_profile_hides_is_undone() {
     node.config_undo(&token, &Undo { session: None }).unwrap();
     assert_eq!(home(&folder), written);
 }
+
+/// An address with a name and a password in it is shown as `config.get` shows it, without them: by `screen.get`, and in
+/// the patch of a change, which is withheld where a line of it holds one, a dry run's too.
+#[test]
+fn a_password_in_an_address_is_not_shown() {
+    let written = WRITTEN.replace(
+        "      zebra:",
+        "      radio: { order: 15, item: { source: streaming, path: \"https://user:pw@radio.example/live\" }, label: Radio }\n      zebra:",
+    );
+    assert_ne!(written, WRITTEN);
+    let folder = folder("password-in-address");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let local = Caller::local();
+
+    let shown = node
+        .screen_get(
+            &local,
+            &GetScreen {
+                screen: key("music"),
+            },
+        )
+        .unwrap();
+    let shown = serde_json::to_string(&shown).unwrap();
+    assert!(
+        shown.contains("radio.example") && !shown.contains("pw"),
+        "{shown}"
+    );
+
+    let removed = node
+        .tile_remove(
+            &local,
+            &RemoveTile {
+                screen: key("music"),
+                tile: key("radio"),
+                dry_run: true,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    let told = serde_json::to_string(&removed).unwrap();
+    assert!(!told.contains("pw") && removed.patch_withheld, "{told}");
+    // A change that does not touch the line shows its patch.
+    let relabelled = node
+        .tile_update(
+            &local,
+            &UpdateTile {
+                screen: key("music"),
+                tile: key("tune"),
+                content: None,
+                label: Some("Tunes".into()),
+                icon: None,
+                unset: Vec::new(),
+                dry_run: true,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    assert!(relabelled.patch.contains("Tunes"), "{relabelled:?}");
+}

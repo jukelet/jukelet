@@ -2732,7 +2732,7 @@ export interface components {
             /**
              * Format: uint32
              * @description How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told
-             *     of or a tile that names one. The change is made all the same.
+             *     of or a tile that names one, or set what can grant access. The change is made all the same.
              */
             "edits-withheld"?: number;
             /**
@@ -2749,8 +2749,9 @@ export interface components {
              */
             patch: string;
             /**
-             * @description Whether the patch is withheld: its lines name a profile the caller may not be told of. The change is made all
-             *     the same, and `config.undo` takes it back.
+             * @description Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant
+             *     access, as an address with a password, which `config.get` leaves out. The change is made all the same, and
+             *     `config.undo` takes it back.
              */
             "patch-withheld"?: boolean;
             /** @description The household's profiles that the patch's lines name, of those the caller may be told of. */

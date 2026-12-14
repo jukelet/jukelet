@@ -2250,7 +2250,7 @@
             "type": "array"
           },
           "edits-withheld": {
-            "description": "How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told\nof or a tile that names one. The change is made all the same.",
+            "description": "How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told\nof or a tile that names one, or set what can grant access. The change is made all the same.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -2268,7 +2268,7 @@
             "type": "string"
           },
           "patch-withheld": {
-            "description": "Whether the patch is withheld: its lines name a profile the caller may not be told of. The change is made all\nthe same, and `config.undo` takes it back.",
+            "description": "Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant\naccess, as an address with a password, which `config.get` leaves out. The change is made all the same, and\n`config.undo` takes it back.",
             "type": "boolean"
           },
           "profiles": {

@@ -203,9 +203,17 @@ impl Node {
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
+            // A line that holds what can grant access, as an address with a password, withholds the patch: a line of
+            // a document is not scrubbed in place, as what it says around the address is the household's.
+            let (patch, patch_withheld) = match grants_access_in(&patch) {
+                true => (String::new(), true),
+                false => (patch, patch_withheld),
+            };
             let (withheld, shown): (Vec<&Edit>, Vec<&Edit>) = (edits.iter()).partition(|edit| {
                 names_hidden(edit, &hidden)
                     || tiles_of(edit).iter().any(|tile| private.contains(tile))
+                    || matches!(edit, Edit::Set { path, value }
+                        if crate::config::withheld::grants_access(path, value))
             });
             Edited {
                 key: key.clone(),
@@ -289,7 +297,10 @@ impl Node {
         crate::permissions::check::<GetScreen>(caller, None)?;
         let written = self.written()?;
         let (_, hidden) = self.profiles_for(caller, &written.merged);
-        commands::screen_details(&written.merged, &query.screen.to_string(), &|profile| {
+        // What can grant access, as a password in an address, is shown as `config.get` shows it: left out.
+        let mut shown = written.merged.clone();
+        crate::config::withheld::withhold(&mut shown, &BTreeSet::new(), &mut Vec::new());
+        commands::screen_details(&shown, &query.screen.to_string(), &|profile| {
             hidden.contains(profile)
         })
     }
@@ -739,6 +750,16 @@ fn shown_patch(
         .into_iter()
         .filter(|profile| profiles.contains(profile));
     (patch, false, named.collect())
+}
+
+/// Whether a line the patch adds or takes away holds what `config.get` leaves out of an address
+/// ([`jukelet_plugin_api::log::text`]): the name and password before its host, its query, a segment that looks like a
+/// token.
+fn grants_access_in(patch: &str) -> bool {
+    (patch.lines())
+        .filter(|line| !line.starts_with("+++") && !line.starts_with("---"))
+        .filter_map(|line| line.strip_prefix('+').or_else(|| line.strip_prefix('-')))
+        .any(|line| jukelet_plugin_api::log::text(line) != line)
 }
 
 /// Whether a refusal is one a person's confirmation lifts.
