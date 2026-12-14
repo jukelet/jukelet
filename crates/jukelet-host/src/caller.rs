@@ -278,6 +278,9 @@ pub struct Caller {
     token_limit: Option<Grants>,
     /// The signed-in user who confirmed the one call this caller makes with its token (F-MCP-7), if one did.
     confirmed_by: Option<String>,
+    /// What the press this caller makes, once confirmed, reached when it was kept for the person, as the core gives it
+    /// ([`jukelet_core::Core::press_target`]): a confirmed press is made only while its key reaches the same.
+    confirmed_press: Option<String>,
 }
 
 impl Caller {
@@ -297,6 +300,7 @@ impl Caller {
             token: None,
             token_limit: None,
             confirmed_by: None,
+            confirmed_press: None,
         }
     }
 
@@ -314,6 +318,7 @@ impl Caller {
             token: None,
             token_limit: None,
             confirmed_by: None,
+            confirmed_press: None,
         }
     }
 
@@ -337,6 +342,7 @@ impl Caller {
             token: None,
             token_limit: None,
             confirmed_by: None,
+            confirmed_press: None,
         }
     }
 
@@ -370,6 +376,7 @@ impl Caller {
             token: None,
             token_limit: None,
             confirmed_by: None,
+            confirmed_press: None,
         })
     }
 
@@ -428,6 +435,18 @@ impl Caller {
         }
         narrower.confirmed_by = person.user.clone();
         Ok(narrower)
+    }
+
+    /// The caller, with what the press it makes reached when the call was kept for the person who confirmed it.
+    pub fn confirming_press(mut self, target: Option<String>) -> Self {
+        self.confirmed_press = target;
+        self
+    }
+
+    /// What the press this caller makes reached when it was kept for the person who confirmed it, if it was one that
+    /// was kept and what it reached was known.
+    pub fn confirmed_press(&self) -> Option<&str> {
+        self.confirmed_press.as_deref()
     }
 
     /// The most the token this caller calls with gives by its scopes and profiles, if it calls with one.

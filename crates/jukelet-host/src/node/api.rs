@@ -128,6 +128,22 @@ fn acting(caller: &Caller) -> jukelet_core::User {
 }
 
 impl Node {
+    /// What `press` would reach now, as the core gives it ([`jukelet_core::Core::press_target`]): kept with a press
+    /// that waits for a person, which is made later only while it reaches the same. None for a surface or a key the
+    /// node does not have.
+    pub fn press_target(&self, press: &Press) -> Option<String> {
+        let (surface, keys) = self.surface(&press.surface).ok()?;
+        if press.key >= u32::from(keys.rows) * u32::from(keys.columns) {
+            return None;
+        }
+        let gesture = match press.gesture {
+            Gesture::Press => jukelet_core::Gesture::Press,
+            Gesture::LongPress => jukelet_core::Gesture::LongPress,
+            Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
+        };
+        self.core.press_target(surface, press.key as usize, gesture)
+    }
+
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
     /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
     /// once: a client says which gesture it means, so no key waits for a second press.
@@ -158,6 +174,24 @@ impl Node {
             Gesture::LongPress => jukelet_core::Gesture::LongPress,
             Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
         };
+        // A token's press that a person confirmed skips the checks below, which would only have it wait for the
+        // person again: it is made only while the key reaches what it reached when it was kept for the person, so that
+        // the person confirmed what it does. A key that shows something else by now, after a turn of the page or a
+        // change of the configuration, is not pressed.
+        if caller.confirmed() {
+            let now = self.core.press_target(surface, press.key as usize, gesture);
+            if now.is_none() || now.as_deref() != caller.confirmed_press() {
+                return Err(Error {
+                    kind: ErrorKind::Conflict,
+                    message: format!(
+                        "the key {} of the surface '{}' no longer shows what it showed when the press was kept for a \
+                         person, so it was not pressed",
+                        press.key, press.surface
+                    ),
+                    reason: Some("press-changed".into()),
+                });
+            }
+        }
         // Nor does a token's press start or stop a mode, or make active a profile it may not act as, by its key or by
         // the rules a press on it sets off: refused before any of it runs.
         let reach = self
