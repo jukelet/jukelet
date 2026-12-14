@@ -3764,8 +3764,14 @@ impl Node {
         let stations: Vec<ConfigKey> = (self.config.stations.iter())
             .map(|station| station.key.clone())
             .collect();
-        // A station that left is forgotten, so that one that comes back is told again.
+        // A station that left is forgotten, so that one that comes back is told again. With it, which profiles the
+        // household offers may have changed, though no other station's did: each is told again, so that whoever names a
+        // session's owner only where a station offers that profile, as an assistant is told, reads again.
+        let before = self.published_profiles.len();
         (self.published_profiles).retain(|station, _| stations.contains(station));
+        if self.published_profiles.len() != before {
+            self.published_profiles.clear();
+        }
         (self.published_modes).retain(|station, _| stations.contains(station));
         for station in stations {
             let profiles = self.profiles(&station);
