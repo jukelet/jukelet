@@ -488,3 +488,80 @@ fn a_private_profile_s_rule_that_switched_away_does_not_play_for_it() {
         serde_json::json!("owner-not-active")
     );
 }
+
+/// A morning automation after Dad's evening: Dad's radio was paused and the output let go of it, and the station is back
+/// on the family. Nothing plays, so an integration is shown the station and runs a scene, plays an item and presses a
+/// key there as before; only a going on, which would bring Dad's session back, is refused it, and what the output let
+/// go of is not named to it.
+#[test]
+fn a_private_session_the_output_let_go_of_hides_only_its_going_on_from_an_integration() {
+    let document = document(true)
+        + r#"scenes:
+  morning:
+    steps:
+      - { do: volume.set, with: { percent: 20 } }
+"#;
+    let mut home = household(&document);
+    let switch = |home: &mut Household, profile: &str| {
+        let switch = SwitchProfile {
+            station: key("demo"),
+            profile: key(profile),
+        };
+        home.node.switch_profile(&Caller::local(), &switch).unwrap();
+    };
+    switch(&mut home, "dad");
+    home.press(0, 1);
+    home.tick();
+    home.tick();
+    let output = || jukelet_api::playback::Pause {
+        output: key("browser/tab"),
+    };
+    home.node
+        .pause_playback(&Caller::local(), &output())
+        .unwrap();
+    home.tick();
+    home.output.borrow_mut().finish("tab").unwrap();
+    home.node.pump();
+    switch(&mut home, "family");
+    let query = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let playing = home.node.now_playing(&Caller::local(), &query).unwrap();
+    assert_eq!(
+        (playing.now, playing.left_owner),
+        (None, Some(key("dad"))),
+        "the output let go of Dad's radio"
+    );
+    let mut ask = |kind: Kind, name: &str, input: &str| {
+        home.node
+            .operate_for_integration(&key("bridge"), kind, name, input)
+            .map_err(reason)
+    };
+    let on_output = r#"{"output":"browser/tab"}"#;
+    let not_shown = Err((ErrorKind::Permission, "not-shown".into()));
+    assert_eq!(ask(Kind::Command, "playback.resume", on_output), not_shown);
+    let playing = ask(Kind::Query, "playback.now-playing", on_output).unwrap();
+    assert_eq!(playing.get("left-owner"), None, "{playing}");
+    assert!(ask(Kind::Query, "station.profile", r#"{"station":"demo"}"#).is_ok());
+    assert_eq!(
+        ask(
+            Kind::Command,
+            "scene.run",
+            r#"{"station":"demo","scene":"morning"}"#
+        ),
+        Ok(serde_json::Value::Null)
+    );
+    assert_eq!(
+        ask(
+            Kind::Command,
+            "surface.press",
+            r#"{"surface":"deck","key":0}"#
+        ),
+        Ok(serde_json::Value::Null)
+    );
+    let play = format!(r#"{{"output":"browser/tab","item":"{}"}}"#, item("trojka"));
+    assert_eq!(
+        ask(Kind::Command, "playback.play", &play),
+        Ok(serde_json::Value::Null)
+    );
+}
