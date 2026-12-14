@@ -51,8 +51,9 @@ pub(super) struct Browse {
     /// When it was begun and last used, as the node's running time.
     began: Duration,
     used: Duration,
-    /// Since when the page asked for has waited for the trees, as the node's running time: the wait for a tree counts
-    /// from there, not from when the listing began.
+    /// Since when the listing has waited for the trees without any of them listing more, as the node's running time:
+    /// a tree is given up after [`LISTING_WAIT`] of that, not of the listing, so that a listing that goes on as its
+    /// sources' requests allow is never given up.
     waiting: Option<Duration>,
 }
 
@@ -232,6 +233,9 @@ impl Node {
         loop {
             let grew;
             (grew, waiting) = self.list_pages(&mut browse.pending);
+            if grew {
+                browse.waiting = None;
+            }
             shown = self.shown(&station, &profile, &node, &routes, &browse.pending);
             let complete = !browse.pending.progress.iter().any(Progress::more);
             if complete || waiting || !grew || shown.1 >= wanted {

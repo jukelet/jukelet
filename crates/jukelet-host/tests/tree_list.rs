@@ -799,3 +799,31 @@ fn a_page_holds_what_the_tree_listed_while_it_answers() {
         "many/42"
     );
 }
+
+/// A listing that goes on as the source's requests allow is not given up after ten seconds: a client that asks
+/// seldom gets a page that needs more requests than ten seconds give, `pending` until then.
+#[test]
+fn a_listing_that_goes_on_is_not_given_up() {
+    let document = HOUSEHOLD.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1 }\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(|| catalogue_with_many(300)));
+    // Its child nodes and three pages of entries: four requests, one for each time the client asks.
+    let page = ListTree {
+        cursor: Some("200".into()),
+        limit: Some(40),
+        ..list("catalogue", Some("many"))
+    };
+    for _ in 0..3 {
+        let answer = node.list_tree(&Caller::local(), &page).unwrap();
+        assert_eq!((answer.state, answer.items.len()), (TreeState::Pending, 0));
+        node.advance(Duration::from_secs(11));
+    }
+    let answer = listed(&mut node, &page);
+    assert_eq!(
+        (answer.items[0].path.as_str(), answer.next.as_deref()),
+        ("many/201", Some("240"))
+    );
+}
