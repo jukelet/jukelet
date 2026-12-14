@@ -118,6 +118,12 @@ pub const RULES: &[(&str, Rule)] = &[
         "account.notices",
         Rule::NamesNone("accounts of sources, by the configuration's keys"),
     ),
+    (
+        "confirmation.list",
+        Rule::NamesNone(
+            "the calls of the assistant's own token, with the fields it sent, which name only what it may name",
+        ),
+    ),
     ("behaviour.explain", Rule::AboutActive),
     (
         "config.schema",
@@ -166,6 +172,9 @@ pub const RULES: &[(&str, Rule)] = &[
     ("playback.resume", Rule::OnPlayback),
     ("playback.next", Rule::OnPlayback),
     ("playback.previous", Rule::OnPlayback),
+    ("station.start-mode", Rule::OnStation),
+    ("station.stop-mode", Rule::OnStation),
+    ("counters.reset", Rule::AboutProfile),
 ];
 
 /// Which profiles the stations offer, and which of the profiles active on a station none offers.

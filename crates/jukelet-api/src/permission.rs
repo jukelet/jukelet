@@ -10,9 +10,9 @@
 //! the node's own machine that asks without signing in may do everything, as whoever has the machine has the
 //! configuration and the identity data too.
 //!
-//! A call made with a token ([`crate::token`]) has no more than its user's grants and its scopes give, and is refused
-//! for the operations that a person confirms first (ADR 0023): every operation says which it is
-//! ([`crate::Operation::BY_TOKEN`]), as it says its permission.
+//! A call made with a token ([`crate::token`]) has no more than its user's grants and its scopes give, and waits for a
+//! person's confirmation for the operations that a person confirms first (ADR 0023, [`crate::confirmation`]): every
+//! operation says which it is ([`crate::Operation::BY_TOKEN`]), as it says its permission.
 //!
 //! [`Anyone`]: Permission::Anyone
 //! [`Setup`]: Permission::Setup
@@ -28,9 +28,13 @@ pub enum ByToken {
     /// which changes the rules that bind a station, makes a plugin's instance anew, or clears a replaced state
     /// database; or it reads the history of the configuration, which holds what a person wrote in every section,
     /// takes back a step of it whoever made it, brings the documents back to before a step, or deletes that history.
-    /// Until the node can ask for a confirmation, a call made with a token is refused (`confirmation-needed`), and the
-    /// user makes it signed in.
+    /// A call made with a token is not made: the node keeps it and answers `confirmation-pending`, and a signed-in
+    /// person approves or denies it ([`crate::confirmation`]).
     Confirmed,
+    /// A token never calls it, and nothing waits for a person: its user makes it signed in. It approves or denies what
+    /// waits for a person, which no token may do for itself; or its arguments hold a password, which would be shown
+    /// to whoever confirms; or a person signs in at a service in a browser, which no program does for them.
+    Never,
 }
 
 /// What a caller needs to call an operation.

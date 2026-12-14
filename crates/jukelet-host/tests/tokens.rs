@@ -1256,7 +1256,7 @@ screens:
 }
 
 #[test]
-fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
+fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first_or_makes_alone() {
     let every = [Scope::Read, Scope::Control, Scope::Administration];
     let token = with_token(Role::Administrator, None, &[], &[], &every, None).unwrap();
     let signed_in = Caller::user(
@@ -1271,17 +1271,21 @@ fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
         jukelet_api::document::by_token().into_iter().collect();
     for (name, _, permission) in jukelet_api::document::permissions() {
         let with_token = permissions::permit(&token, name, permission, Some(false));
-        let privileged = by_token[name] == jukelet_api::ByToken::Confirmed;
-        match privileged {
-            true => {
+        let refused = match by_token[name] {
+            jukelet_api::ByToken::Allowed => None,
+            jukelet_api::ByToken::Confirmed => Some("confirmation-needed"),
+            jukelet_api::ByToken::Never => Some("person-needed"),
+        };
+        match refused {
+            Some(reason) => {
                 let error = with_token.unwrap_err();
                 assert_eq!(
                     (error.kind, error.reason.as_deref()),
-                    (ErrorKind::Permission, Some("confirmation-needed")),
+                    (ErrorKind::Permission, Some(reason)),
                     "{name}"
                 );
             }
-            false => assert!(with_token.is_ok(), "{name}: {with_token:?}"),
+            None => assert!(with_token.is_ok(), "{name}: {with_token:?}"),
         }
         // Signed in, the administrator calls each of them.
         assert!(
@@ -1498,6 +1502,7 @@ fn a_token_ends_when_it_expires_and_when_its_user_is_taken_away() {
         scopes: &[Scope::Read],
         profiles: None,
         expires,
+        within: None,
     };
     let (_, secret) = users
         .make_token_traced(
@@ -1537,6 +1542,7 @@ fn a_token_that_ended_by_an_uncertain_time_is_refused_and_kept_until_a_trusted_o
         scopes: &[Scope::Read],
         profiles: None,
         expires,
+        within: None,
     };
     let make = |name, expires, at| {
         users.make_token_traced("ada", &wanted(name, expires), at, &mut || Ok(()))
@@ -1845,20 +1851,22 @@ fn a_program_calls_with_its_token_as_its_user_and_each_command_is_traced() {
         "{}",
         String::from_utf8_lossy(&stopped.body)
     );
-    // What a person confirms first is refused, and so is a token that is none.
+    // What only a person makes is refused, what a person confirms first waits for that person, and a token that is
+    // none is refused.
     let create = json!({ "name": "dan", "role": "guest", "password": "made-up password" });
     assert_eq!(
         status_and_reason(&command(at, &token, "user.create", create)),
-        (403, json!("confirmation-needed"))
+        (403, json!("person-needed"))
+    );
+    let more = command(
+        at,
+        &token,
+        "token.make",
+        json!({ "name": "more", "scopes": ["read"] }),
     );
     assert_eq!(
-        status_and_reason(&command(
-            at,
-            &token,
-            "token.make",
-            json!({ "name": "more", "scopes": ["read"] })
-        )),
-        (403, json!("confirmation-needed"))
+        (more.status, more.json()["kind"].clone()),
+        (202, json!("confirmation-pending"))
     );
     let unknown =
         bearer("jukelet-0000000000000000000000000000000000000000000000000000000000000000");
@@ -1963,14 +1971,20 @@ fn a_token_is_told_the_operations_it_may_call() {
         assert!(!read.contains(operation), "{operation}: {read:?}");
     }
     let control = operations("ada", json!(["control"]));
-    for operation in ["surface.press", "playback.stop", "scene.run"] {
+    // What a person confirms first is among them: its call waits for that person.
+    for operation in [
+        "surface.press",
+        "playback.stop",
+        "scene.run",
+        "station.start-mode",
+        "confirmation.list",
+    ] {
         assert!(control.contains(operation), "{operation}: {control:?}");
     }
     // Without `read`, and without private profiles of its user's own, the token may view and act as no profile, so
     // what names one is refused it for every profile, and is not among what it may call.
     for operation in [
         "rules.log",
-        "station.start-mode",
         "history.list",
         "rules.explain",
         "favourite.set",
@@ -1988,13 +2002,18 @@ fn a_token_is_told_the_operations_it_may_call() {
     }
     let administration = operations("ada", json!(["administration"]));
     assert!(administration.contains("config.change") && administration.contains("user.list"));
-    for confirmed in [
+    // A command that a person confirms first is among them, as its call waits for that person; what a token never
+    // makes, and a query that a person confirms first, are not.
+    for confirmed in ["token.make", "counters.reset", "user.remove"] {
+        assert!(administration.contains(confirmed), "{confirmed}");
+    }
+    for never in [
         "user.create",
-        "token.make",
-        "counters.reset",
-        "station.start-mode",
+        "user.set-password",
+        "config.history",
+        "confirmation.approve",
     ] {
-        assert!(!administration.contains(confirmed), "{confirmed}");
+        assert!(!administration.contains(never), "{never}");
     }
     // A guest's token gives no more than the guest may.
     let guest = operations("bob", json!(["read", "control", "administration"]));

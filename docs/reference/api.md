@@ -135,15 +135,46 @@ not act as, though the station listens as another now, and so is a going on wher
 profile's session while it held it paused, which plays it again for that profile (`left-owner` of
 `playback.now-playing`). What someone else plays on the output has no owner.
 
-A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
-confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
-`counters.reset`, `history.delete`, `station.start-mode`, `station.stop-mode`, `plugin.restart`,
+A person confirms first what a token asks of these: `token.make`, `token.revoke`, `user.remove`, `user.set-role`,
+`account.sign-out`, `counters.reset`, `history.delete`, `station.start-mode`, `station.stop-mode`, `plugin.restart`,
 `node.clear-state-replaced`, `config.history`, `config.revert`, `config.restore`, `config.history-delete`, and an edit
 of the configuration other than of its `screens`, `templates`, `series`, `collections`, `trees`, `items`, `behaviours`
 and `cards`: rules, limits, modes, scenes and profiles can lift a restriction that binds a listener, and the rest is the
-node's. So is a change after which a key sends one of the household's HTTP requests that no key sent before, by itself,
-by a step of its list or by a scene: a person writes the requests and puts on a key those a press may send. The user
-makes these signed in.
+node's. So does a press or a scene of a token that would start or end a mode, and a change after which a key sends one
+of the household's HTTP requests that no key sent before, by itself, by a step of its list or by a scene: a person
+writes the requests and puts on a key those a press may send. A token's command of these is not made: it is kept, and
+answered `202` with the kind `confirmation-pending`, a message that says a person confirms it in the WebUI, and the
+confirmation's identifier as its `reason` (see [Confirmations](#confirmations)). A query of these, as
+`config.history`, is refused (`confirmation-needed`), as nothing is kept for one. A token never makes `user.create`,
+`user.set-password` and `account.sign-in.*`, which carry a password or sign in at a service, nor answers a
+confirmation (`person-needed`): the user makes these signed in.
+
+A token asks for another token only with the scope `administration`, else it is refused at once
+(`administration-needed`) and nothing waits; and the token it asks for gives no more than it does itself, no other scope
+and no profile it does not have, else the approved call fails (`token-gives-more`).
+
+### Confirmations
+
+The node keeps a token's command that a person confirms first, with the arguments it was sent, for 15 minutes; a
+signed-in person approves it in the WebUI, or denies it, and only then is it made, once, exactly as it was asked.
+Nothing that waits is made otherwise, and nothing is kept across a restart of the node.
+
+- `confirmation.list` gives the confirmations the caller may see, the oldest first, or the one it names with `id`: a
+  token those of its own calls, a signed-in user those of its own tokens, and one that may administer the node every
+  one. Each says what was asked (`operation`, `arguments`), by which user and token, when it was asked and when it
+  expires, and its `state`: `pending`, `approved` while it is made, `done`, `failed` with the `error` the node answered,
+  `denied` or `expired`, with who decided and when. The answer of a call that was made, as a new token's secret, is
+  given in `result` to the token that asked alone.
+- `confirmation.approve` and `confirmation.deny` answer a pending one by its `id`. Only a signed-in person answers one
+  (`person-needed`): never a token, not one of the same user, nor a program of the node's machine that did not sign in.
+  The person sees it (`no-such-confirmation` otherwise) and may call the operation itself, else the confirmation is
+  refused as the operation would be and waits on. An approved call is made as the token now, within what the person
+  may do, and fails as the token would where the token was revoked or its user may no longer make it.
+- One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
+  most (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an answered one for an hour.
+
+The audit trail has each confirmation asked, approved, denied and expired, with the operation but without its
+arguments.
 
 `token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends one
 at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
@@ -175,7 +206,13 @@ again, and is sent what it may see now.
 | 403 | `foreign-origin` | The `Host` is not the node's, or `Origin` is another site. |
 | 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
 | 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
-| 403 | `confirmation-needed` | A call with a token of what a person confirms first. |
+| 202 | `confirmation-pending` | A token's command that a person confirms first: kept, not made; `reason` is its identifier. |
+| 403 | `confirmation-needed` | A token's query of what a person confirms first, or one that cannot be kept. |
+| 403 | `person-needed` | A token's call of what only a signed-in person makes, as answering a confirmation. |
+| 400 | `no-such-confirmation` | No confirmation of this identifier that the caller may see. |
+| 409 | `not-pending` | The confirmation was answered already, or expired. |
+| 409 | `too-many-pending` | The token has 8 calls that wait for a person, or the node 64. |
+| 400 | `too-large-to-keep` | A token's command that a person confirms first, with a body longer than 64 KiB. |
 | 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile, or the owner of the session a call of playback acts on. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
 
@@ -236,6 +273,9 @@ of its own.
 | `config.revert` | administer |
 | `config.schema` | signed-in |
 | `config.undo` | edit-configuration |
+| `confirmation.approve` | signed-in |
+| `confirmation.deny` | signed-in |
+| `confirmation.list` | signed-in |
 | `counters.reset` | edit-rules |
 | `favourite.set` | control-profile |
 | `history.delete` | edit-rules |

@@ -13,7 +13,10 @@
 //! the operations that say so ([`jukelet_api::ByToken::Confirmed`]) and an edit of the configuration outside what the
 //! surfaces show and what their keys do (`permission`, `confirmation-needed`): rules, limits, modes and scenes can lift
 //! a standing restriction, profiles carry their own (a volume, a PIN, whether they are private), and the rest is the
-//! node's. The node cannot ask for a confirmation yet, so such a call is made signed in.
+//! node's. The server keeps such a command and answers that it waits for a person (`crate::server`'s confirmations);
+//! once a signed-in person approves it, it is made by a caller that says so ([`Caller::confirmed`]), which these checks
+//! let through. What no token makes ([`jukelet_api::ByToken::Never`]) is refused to a token whoever confirms
+//! (`person-needed`).
 
 use crate::caller::{Access, Caller, ProfileScope};
 use jukelet_api::config::Edit;
@@ -40,10 +43,10 @@ pub fn of(name: &str) -> Option<(Kind, Permission)> {
 static BY_TOKEN: LazyLock<BTreeMap<&'static str, ByToken>> =
     LazyLock::new(|| jukelet_api::document::by_token().into_iter().collect());
 
-/// Whether a call made with a token may call the operation `name`: only one that says so. A name the API does not have
-/// says nothing, and is not called with a token either.
-fn allowed_by_token(name: &str) -> bool {
-    BY_TOKEN.get(name) == Some(&ByToken::Allowed)
+/// What a call made with a token may do with the operation `name`. A name the API does not have says nothing, and is
+/// not called with a token at all.
+pub fn by_token(name: &str) -> ByToken {
+    BY_TOKEN.get(name).copied().unwrap_or(ByToken::Never)
 }
 
 /// Whether `caller` may call the operation `O`, as far as the operation's permission says before the call is read.
@@ -113,9 +116,27 @@ pub fn permit(
     if !granted {
         return Err(not_permitted(reason, format!("'{name}' needs {what}")));
     }
-    match caller.token().is_some() && !allowed_by_token(name) {
-        true => Err(confirmation_needed(&format!("'{name}'"))),
-        false => Ok(()),
+    if caller.token().is_none() {
+        return Ok(());
+    }
+    // A token asks for another token only with the scope `administration` (S-24): one of the other scopes is refused
+    // at once, and does not wait for a person, so that a token cannot have a person grant it what it lacks.
+    if name == <jukelet_api::token::MakeToken as Operation>::NAME
+        && (caller.token_limit()).is_some_and(|limit| !limit.administer)
+    {
+        return Err(not_permitted(
+            "administration-needed",
+            format!("'{name}' is asked with a token only with the scope `administration`"),
+        ));
+    }
+    match by_token(name) {
+        ByToken::Allowed => Ok(()),
+        ByToken::Confirmed if caller.confirmed() => Ok(()),
+        ByToken::Confirmed => Err(confirmation_needed(&format!("'{name}'"))),
+        ByToken::Never => Err(not_permitted(
+            "person-needed",
+            format!("'{name}' is never made with a token: its user makes it, signed in"),
+        )),
     }
 }
 
@@ -123,14 +144,24 @@ pub fn permit(
 /// lets it call, so as far as the operation's permission says before the call is read, and of those that name a
 /// profile, only where the caller may view or act as some profile at all. [`permit`] lets such an operation through
 /// before it reads which profile the call names; a caller that may view no profile, as a token without `read`, is
-/// then refused it for every profile, so it is not among them. `session.status` answers them, so that a program that
-/// calls with a token, as an assistant's bridge, offers only what the token may call.
+/// then refused it for every profile, so it is not among them. A command that a person confirms first is among them
+/// for a token that may call it otherwise, as its call waits for a person rather than being refused (ADR 0023,
+/// F-MCP-7); a query is not, as no query waits. `session.status` answers them, so that a program that calls with a
+/// token, as an assistant's bridge, offers only what the token may call.
 pub fn callable(caller: &Caller, setup_needed: Option<bool>) -> Vec<&'static str> {
     let grants = caller.grants();
     let views_some = grants.see_profiles != Access::none();
     let acts_as_some = views_some || grants.activate_private != Access::none();
     (OPERATIONS.iter())
-        .filter(|(name, (_, permission))| permit(caller, name, *permission, setup_needed).is_ok())
+        .filter(|(name, (kind, permission))| {
+            match permit(caller, name, *permission, setup_needed) {
+                Ok(()) => true,
+                // A command that a person confirms first is called all the same: it waits for that person.
+                Err(refused) => {
+                    *kind == Kind::Command && refused.reason.as_deref() == Some(CONFIRMATION_NEEDED)
+                }
+            }
+        })
         .filter(|(_, (_, permission))| match permission {
             Permission::ViewProfile => views_some,
             Permission::ControlProfile => acts_as_some,
@@ -140,16 +171,18 @@ pub fn callable(caller: &Caller, setup_needed: Option<bool>) -> Vec<&'static str
         .collect()
 }
 
-/// The refusal of what a person confirms first to a caller that calls with a token.
-fn confirmation_needed(what: &str) -> Error {
+/// The refusal of what a person confirms first to a caller that calls with a token. The server keeps a command so
+/// refused for a person to approve, and answers that it waits (`confirmation-pending`); a query so refused stays
+/// refused, and is asked signed in.
+pub fn confirmation_needed(what: &str) -> Error {
     not_permitted(
-        "confirmation-needed",
-        format!(
-            "{what} is not made with a token until a person confirms it, which the node cannot ask for yet: make it \
-             signed in"
-        ),
+        CONFIRMATION_NEEDED,
+        format!("{what} is made with a token only once a signed-in person confirms it"),
     )
 }
+
+/// The reason of [`confirmation_needed`].
+pub const CONFIRMATION_NEEDED: &str = "confirmation-needed";
 
 /// Whether `caller` may view the history and statistics of `profile`, as an operation of the permission
 /// [`Permission::ViewProfile`] asks once it has read which profile the call names.
@@ -203,7 +236,7 @@ pub fn may_reach(
     if caller.token().is_none() {
         return Ok(());
     }
-    if reach.modes {
+    if reach.modes && !caller.confirmed() {
         return Err(confirmation_needed("a start or a stop of a mode"));
     }
     let household = household.filter(|_| reach.household);
@@ -230,7 +263,7 @@ pub fn may_send(
     requests: &[ConfigKey],
     on_keys: impl FnOnce() -> BTreeSet<ConfigKey>,
 ) -> Result<(), Error> {
-    if caller.token().is_none() || requests.is_empty() {
+    if caller.token().is_none() || caller.confirmed() || requests.is_empty() {
         return Ok(());
     }
     let on_keys = on_keys();
@@ -382,7 +415,7 @@ pub fn may_edit(
             ));
         }
         // A token edits what the surfaces show and what their keys do; a person confirms the rest first.
-        if section(first) != Section::Screens && caller.token().is_some() {
+        if section(first) != Section::Screens && caller.token().is_some() && !caller.confirmed() {
             return Err(confirmation_needed(&format!("an edit of {}", at())));
         }
     }

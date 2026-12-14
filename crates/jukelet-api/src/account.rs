@@ -39,7 +39,7 @@ impl Operation for BeginSignIn {
     const NAME: &'static str = "account.sign-in.begin";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
-    const BY_TOKEN: ByToken = ByToken::Confirmed;
+    const BY_TOKEN: ByToken = ByToken::Never;
     type Output = SignInBegun;
 }
 
@@ -98,7 +98,7 @@ impl Operation for FinishSignIn {
     const NAME: &'static str = "account.sign-in.finish";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
-    const BY_TOKEN: ByToken = ByToken::Confirmed;
+    const BY_TOKEN: ByToken = ByToken::Never;
     type Output = SignInFinished;
 }
 
@@ -140,7 +140,7 @@ impl Operation for CompleteSignIn {
     const NAME: &'static str = "account.sign-in.complete";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
-    const BY_TOKEN: ByToken = ByToken::Confirmed;
+    const BY_TOKEN: ByToken = ByToken::Never;
     type Output = SignInCompleted;
 }
 

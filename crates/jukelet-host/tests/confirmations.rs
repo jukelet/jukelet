@@ -1,0 +1,516 @@
+//! Confirmations outside the conversation (ADR 0023, F-MCP-7, F-MCP-5, S-24): a call made with a token that a person
+//! confirms first is kept and does nothing; a signed-in person approves it, and it is made exactly as asked, or denies
+//! it; one nobody answers ends. No token approves anything, not even another of the same user.
+
+mod common;
+
+use common::*;
+use jukelet_host::caller::Role;
+use jukelet_host::node::Node;
+use jukelet_host::server::{AccessClock, Listen, Local, Server, Tick};
+use jukelet_host::users::Users;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::time::Duration;
+
+/// The household with a mode, and a key whose press sets off a rule that starts it.
+const WITH_A_MODE: &str = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      calm: { order: 10, item: { source: catalogue, path: sam/1 }, label: Calm }
+modes:
+  evening:
+    name: Evening
+rules:
+  calm-down:
+    scope: household
+    when: { press: stories/calm }
+    then: [{ do: mode.start, with: { mode: evening } }]
+"#;
+
+/// The node of [`WITH_A_MODE`] that has every caller sign in or carry a token, as one of the local network must, by
+/// `clock`. Its users are ada, an administrator, and bob, a member.
+fn serve(clock: AccessClock) -> Server {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    let listen = Listen {
+        local: Local::SignsIn,
+        clock,
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::parse(WITH_A_MODE, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// The headers of a command of the session that `name` signs in to.
+fn signed_in(at: SocketAddr, name: &str) -> Vec<String> {
+    let body = json!({ "name": name, "password": "made-up password" }).to_string();
+    let reply = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json"],
+        &body,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let cookie = (reply.head.lines())
+        .find_map(|line| line.strip_prefix("set-cookie: jukelet-session="))
+        .and_then(|line| line.split(';').next())
+        .unwrap()
+        .to_owned();
+    let anti_forgery = reply.json()["anti-forgery"].as_str().unwrap().to_owned();
+    vec![
+        format!("Cookie: jukelet-session={cookie}"),
+        format!("jukelet-anti-forgery: {anti_forgery}"),
+        format!("Origin: http://{at}"),
+        "Content-Type: application/json".into(),
+    ]
+}
+
+fn command(at: SocketAddr, headers: &[String], name: &str, body: Value) -> Reply {
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    request(
+        at,
+        "POST",
+        &format!("/api/v1/commands/{name}"),
+        &headers,
+        &body.to_string(),
+    )
+}
+
+fn query(at: SocketAddr, headers: &[String], path: &str) -> Reply {
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    request(at, "GET", &format!("/api/v1/queries/{path}"), &headers, "")
+}
+
+fn bearer(secret: &str) -> Vec<String> {
+    vec![
+        format!("Authorization: Bearer {secret}"),
+        "Content-Type: application/json".into(),
+    ]
+}
+
+/// A token of `scopes` named `name` that the signed-in `session` makes; its secret.
+fn token(at: SocketAddr, session: &[String], name: &str, scopes: Value) -> String {
+    let made = command(
+        at,
+        session,
+        "token.make",
+        json!({ "name": name, "scopes": scopes }),
+    );
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    made.json()["secret"].as_str().unwrap().to_owned()
+}
+
+fn status_and_reason(reply: &Reply) -> (u16, Value) {
+    (reply.status, reply.json()["reason"].clone())
+}
+
+/// The identifier of a call that waits for a person, from the answer that says it waits.
+fn waiting(reply: &Reply) -> String {
+    assert_eq!(
+        reply.status,
+        202,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let answer = reply.json();
+    assert_eq!(answer["kind"], "confirmation-pending", "{answer}");
+    assert!(
+        answer["message"].as_str().unwrap().contains("WebUI"),
+        "{answer}"
+    );
+    answer["reason"].as_str().unwrap().to_owned()
+}
+
+/// The confirmation `id` as `headers` see it, if they see it.
+fn confirmation(at: SocketAddr, headers: &[String], id: &str) -> Option<Value> {
+    let listed = query(at, headers, &format!("confirmation.list?id={id}"));
+    assert_eq!(
+        listed.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&listed.body)
+    );
+    listed.json()["confirmations"]
+        .as_array()
+        .unwrap()
+        .first()
+        .cloned()
+}
+
+fn active_mode(at: SocketAddr, headers: &[String]) -> Value {
+    query(at, headers, "station.mode?station=demo").json()["active"].clone()
+}
+
+fn audited(at: SocketAddr, headers: &[String], kind: &str) -> Vec<Value> {
+    let trail = query(at, headers, "audit.log").json();
+    (trail["entries"].as_array().unwrap().iter())
+        .filter(|entry| entry["what"]["kind"] == kind)
+        .cloned()
+        .collect()
+}
+
+/// S-24, F-MCP-7: a token's start of a mode waits and does nothing; neither it nor another token, nor a program of the
+/// node's machine without signing in, nor another member, approves it; the token's user, signed in, does, and the mode
+/// starts exactly as asked. Each step is in the audit trail.
+#[test]
+fn a_token_s_call_waits_and_is_made_as_asked_once_a_person_approves_it() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let other = bearer(&token(
+        at,
+        &ada,
+        "other",
+        json!(["read", "control", "administration"]),
+    ));
+
+    let asked = json!({ "station": "demo", "mode": "evening" });
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        asked.clone(),
+    ));
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    let waits = confirmation(at, &assistant, &id).unwrap();
+    assert_eq!(waits["state"], "pending");
+    assert_eq!(waits["operation"], "station.start-mode");
+    assert_eq!(waits["arguments"], asked);
+    assert_eq!(
+        (&waits["user"], &waits["token"]),
+        (&json!("ada"), &json!("assistant"))
+    );
+
+    // No token approves or denies it: neither the one that asked, nor another of the same user with more scopes.
+    for token in [&assistant, &other] {
+        for answer in ["confirmation.approve", "confirmation.deny"] {
+            let refused = command(at, token, answer, json!({ "id": id }));
+            assert_eq!(
+                status_and_reason(&refused),
+                (403, json!("person-needed")),
+                "{answer}"
+            );
+        }
+    }
+    // Another token of the same user does not even see it.
+    assert_eq!(confirmation(at, &other, &id), None);
+    // Nor a program of this machine that has not signed in, which this node takes for nobody.
+    let nobody = vec!["Content-Type: application/json".to_owned()];
+    let refused = command(at, &nobody, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(status_and_reason(&refused), (401, json!("not-signed-in")));
+    // Nor a member who is not the token's user, to whom it is as if it were not there.
+    let bob = signed_in(at, "bob");
+    let refused = command(at, &bob, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        status_and_reason(&refused),
+        (400, json!("no-such-confirmation"))
+    );
+    assert_eq!(confirmation(at, &bob, &id), None);
+    assert_eq!(active_mode(at, &ada), Value::Null);
+
+    // The token's user, signed in, approves it: the mode starts.
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(approved.json()["state"], "done", "{}", approved.json());
+    assert_eq!(approved.json()["decided-by"], "ada");
+    assert_eq!(active_mode(at, &ada)["key"], "evening");
+    // Once, and no more.
+    let again = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(status_and_reason(&again), (409, json!("not-pending")));
+    assert_eq!(confirmation(at, &assistant, &id).unwrap()["state"], "done");
+
+    let asked = audited(at, &ada, "confirmation-asked");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        asked[0]["who"],
+        json!({ "kind": "user", "name": "ada", "token": "assistant" })
+    );
+    assert_eq!(asked[0]["what"]["operation"], "station.start-mode");
+    assert!(
+        !asked[0].to_string().contains("evening"),
+        "no arguments: {}",
+        asked[0]
+    );
+    let approved = audited(at, &ada, "confirmation-approved");
+    assert_eq!(approved.len(), 1, "{approved:?}");
+    assert_eq!(approved[0]["who"], json!({ "kind": "user", "name": "ada" }));
+}
+
+/// The owner's decision that a token's press that reaches a mode's start needs a person: the press waits and starts
+/// nothing; denied, it is never made, and an approval after a denial is refused.
+#[test]
+fn a_token_s_press_that_would_start_a_mode_waits_and_a_denial_makes_nothing() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let surface = query(at, &ada, "node.overview").json()["surfaces"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "surface.press",
+        json!({ "surface": surface, "key": 0 }),
+    ));
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    let playing = query(at, &ada, "playback.now-playing?output=browser/tab").json();
+    assert_eq!(
+        playing["now"],
+        Value::Null,
+        "the press played nothing: {playing}"
+    );
+
+    let denied = command(at, &ada, "confirmation.deny", json!({ "id": id }));
+    assert_eq!(
+        denied.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&denied.body)
+    );
+    assert_eq!(denied.json()["state"], "denied");
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(status_and_reason(&approved), (409, json!("not-pending")));
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    assert_eq!(
+        confirmation(at, &assistant, &id).unwrap()["state"],
+        "denied"
+    );
+    assert_eq!(audited(at, &ada, "confirmation-denied").len(), 1);
+
+    // A press that reaches no mode is made at once, as before.
+    let stop = command(
+        at,
+        &assistant,
+        "playback.stop",
+        json!({ "output": "browser/tab" }),
+    );
+    assert_eq!(stop.status, 200, "{}", String::from_utf8_lossy(&stop.body));
+}
+
+/// S-24: a call nobody answers ends after a quarter of an hour, and is then not made.
+#[test]
+fn a_call_nobody_answers_ends_and_is_not_made() {
+    let clock = AccessClock::held(None);
+    let server = serve(clock.clone());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    ));
+    clock.advance(Duration::from_secs(14 * 60));
+    assert_eq!(confirmation(at, &ada, &id).unwrap()["state"], "pending");
+    clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        confirmation(at, &assistant, &id).unwrap()["state"],
+        "expired"
+    );
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(status_and_reason(&approved), (409, json!("not-pending")));
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    let expired = audited(at, &ada, "confirmation-expired");
+    assert_eq!(expired.len(), 1, "{expired:?}");
+    assert_eq!(expired[0]["who"], json!({ "kind": "local" }));
+}
+
+/// S-24: an agent with an administration token asks for a new token; nothing is made until its user approves it, and
+/// then the token that asked, alone, is given the new secret.
+#[test]
+fn a_token_made_by_a_token_waits_and_its_secret_goes_to_the_token_alone() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let secret = token(
+        at,
+        &ada,
+        "assistant",
+        json!(["read", "control", "administration"]),
+    );
+    let assistant = bearer(&secret);
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "token.make",
+        json!({ "name": "more", "scopes": ["administration"] }),
+    ));
+    let tokens = |headers: &[String]| query(at, headers, "token.list").json()["tokens"].clone();
+    assert_eq!(tokens(&ada).as_array().unwrap().len(), 1);
+
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(approved.json()["state"], "done");
+    assert_eq!(
+        approved.json()["result"],
+        Value::Null,
+        "the person is not given the secret"
+    );
+    assert_eq!(tokens(&ada).as_array().unwrap().len(), 2);
+    let made = confirmation(at, &assistant, &id).unwrap();
+    let new = made["result"]["secret"].as_str().unwrap();
+    assert!(new.starts_with("jukelet-") && new != secret);
+    assert_eq!(confirmation(at, &ada, &id).unwrap()["result"], Value::Null);
+}
+
+/// A token revoked while its call waits makes nothing when the call is approved; what a token may never make, as a
+/// user with a password, does not wait at all; and what a token may not call by its scopes is refused, not kept.
+#[test]
+fn a_revoked_token_makes_nothing_and_what_no_token_makes_does_not_wait() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let reader = bearer(&token(at, &ada, "reader", json!(["read"])));
+    let administers = bearer(&token(at, &ada, "administers", json!(["administration"])));
+
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    ));
+    let revoked = command(at, &ada, "token.revoke", json!({ "name": "assistant" }));
+    assert_eq!(revoked.status, 200);
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(approved.json()["state"], "failed");
+    assert_eq!(approved.json()["error"]["reason"], "token-not-valid");
+    assert_eq!(active_mode(at, &ada), Value::Null);
+
+    let create = json!({ "name": "dan", "role": "guest", "password": "made-up password" });
+    let refused = command(at, &administers, "user.create", create);
+    assert_eq!(status_and_reason(&refused), (403, json!("person-needed")));
+    let refused = command(
+        at,
+        &reader,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    );
+    assert_eq!(status_and_reason(&refused), (403, json!("override-needed")));
+    let listed = query(at, &ada, "confirmation.list").json();
+    assert_eq!(
+        listed["confirmations"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
+}
+
+/// A member approves only what the member may make: a call of its own token that needs a grant the member lacks
+/// waits on, refused for the member as for the call itself.
+#[test]
+fn a_person_approves_only_what_the_person_may_make() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let bob = signed_in(at, "bob");
+    let assistant = bearer(&token(at, &bob, "assistant", json!(["read", "control"])));
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "station.start-mode",
+        json!({ "station": "demo", "mode": "evening" }),
+    ));
+    // A member may override restrictions, so bob approves his own token's call; an administrator may approve it too,
+    // but only one of them makes it.
+    let ada = signed_in(at, "ada");
+    assert_eq!(confirmation(at, &ada, &id).unwrap()["user"], "bob");
+    let approved = command(at, &bob, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(active_mode(at, &ada)["key"], "evening");
+}
+
+/// S-24: a token of the default scopes is refused a new token outright, and nothing waits; one of `administration` that
+/// asks for a token that would give more than it does itself waits, and is not made even once a person approves it.
+#[test]
+fn a_token_cannot_have_a_person_grant_it_more_than_it_has() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let plain = bearer(&token(at, &ada, "plain", json!(["read", "control"])));
+    let refused = command(
+        at,
+        &plain,
+        "token.make",
+        json!({ "name": "more", "scopes": ["administration"] }),
+    );
+    assert_eq!(
+        status_and_reason(&refused),
+        (403, json!("administration-needed"))
+    );
+    let listed = query(at, &ada, "confirmation.list").json();
+    assert_eq!(listed["confirmations"], json!([]), "{listed}");
+
+    let administers = bearer(&token(at, &ada, "administers", json!(["administration"])));
+    let id = waiting(&command(
+        at,
+        &administers,
+        "token.make",
+        json!({ "name": "more", "scopes": ["read", "administration"] }),
+    ));
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "failed",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(approved.json()["error"]["reason"], "token-gives-more");
+    let tokens = query(at, &ada, "token.list").json()["tokens"].clone();
+    assert_eq!(tokens.as_array().unwrap().len(), 2, "{tokens}");
+}

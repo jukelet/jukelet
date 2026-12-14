@@ -23,6 +23,7 @@ pub mod account;
 pub mod audit;
 pub mod behaviour;
 pub mod config;
+pub mod confirmation;
 pub mod document;
 pub mod error;
 pub mod favourite;

@@ -121,6 +121,9 @@ pub struct Wanted<'a> {
     pub scopes: &'a [Scope],
     pub profiles: Option<&'a [ConfigKey]>,
     pub expires: u64,
+    /// The most the token that asks for this one gives, where a token asks: the new token gives no more (ADR 0023: a
+    /// token cannot grant itself rights).
+    pub within: Option<&'a Grants>,
 }
 
 /// A token a request carries, as the node found it: its user as the user is now, its name, and the most it gives.
@@ -196,6 +199,9 @@ impl Users {
                 profiles.as_ref(),
                 &record.own_profiles,
             );
+            if (wanted.within).is_some_and(|asking| !asking.covers(&limit)) {
+                return Err(Refused::TokenGivesMore);
+            }
             let caller = (record.user(user).caller())
                 .and_then(|caller| caller.with_token(wanted.name, &limit));
             if let Err(cannot) = caller {

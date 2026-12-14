@@ -94,7 +94,7 @@ impl Operation for CreateUser {
     const NAME: &'static str = "user.create";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
-    const BY_TOKEN: ByToken = ByToken::Confirmed;
+    const BY_TOKEN: ByToken = ByToken::Never;
     type Output = User;
 }
 
@@ -164,6 +164,6 @@ impl Operation for SetPassword {
     const NAME: &'static str = "user.set-password";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::AdministerOrSelf;
-    const BY_TOKEN: ByToken = ByToken::Confirmed;
+    const BY_TOKEN: ByToken = ByToken::Never;
     type Output = ();
 }

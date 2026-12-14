@@ -637,6 +637,7 @@ mod tests {
             scopes: &[jukelet_api::token::Scope::Read],
             profiles: None,
             expires: u64::MAX,
+            within: None,
         };
         let at = crate::users::TokenTime::trusted(1_000);
         let (_, secret) = (users.make_token_traced("ada", &wanted, at, &mut || Ok(()))).unwrap();

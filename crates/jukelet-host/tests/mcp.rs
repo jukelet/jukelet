@@ -201,9 +201,53 @@ fn a_token_lists_and_calls_the_tools_it_may_over_http() {
     let refused = call(at, &secret, modern(8, "tools/call", unknown)).json();
     assert_eq!(refused["result"]["isError"], true, "{refused}");
 
-    // The trail has the press and the stops, by the token.
+    // F-MCP-7: a tool that a person confirms first is listed with its marks, and its call waits for a person: the
+    // answer is no error, says so plainly with the identifier, and nothing is done until a person approves it.
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let stop_mode = (tools.iter())
+        .find(|tool| tool["name"] == "station_stop-mode")
+        .unwrap();
+    assert!(
+        (stop_mode["description"].as_str().unwrap()).contains("A person confirms it first"),
+        "{stop_mode}"
+    );
+    assert_eq!(stop_mode["annotations"]["readOnlyHint"], false);
+    assert_eq!(stop_mode["annotations"]["destructiveHint"], false);
+    let reset = (tools.iter()).find(|tool| tool["name"] == "counters_reset");
+    assert!(
+        reset.is_none(),
+        "a token without administration is not offered it"
+    );
+    let ending = json!({ "name": "station_stop-mode", "arguments": { "station": "demo" } });
+    let waits = call(at, &secret, modern(9, "tools/call", ending)).json();
+    assert_eq!(waits["result"]["isError"], false, "{waits}");
+    let said = waits["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        said.starts_with("Not done yet: this waits for a person"),
+        "{said}"
+    );
+    assert!(
+        said.contains("WebUI") && said.contains("confirmation_list"),
+        "{said}"
+    );
+    let id = said.rsplit('"').nth(1).unwrap().to_owned();
     let session = signed_in(at, "ada");
     let headers: Vec<&str> = session.iter().map(String::as_str).collect();
+    let pending = request(
+        at,
+        "GET",
+        &format!("/api/v1/queries/confirmation.list?id={id}"),
+        &headers,
+        "",
+    )
+    .json();
+    assert_eq!(pending["confirmations"][0]["state"], "pending", "{pending}");
+    assert_eq!(
+        pending["confirmations"][0]["operation"],
+        "station.stop-mode"
+    );
+
+    // The trail has the press and the stops, by the token.
     let trail = request(at, "GET", "/api/v1/queries/audit.log", &headers, "").json();
     let used: Vec<(String, String)> = (trail["entries"].as_array().unwrap().iter())
         .filter(|entry| entry["what"]["kind"] == json!("token-used"))

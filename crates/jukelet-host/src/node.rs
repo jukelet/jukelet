@@ -2394,7 +2394,10 @@ impl Node {
             // A token's change does not have a key send a request that no key sent: the node would send it at the
             // token's press, though no person put it on a key. Asked of the change itself, the first time the node is
             // asked to apply it, and not of the way back to what the node ran.
-            if tracing.written.is_none() && tracing.caller.token().is_some() {
+            if tracing.written.is_none()
+                && tracing.caller.token().is_some()
+                && !tracing.caller.confirmed()
+            {
                 let sent = self.config.requests_on_keys();
                 let added =
                     (config.requests_on_keys().into_iter()).find(|request| !sent.contains(request));

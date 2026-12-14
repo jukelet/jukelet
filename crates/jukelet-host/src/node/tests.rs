@@ -1622,8 +1622,8 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
         }
         let asked = reason(node.operate_for_integration(&bridge, other, name, "{}"));
         assert_eq!(asked.as_deref(), Some("not-for-integrations"), "'{name}'");
-        // The operations of users and their tokens, of sessions and of the setup are the server's.
-        if ["user.", "token.", "session.", "setup."]
+        // The operations of users and their tokens, of sessions, of the setup and of confirmations are the server's.
+        if ["user.", "token.", "session.", "setup.", "confirmation."]
             .iter()
             .any(|prefix| name.starts_with(prefix))
         {

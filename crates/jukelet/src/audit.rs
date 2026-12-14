@@ -173,6 +173,18 @@ fn what(what: &Audited) -> String {
                 .map_or_else(String::new, |station| format!(" of the station {station}"));
             format!("had the {kind} {name}{station} made anew, as it had failed")
         }
+        Audited::ConfirmationAsked { id, operation } => {
+            format!("asked for {operation}, which waits for a person to confirm it ({id})")
+        }
+        Audited::ConfirmationApproved { id, operation } => {
+            format!("approved {operation}, which waited for a person ({id})")
+        }
+        Audited::ConfirmationDenied { id, operation } => {
+            format!("denied {operation}, which waited for a person ({id}); it was not made")
+        }
+        Audited::ConfirmationExpired { id, operation } => {
+            format!("{operation} waited for a person in vain and was not made ({id})")
+        }
         Audited::HistoryDeleted { profile, from, to } => {
             let period = match (from, to) {
                 (None, None) => "all of it".to_owned(),

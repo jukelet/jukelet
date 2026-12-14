@@ -65,8 +65,10 @@ fn caller(who: Who) -> Caller {
 /// call no more than its grants allow, whatever the operations the node lets integrations ask.
 ///
 /// The last column is written apart: what an administrator's token of every scope may do, `c` where a person confirms
-/// the call first, so that it is refused to a token (`confirmation-needed`). A token of a member or a guest stands in
-/// its user's column, less what the last column refuses
+/// the call first, so that a token's call is not made but held for a person (`confirmation-needed`, which the server
+/// answers `confirmation-pending` for a command), and `n` where a token never makes it, as it carries a password, signs
+/// in at a service or answers a confirmation (`person-needed`). A token of a member or a guest stands in its user's
+/// column, less what the last column refuses
 /// (`a_token_stands_in_its_user_s_column_less_what_a_person_confirms_first`).
 ///
 /// Reading what the node and its devices show, which anyone in the room sees, is open to every signed-in user, a
@@ -129,22 +131,27 @@ fn table(name: &str) -> &'static str {
         "audit.log" | "account.notices" | "user.list" => "yyppap y",
         // The secrets of a source's account, a plugin's instance made anew, a replaced state database cleared, and the
         // users.
+        "account.sign-out" | "node.clear-state-replaced" | "plugin.restart" | "user.remove" | "user.set-role" => {
+            "yyppap c"
+        }
+        // A user's password, given in the call, and a sign-in at a service, which a person makes there, are never a
+        // token's.
         "account.sign-in.begin"
         | "account.sign-in.finish"
         | "account.sign-in.complete"
-        | "account.sign-out"
-        | "node.clear-state-replaced"
-        | "plugin.restart"
-        | "user.create"
-        | "user.remove"
-        | "user.set-role" => "yyppap c",
+        | "user.create" => "yyppap n",
         // The user the call names is checked once it is read: a user may change its own password.
-        "user.set-password" => "yyyyay c",
+        "user.set-password" => "yyyyay n",
         // A user makes, lists and revokes its own tokens; one that may administer the node lists and revokes every
         // user's. A caller without a user, as a program of the node's own machine or an integration, is refused once
         // the call is read: it has no tokens.
         "token.list" => "yyyyay y",
         "token.make" | "token.revoke" => "yyyyay c",
+        // A signed-in user sees the confirmations of its own tokens, and one that may administer the node every one; a
+        // token only those of its own calls. Only a person answers one, signed in: a caller without a user, as a
+        // program of the node's own machine, is refused once the call is read.
+        "confirmation.list" => "yyyyay y",
+        "confirmation.approve" | "confirmation.deny" => "yyyyay n",
         other => panic!(
             "the operation '{other}' has no rule in this table: give it one here, and in the table of the API's \
              reference"
@@ -163,11 +170,12 @@ fn expected_of_a_token(name: &str) -> char {
     table(name).chars().last().unwrap()
 }
 
-/// The kind of refusal of an answer to a call made with a token: `c` where a person confirms it first, else as
-/// [`refusal`].
+/// The kind of refusal of an answer to a call made with a token: `c` where a person confirms it first, `n` where a
+/// token never makes it, else as [`refusal`].
 fn token_refusal<T>(answer: &Result<T, Error>) -> char {
     match answer {
         Err(Error { reason, .. }) if reason.as_deref() == Some("confirmation-needed") => 'c',
+        Err(Error { reason, .. }) if reason.as_deref() == Some("person-needed") => 'n',
         _ => refusal(answer),
     }
 }
@@ -255,10 +263,10 @@ fn a_token_stands_in_its_user_s_column_less_what_a_person_confirms_first() {
         let read = Grants::of_token(&[Scope::Read], None, &BTreeSet::new());
         let reading = caller(who).with_token("reader", &read).unwrap();
         for (name, _, permission) in jukelet_api::document::permissions() {
-            let confirmed = expected_of_a_token(name) == 'c';
+            let confirmed = matches!(expected_of_a_token(name), 'c' | 'n');
             let column = match (who, expected(name, who)) {
                 (Who::Administrator, _) => expected_of_a_token(name),
-                (_, 'y') if confirmed => 'c',
+                (_, 'y') if confirmed => expected_of_a_token(name),
                 (_, column) => column,
             };
             let answer = permissions::permit(&token, name, permission, Some(false));
@@ -382,6 +390,14 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
     }
     match name {
         "session.sign-in" | "session.sign-out" | "session.status" => Ok(()),
+        // The server keeps the confirmations: it checks the caller by the table, and who answers one once the call is
+        // read.
+        "confirmation.list" | "confirmation.approve" | "confirmation.deny" => {
+            let (_, _, permission) = (jukelet_api::document::permissions().into_iter())
+                .find(|(operation, _, _)| *operation == name)
+                .unwrap();
+            permissions::permit(caller, name, permission, Some(false))
+        }
         "account.notices" => done(node.account_notices(caller)),
         "account.sign-in.begin" => done(node.begin_sign_in(caller, &given(name))),
         "account.sign-in.finish" => done(node.finish_sign_in(caller, &given(name))),
@@ -491,7 +507,7 @@ fn every_operation_of_the_node_checks_its_caller_first() {
 /// The operations the HTTP server performs itself, with what it keeps of users, their tokens and sessions, which the
 /// node's `operate` does not take.
 fn of_the_server(name: &str) -> bool {
-    ["session.", "setup.", "user.", "token."]
+    ["session.", "setup.", "user.", "token.", "confirmation."]
         .iter()
         .any(|prefix| name.starts_with(prefix))
 }
