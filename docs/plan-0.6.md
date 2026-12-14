@@ -702,6 +702,14 @@ flowchart LR
   output listens as a profile no station offers, nor while the output plays the session of such a profile, read with
   `playback.now-playing` just before, the moment between accepted as for a press. Reason: each made a call act where the
   station's key would not, or answer what did not happen.
+  The second review (2026-12-14) found four more, each taken as recommended, to be put to the owner: (5) the bridge's
+  guard of the keys of playback withholds the command where `playback.now-playing` gives no answer, one still `pending`
+  after it is asked again for a while, or a session without an owner; only an answer that nothing of Jukelet's plays, or
+  a session of an offered profile, lets it through. (6) `waiting` of next and previous is whether this call waits for
+  its entry (`Core::call_skip_awaited`), not whether the node waits for any entry of the output, as the queue going on
+  by itself does. (7) What a call may play is checked against `core.hidden` also for an item not described yet, by the
+  item without its type. (8) A call's wait for the output's answer is kept across a switch of the profile and a change
+  of the keys, which end a press's wait; a change of the station's output ends it.
 - **D560**, **Where the bridge's token comes from:** a file, named with `--token-file <file>`, that holds the secret
   alone, on a line. On Unix a file whose mode lets its group or others read or write it is refused, as SSH refuses a
   key, and so is a file of more than 4 KiB or one that holds anything but `jukelet-` and letters and digits, which also
