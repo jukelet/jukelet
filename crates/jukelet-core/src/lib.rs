@@ -10733,6 +10733,49 @@ mod tests {
     use super::*;
     use profile::{Profile, Profiles};
 
+    /// `offers` holds an item hidden from the active profile back by what the item is, also while the node has not
+    /// described it and whatever the station's screens still show: the screens filter it on their own, so the core's
+    /// behaviours are changed here without drawing the screens again.
+    #[test]
+    fn an_undescribed_item_hidden_from_the_profile_is_not_offered() {
+        const STORY: &str = "itm_00000000000000000000000002";
+        let document = |items: serde_json::Value| {
+            let document = serde_json::json!({
+                "schema": 1,
+                "outputs": { "speaker": { "plugin": "simulated-output" } },
+                "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
+                "profiles": { "family": { "name": "Family", "home": "home" } },
+                "screens": { "home": { "name": "Home", "placements": {
+                    "story": { "order": 1, "item": STORY }
+                } } },
+                "items": items
+            });
+            config::validate(&serde_json::from_value(document).unwrap())
+                .expect("the document is valid")
+        };
+        let shown = document(serde_json::json!({}));
+        let mut core = Core::new(Setup {
+            stations: vec![StationSetup::new(
+                "hall".parse().unwrap(),
+                shown.stations[0].profiles.clone(),
+                shown.stations[0].output.clone(),
+            )],
+            screens: shown.screens.clone(),
+            behaviours: shown.behaviours.clone(),
+            ..Default::default()
+        });
+        let hall: ConfigKey = "hall".parse().unwrap();
+        let story: ItemId = STORY.parse().unwrap();
+        assert!(
+            core.playback.item(story).is_none(),
+            "the story is not described"
+        );
+        assert!(core.offers(&hall, story));
+        let hidden = document(serde_json::json!({ STORY: { "core.hidden": true } }));
+        core.behaviours = hidden.behaviours.clone();
+        assert!(!core.offers(&hall, story));
+    }
+
     fn core() -> Core {
         let home: ConfigKey = "home".parse().unwrap();
         Core::new(Setup {
