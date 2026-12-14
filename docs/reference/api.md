@@ -281,15 +281,18 @@ of the profiles, and says so in `judged-for-assistant`.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.
 
-The commands that change one thing of the screens or the behaviours (`screen.create`, `screen.update`,
-`screen.remove`, `tile.*`, `behaviour.set`, `behaviour.clear`) are made into the edits of `config.change` and checked,
-written and kept as its are, one step each. Each takes `dry-run`, which answers the same without changing anything,
-and `session` and `description` for the step. Each answers the key of what it changed, whether it was changed, the
-step, the edits, and the lines of the household's documents it adds and takes away, without the lines around them,
-with the profiles the change names. Where the change names a profile the caller may not be told of, in its edits, in
-the tile it changes or in a line of the patch, the patch is withheld (`patch-withheld`) and the change is made all the
-same. `screen.get` shows a tile that names such a profile, as its behaviours for one do, as `private` with its order
-alone, and each other tile with the profiles it names.
+The commands that change one thing of the screens or the behaviours (`screen.create`, `screen.update`, `screen.remove`,
+`tile.*`, `behaviour.set`, `behaviour.clear`) are made into the edits of `config.change` and checked, written and kept
+as its are, one step each. Each takes `dry-run`, which answers the same without changing anything, and `session` and
+`description` for the step. Each answers the key of what it changed, whether it was changed, the step, the edits, and
+the lines of the household's documents it adds and takes away, without the lines around them, with the profiles the
+change names. Where the change names a profile the caller may not be told of, in its edits, in the tile it changes or in
+a line of the patch, the patch is withheld (`patch-withheld`) and the change is made all the same; the edits that name
+such a profile, or a tile that names one, are left out and counted (`edits-withheld`). A profile a command names that
+the caller may not be told of is answered as one there is not (`no-such-profile`). `screen.update` that changes the
+template and makes a screen without variants fixed is refused (`template-and-layout`): the template is changed first.
+`screen.get` shows a tile that names such a profile, as its behaviours for one do, as `private` with its order alone,
+and each other tile with the profiles it names.
 `tile.hide-for` and `tile.show-for` change the profile's list of screens, which needs the permission to manage profiles;
 a `tile.remove` of a tile that a profile hides takes it out of the profile's list as part of its step, which needs no
 more than the removal. A `cell` is a key of a fixed layout's variant, its grid written as `8x4`; on a screen laid out
