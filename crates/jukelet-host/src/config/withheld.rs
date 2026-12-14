@@ -12,7 +12,9 @@
 //!   The keys of the household's own maps, as an item `secret-garden`, are names and are not read so;
 //! - of every address in a text, what the node's log leaves out of it ([`jukelet_plugin_api::log::text`]): the name
 //!   and password before its host, its query and fragment, and a segment of its path that looks like a token;
-//! - a text that is the key of a profile the caller may not be told of, which reads `private`, as a device shows it.
+//! - a text that names a profile the caller may not be told of, as the value of `profile`, `profiles`,
+//!   `default-profile`, `selectable-profiles` or `favourites-of` does, which reads `private`, as a device shows it;
+//!   the same words as the key of a screen or an item elsewhere are that thing's.
 //!
 //! A secret written plainly elsewhere, as in a request's body or under a member named otherwise, is not recognised,
 //! as the log does not recognise it.
@@ -70,6 +72,16 @@ pub fn withhold(
     }
 }
 
+/// Members whose values name a profile, or list profiles: where the key of a profile the caller may not be told of
+/// reads `private`. A text of the same words elsewhere, as the key of a screen, is another thing's.
+const NAMES_A_PROFILE: [&str; 5] = [
+    "profile",
+    "profiles",
+    "default-profile",
+    "selectable-profiles",
+    "favourites-of",
+];
+
 /// Whether `path` leads to the free-form settings of a plugin's instance, or into them: the only maps whose members
 /// a plugin names, and where it may take a password as plain text.
 fn settings(path: &[String]) -> bool {
@@ -86,6 +98,8 @@ fn settings(path: &[String]) -> bool {
 struct Within {
     /// Under a member of a plugin's settings named as what grants access.
     secret: bool,
+    /// The name of the member it is the value of, or an element of the list of.
+    member: Option<String>,
     /// The path of the outermost list it is in: a list is one value to `config.change` and to the origins, so what
     /// is withheld in it is said of the list.
     list: Option<Vec<String>>,
@@ -117,6 +131,7 @@ impl Walk<'_> {
                 for (key, value) in map.iter_mut() {
                     let below = Within {
                         secret: within.secret || (in_settings && credential(key)),
+                        member: Some(key.clone()),
                         list: within.list.clone(),
                     };
                     self.path.push(key.clone());
@@ -143,7 +158,9 @@ impl Walk<'_> {
                 self.withhold(&within);
             }
             Value::String(text) => {
-                let shown = match self.hidden.contains(text.as_str()) {
+                let profile = (within.member.as_deref())
+                    .is_some_and(|member| NAMES_A_PROFILE.contains(&member));
+                let shown = match profile && self.hidden.contains(text.as_str()) {
                     true => PRIVATE.to_owned(),
                     false => log::text(text),
                 };
@@ -261,6 +278,20 @@ mod tests {
             json!(["sam", PRIVATE, PRIVATE])
         );
         assert_eq!(paths, ["stations.hall.selectable-profiles"]);
+        // A screen and an item of the same key as the profile are their own, and are shown.
+        let screens = json!({
+            "screens": { "ola": { "name": "Ola" } },
+            "profiles": { "sam": { "home": "ola" } },
+            "collections": { "hers": { "smart": { "favourites-of": "ola" } } },
+        });
+        let (shown, paths) = withheld(screens, &["ola"]);
+        assert_eq!(shown["screens"]["ola"]["name"], "Ola");
+        assert_eq!(shown["profiles"]["sam"]["home"], "ola");
+        assert_eq!(
+            shown["collections"]["hers"]["smart"]["favourites-of"],
+            PRIVATE
+        );
+        assert_eq!(paths, ["collections.hers.smart.favourites-of"]);
     }
 
     /// The keys the household gives its entities are names: a credential's name is read only in a plugin's settings.
