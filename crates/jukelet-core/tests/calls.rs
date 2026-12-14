@@ -480,3 +480,106 @@ fn an_entry_of_a_list_the_deck_shows_is_one_a_key_stands_for() {
     assert!(core.offers(&key("hall"), id(FIRST)));
     assert!(asked(&core.step(play(FIRST))).is_some());
 }
+
+/// A call's pause waits for the output's answer as a press's does: going on before the output said it paused is
+/// refused, a pause asked again changes nothing, and once the output answered going on asks it.
+#[test]
+fn a_pause_the_output_has_not_answered_is_waited_for() {
+    let mut core = start(json!({}));
+    let speaker = key("speaker");
+    let (played, _) = asked(&core.step(play(SONG))).unwrap();
+    report(&mut core, played, Transport::Playing);
+    let paused = core.step(Input::Pause {
+        output: speaker.clone(),
+    });
+    assert!(has(
+        &paused,
+        &Effect::Pause {
+            output: speaker.clone()
+        }
+    ));
+    assert!(core.answer_owed(&speaker));
+    let resume = || Input::Resume {
+        output: key("speaker"),
+        user: None,
+    };
+    assert_eq!(
+        core.step(resume()),
+        call_refused(
+            Event::PlayPauseRefused {
+                surface: None,
+                output: speaker.clone(),
+            },
+            "speaker",
+        )
+    );
+    let again = core.step(Input::Pause {
+        output: speaker.clone(),
+    });
+    assert!(
+        !(again.iter()).any(|output| matches!(
+            output,
+            Output::Effect(_) | Output::Event(Event::CallRefused { .. })
+        )),
+        "{again:?}"
+    );
+    report(&mut core, played, Transport::Paused);
+    assert!(!core.answer_owed(&speaker));
+    assert!(has(
+        &core.step(resume()),
+        &Effect::Resume { output: speaker }
+    ));
+}
+
+/// Where two stations play on one output, a call acts on the one whose key started what plays there, and is refused
+/// where neither did.
+#[test]
+fn a_call_on_an_output_two_stations_share_acts_on_the_one_that_started_what_plays() {
+    let mut both = setup(json!({}));
+    let hall = both.stations[0].clone();
+    both.stations.push(StationSetup::new(
+        key("attic"),
+        hall.profiles.clone(),
+        hall.output.clone(),
+    ));
+    let mut core = Core::new(both);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let speaker = key("speaker");
+    assert!(core.station_called_on(&speaker).is_err());
+    assert_eq!(
+        core.step(play(SONG)),
+        vec![Output::Event(Event::CallRefused {
+            output: speaker.clone()
+        })]
+    );
+    // The hall's key plays the song: the calls are the hall's.
+    let (played, item) = asked(&core.step(Input::KeyPressed {
+        surface: DECK,
+        key: 0,
+    }))
+    .unwrap();
+    assert_eq!(item, id(SONG));
+    report(&mut core, played, Transport::Playing);
+    assert_eq!(core.station_called_on(&speaker), Ok(Some(&key("hall"))));
+    let (_, item) = asked(&core.step(play(STORY))).expect("the call plays for the hall");
+    assert_eq!(item, id(STORY));
+    assert_eq!(
+        core.session(&speaker).unwrap().origin,
+        SessionOrigin::Call {
+            station: key("hall"),
+            user: Some("dad".into()),
+        }
+    );
+}

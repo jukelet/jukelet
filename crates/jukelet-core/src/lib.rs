@@ -227,6 +227,11 @@ pub enum SessionOrigin {
     Rule { rule: ConfigKey },
 }
 
+/// Several stations play on an output, and none of them started what plays there: a call of the API on the output
+/// would not say for which station's active profile it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeveralStations;
+
 /// A user of the remote, who acts in a command of playback (ADR 0013): only the rules of the output and of the household
 /// bind it (F-SES-2), and what it plays belongs to its acting profile, or without one to the household's profile
 /// (F-SES-9, ADR 0014). The host decides who a caller acts as, and checks that it may control playback, before it asks.
@@ -2004,8 +2009,8 @@ enum Enter {
 
 #[derive(Debug, Clone)]
 struct Toggled {
-    surface: SurfaceId,
-    key: usize,
+    /// The key pressed, on its surface; none for a call of the API, which marks no key.
+    key: Option<(SurfaceId, usize)>,
     /// The screen and page the surface showed, so that a late answer marks the key only while it is the same one.
     at: Option<(ScreenId, usize)>,
     /// The request the press was about: reports about another do not answer it.
@@ -4091,7 +4096,15 @@ impl Core {
                 (paused.or_else(|| self.playback.left_whose(&output, item))).unwrap_or(&asked);
             self.not_now(&output, surface, item, whose)
         });
-        let outputs = match station.toggled {
+        // A call that asks for what the output was already asked for and has not answered waits for that answer with
+        // it; any other press or call is refused until the output answers.
+        let asked = match toggle {
+            Toggle::Pause => Some(Transport::Paused),
+            Toggle::Resume => Some(Transport::Playing),
+            Toggle::Either => None,
+        };
+        let outputs = match &station.toggled {
+            Some(toggled) if asked == Some(toggled.wanted) => Vec::new(),
             Some(_) => vec![Output::Event(Event::PlayPauseRefused {
                 surface,
                 output: output.clone(),
@@ -4132,9 +4145,6 @@ impl Core {
                 (self.playback).play_pause(&output, surface, replay, toggle, whose, start_of)
             }
         };
-        let Some((surface, key)) = at else {
-            return outputs;
-        };
         let wanted = outputs.iter().find_map(|output| match output {
             Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
             Output::Effect(Effect::Resume { .. }) => Some(Transport::Playing),
@@ -4142,32 +4152,34 @@ impl Core {
         });
         let play = self.playback.current_play(&output);
         let station = &mut self.stations[s];
-        match wanted {
-            Some(wanted) => {
-                station.toggled = Some(Toggled {
-                    surface,
-                    key,
-                    at: station.navigation.at(surface),
-                    play,
-                    wanted,
-                    waited: 0,
-                });
-            }
-            None if outputs.iter().any(|output| {
-                matches!(
-                    output,
-                    Output::Event(
-                        Event::PlayPauseRefused { .. }
-                            | Event::PlayRefused { .. }
-                            | Event::ResumeRefused { .. }
-                    )
+        // A call's pause or going on waits for the output's answer as a press's does, so that what is asked next
+        // meets the state asked for rather than the one the output has not left yet.
+        if let Some(wanted) = wanted {
+            station.toggled = Some(Toggled {
+                key: at,
+                at: at.and_then(|(surface, _)| station.navigation.at(surface)),
+                play,
+                wanted,
+                waited: 0,
+            });
+            return outputs;
+        }
+        let Some((surface, key)) = at else {
+            return outputs;
+        };
+        // A refused press marks its key; otherwise the item last asked for plays again.
+        let refused = outputs.iter().any(|output| {
+            matches!(
+                output,
+                Output::Event(
+                    Event::PlayPauseRefused { .. }
+                        | Event::PlayRefused { .. }
+                        | Event::ResumeRefused { .. }
                 )
-            }) =>
-            {
-                station.navigation.refuse(surface, key)
-            }
-            // The item last asked for plays again.
-            None => {}
+            )
+        });
+        if refused {
+            station.navigation.refuse(surface, key);
         }
         outputs
     }
@@ -7334,14 +7346,19 @@ impl Core {
             // gave it.
             // A call of the API that waited goes on on the output's station, if it still has one.
             GoingOn::Skip { at, by } => match at.map_or_else(
-                || self.stations_on(&output).first().copied(),
+                || self.on_output(&output).ok().flatten(),
                 |(surface, _)| self.station_of(surface),
             ) {
                 Some(s) => {
                     let pressed = awaited.following.pressed;
-                    self.marked_as_pressed(pressed, |core| {
+                    let mut outputs = self.marked_as_pressed(pressed, |core| {
                         core.skip_to(s, at, by, awaited.following)
-                    })
+                    });
+                    // A call's answer was that it waits: what refuses it now is told as a call's refusal, for the log.
+                    if at.is_none() && outputs.iter().any(refuses) {
+                        outputs.push(Output::Event(Event::CallRefused { output }));
+                    }
+                    outputs
                 }
                 // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
                 // again.
@@ -7386,14 +7403,14 @@ impl Core {
     fn not_toggled(&mut self, s: usize, output: ConfigKey) -> Vec<Output> {
         let station = &mut self.stations[s];
         match station.toggled.take() {
-            Some(Toggled {
-                surface, key, at, ..
-            }) => {
-                if station.navigation.at(surface) == at {
+            Some(Toggled { key, at, .. }) => {
+                if let Some((surface, key)) = key
+                    && station.navigation.at(surface) == at
+                {
                     station.navigation.refuse(surface, key);
                 }
                 vec![Output::Event(Event::PlayPauseRefused {
-                    surface: Some(surface),
+                    surface: key.map(|(surface, _)| surface),
                     output,
                 })]
             }
@@ -7928,7 +7945,9 @@ impl Core {
         };
         self.surfaces.remove(&surface);
         let station = &mut self.stations[s];
-        if (station.toggled.as_ref()).is_some_and(|toggled| toggled.surface == surface) {
+        if (station.toggled.as_ref())
+            .is_some_and(|toggled| toggled.key.is_some_and(|(pressed, _)| pressed == surface))
+        {
             station.toggled = None;
         }
         station.lights.detach(surface);
@@ -10532,8 +10551,49 @@ impl Core {
     }
 
     /// The station that plays on `output`, by its place; none for an output on which no station plays.
-    fn on_output(&self, output: &ConfigKey) -> Option<usize> {
-        (self.stations.iter()).position(|station| station.output == *output)
+    fn on_output(&self, output: &ConfigKey) -> Result<Option<usize>, SeveralStations> {
+        let stations = self.stations_on(output);
+        if let [] | [_] = stations[..] {
+            return Ok(stations.first().copied());
+        }
+        let started =
+            (self.playback.session(output)).and_then(|session| match &session.whose.origin {
+                SessionOrigin::Station { station, .. }
+                | SessionOrigin::Scene { station, .. }
+                | SessionOrigin::Call { station, .. } => Some(station),
+                SessionOrigin::User { .. } | SessionOrigin::Rule { .. } => None,
+            });
+        (stations.into_iter())
+            .find(|s| started == Some(&self.stations[*s].key))
+            .map(Some)
+            .ok_or(SeveralStations)
+    }
+
+    /// The station a call of the API on the playback of `output` acts on: the only one that plays there, or, where
+    /// several do, the one whose key, scene or call started what plays there. None where no station plays there, and
+    /// [`SeveralStations`] where several do and none of them started what plays, or nothing plays: the call would not
+    /// say for whose profile it acts.
+    pub fn station_called_on(
+        &self,
+        output: &ConfigKey,
+    ) -> Result<Option<&ConfigKey>, SeveralStations> {
+        Ok(self.on_output(output)?.map(|s| &self.stations[s].key))
+    }
+
+    /// The stations that play on `output`, in the order the setup has them.
+    pub fn stations_of_output<'a>(
+        &'a self,
+        output: &'a ConfigKey,
+    ) -> impl Iterator<Item = &'a ConfigKey> + 'a {
+        (self.stations.iter())
+            .filter(move |station| station.output == *output)
+            .map(|station| &station.key)
+    }
+
+    /// Whether a station on `output` waits for the output to say what came of a pause or a going on it asked for,
+    /// which refuses any other press of play and pause or call meanwhile.
+    pub fn answer_owed(&self, output: &ConfigKey) -> bool {
+        (self.stations.iter()).any(|station| station.output == *output && station.toggled.is_some())
     }
 
     /// Whether a key of the station `station` stands for `item` now, as its active profile sees the screens, under its
@@ -10568,11 +10628,12 @@ impl Core {
         act: impl FnOnce(&mut Core, usize) -> Vec<Output>,
     ) -> Vec<Output> {
         match self.on_output(&output) {
-            Some(s) => self.as_a_call(s, |core| act(core, s)),
-            None => vec![
+            Ok(Some(s)) => self.as_a_call(s, |core| act(core, s)),
+            Ok(None) => vec![
                 Output::Event(unattached),
                 Output::Event(Event::CallRefused { output }),
             ],
+            Err(SeveralStations) => vec![Output::Event(Event::CallRefused { output })],
         }
     }
 

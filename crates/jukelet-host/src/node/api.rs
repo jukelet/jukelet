@@ -38,8 +38,8 @@ use jukelet_api::node::{
     StateReplaced, StationDetails, Unplayable,
 };
 use jukelet_api::playback::{
-    Next, Now, NowPlaying, Pause, Play, Playing, Previous, Resume, SetVolume, State, Stop,
-    VolumeSet,
+    Next, Now, NowPlaying, Pause, Play, Playing, Previous, Resume, SetVolume, SkipAsked, State,
+    Stop, VolumeSet,
 };
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid, RunScene};
 use jukelet_api::screen::{Used, Users};
@@ -385,7 +385,15 @@ impl Node {
                 reason: Some("no-such-output".into()),
             });
         }
-        let Some(station) = self.core.station_of_output(output).cloned() else {
+        let called = self.core.station_called_on(output).map_err(|_| Error {
+            kind: ErrorKind::Conflict,
+            message: format!(
+                "several stations play on the output '{output}', and none of them started what plays there: the call \
+                 would not say for whose profile it acts"
+            ),
+            reason: Some("several-stations".into()),
+        })?;
+        let Some(station) = called.cloned() else {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!("no station plays on the output '{output}'"),
@@ -437,6 +445,16 @@ impl Node {
                 ),
                 reason: Some("restricted".into()),
             }),
+            // While the output owes the answer to a pause or a going on, which a refused call leaves as it was, that
+            // is why.
+            Event::PlayPauseRefused { .. } if self.core.answer_owed(output) => Some(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "the output '{output}' has not said yet what came of the last pause or going on: ask again once \
+                     it has"
+                ),
+                reason: Some("waiting-for-output".into()),
+            }),
             Event::PlayPauseRefused { .. } | Event::SkipRefused { .. } => Some(refused(output)),
             _ => None,
         });
@@ -472,7 +490,7 @@ impl Node {
             kind: ErrorKind::Conflict,
             message: format!(
                 "nothing plays on '{output}' that can be paused now: nothing plays, what was asked for still starts, \
-                 an announcement plays over it, or the output has not answered the last play and pause"
+                 or an announcement plays over it"
             ),
             reason: Some("nothing-to-pause".into()),
         })
@@ -490,21 +508,25 @@ impl Node {
         self.call_playback(&resume.output, input, |output| Error {
             kind: ErrorKind::Conflict,
             message: format!(
-                "nothing is paused on '{output}' that can go on now: nothing is paused, an announcement plays over \
-                 it, or the output has not answered the last play and pause"
+                "nothing is paused on '{output}' that can go on now: nothing is paused, or an announcement plays \
+                 over it"
             ),
             reason: Some("nothing-to-resume".into()),
         })
     }
 
     /// `playback.next`: the next entry of the list what plays on an output came from, as the station's key does.
-    pub fn next_entry(&mut self, caller: &Caller, next: &Next) -> Result<(), Error> {
+    pub fn next_entry(&mut self, caller: &Caller, next: &Next) -> Result<SkipAsked, Error> {
         crate::permissions::check::<Next>(caller, None)?;
         self.skip_entry(caller, &next.output, true)
     }
 
     /// `playback.previous`: the entry before in the list what plays on an output came from, as the station's key does.
-    pub fn previous_entry(&mut self, caller: &Caller, previous: &Previous) -> Result<(), Error> {
+    pub fn previous_entry(
+        &mut self,
+        caller: &Caller,
+        previous: &Previous,
+    ) -> Result<SkipAsked, Error> {
         crate::permissions::check::<Previous>(caller, None)?;
         self.skip_entry(caller, &previous.output, false)
     }
@@ -515,7 +537,7 @@ impl Node {
         caller: &Caller,
         output: &ConfigKey,
         forward: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<SkipAsked, Error> {
         self.station_called(caller, output)?;
         let input = Input::Skip {
             output: output.clone(),
@@ -528,6 +550,11 @@ impl Node {
                 "there is no {which} entry for what plays on '{output}': it came from no list, or is at that end of it"
             ),
             reason: Some("nothing-to-skip".into()),
+        })?;
+        // An entry whose source has not answered yet is asked again as time goes by: the call does not hold the node
+        // for it, and says so.
+        Ok(SkipAsked {
+            waiting: self.describing_next.contains_key(output),
         })
     }
 

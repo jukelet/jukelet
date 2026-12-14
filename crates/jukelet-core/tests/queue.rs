@@ -1080,3 +1080,61 @@ fn artist_asks_for_nothing_for_an_entry_inside_nothing() {
         "{outputs:?}"
     );
 }
+
+/// Next by a call of the API that waits for the node to describe its entry is answered before the entry is known; what
+/// refuses it then is told as a call's refusal, which nobody waits for any longer.
+#[test]
+fn a_call_s_next_that_waits_for_its_entry_tells_its_refusal_as_a_call_s() {
+    let config = with_keys(json!({
+        "screens": { "home": {
+            "behaviours": { "core.next": "group" },
+            "placements": { "mango": { "order": 4, "item": MANGO } }
+        } }
+    }));
+    let mut core = Core::new(setup(&config));
+    let home = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let (play, _, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let waits = core.step(Input::Skip {
+        output: key("speaker"),
+        forward: true,
+    });
+    assert!(
+        effects(&waits).contains(&&Effect::DescribeNext {
+            output: key("speaker"),
+            item: id(MANGO),
+        }),
+        "{waits:?}"
+    );
+    assert!(
+        !waits.contains(&Output::Event(Event::CallRefused {
+            output: key("speaker")
+        })),
+        "the call waits: {waits:?}"
+    );
+    // The source does not have Mango: the queue has nothing after it, and the call's next is refused.
+    let refused = core.step(Input::NextDescribed {
+        output: key("speaker"),
+        item: id(MANGO),
+        refused: None,
+    });
+    assert_eq!(asked(&refused), None);
+    assert!(
+        refused.contains(&Output::Event(Event::CallRefused {
+            output: key("speaker")
+        })),
+        "{refused:?}"
+    );
+}
