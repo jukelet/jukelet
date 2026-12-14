@@ -1350,6 +1350,9 @@ name = "jukelet-plugin-api"
 version = "0.0.0"
 dependencies = [
  "jukelet-api",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
  "syn 2.0.119",
  "wit-parser",
 ]
