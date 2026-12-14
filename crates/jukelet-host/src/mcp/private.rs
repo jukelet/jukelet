@@ -152,7 +152,8 @@ pub enum Rule {
     /// Its fields name no profile, or one that a station offers, at any depth: a `profile` and the keys of a map
     /// `profiles` anywhere in its arguments are checked as `profile` is for [`Rule::AboutProfile`]; but taking a tile away also takes it out of the lists of the profiles that hid it, a
     /// private profile's among them. An answer whose edits change a profile that no station offers is not given,
-    /// whether the change was made or only looked at.
+    /// whether the change was made or only looked at, and the lines of its patch that name one read `private`
+    /// ([`masked_patch`]).
     Edits,
 }
 
@@ -386,6 +387,82 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
     }
 }
 
+/// The lines of a change's patch as an assistant is given them: each line that names a profile no station offers, as
+/// `profile: dad` of a key that switches to it or a key of a map `profiles` (a screen's behaviours for a profile, the
+/// household's profiles), reads `private` in place of what it says. A patch has no lines around those it changes, so a
+/// map `profiles` is followed only through the lines of one hunk, by their indentation; a line that might name such a
+/// profile is read as one that does.
+pub fn masked_patch(patch: &str, offer: &Offer) -> String {
+    let offered = |key: &str| {
+        let key = key.trim().trim_matches(|c| c == '"' || c == '\'');
+        offer.offered.contains(key)
+    };
+    // The indentation of a line `profiles:` whose map follows, that of its keys, and whether the key the lines are
+    // under now names a profile no station offers.
+    let mut block: Option<(usize, Option<usize>, bool)> = None;
+    let mut lines = Vec::new();
+    for line in patch.lines() {
+        let body = (line.strip_prefix('+').or_else(|| line.strip_prefix('-')))
+            .filter(|_| !line.starts_with("+++") && !line.starts_with("---"));
+        let Some(body) = body else {
+            block = None;
+            lines.push(line.to_owned());
+            continue;
+        };
+        let sign = &line[..1];
+        let content = body.trim_start();
+        let indent = body.len() - content.len();
+        let mut hidden = false;
+        if let Some((at, child, under)) = block.as_mut() {
+            if indent <= *at || content.is_empty() {
+                block = None;
+            } else {
+                let child = *child.get_or_insert(indent);
+                if indent <= child {
+                    let key = content.trim_start_matches("- ");
+                    let key = key.split(':').next().unwrap_or_default();
+                    *under = !offered(key);
+                }
+                hidden = *under;
+            }
+        }
+        // `profile: <key>`, wherever on the line.
+        for (at, _) in content.match_indices("profile:") {
+            let value = content[at + "profile:".len()..].trim_start();
+            let value = value
+                .split(|c: char| c == ',' || c == '}' || c == ']' || c.is_whitespace())
+                .next()
+                .unwrap_or_default();
+            hidden |= !value.is_empty() && !offered(value);
+        }
+        // `profiles: { <key>: ... }` on one line: every key of the flow is read as a profile's.
+        if let Some(at) = content.find("profiles:") {
+            let flow = content[at + "profiles:".len()..].trim();
+            if flow.is_empty() {
+                block = Some((indent, None, false));
+            } else {
+                // Each word before a colon is a key; the text after the last colon is a value.
+                let parts: Vec<&str> = flow.split(':').collect();
+                for part in &parts[..parts.len() - 1] {
+                    let key = (part.rsplit(|c: char| c == '{' || c == ',' || c.is_whitespace()))
+                        .next()
+                        .unwrap_or_default();
+                    hidden |= !key.is_empty() && !key.contains('.') && !offered(key);
+                }
+            }
+        }
+        lines.push(match hidden {
+            true => format!("{sign}{}{PRIVATE}", " ".repeat(indent)),
+            false => line.to_owned(),
+        });
+    }
+    let mut masked = lines.join("\n");
+    if patch.ends_with('\n') {
+        masked.push('\n');
+    }
+    masked
+}
+
 /// The profiles a value names, at any depth: the text of every field `profile`, and the keys of every map `profiles`.
 fn named_profiles(value: &Value, found: &mut Vec<String>) {
     match value {
@@ -465,6 +542,11 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             });
             if names_hidden {
                 return Err(EDITS_OF_PRIVATE);
+            }
+            if let Some(patch) = answer.get_mut("patch")
+                && let Some(text) = patch.as_str()
+            {
+                *patch = json!(masked_patch(text, offer));
             }
         }
         // Fields are changed only where they are, so that an answer keeps its shape.
@@ -871,6 +953,48 @@ mod tests {
             json!({ "profile": "mia", "counter": "daily" })
         );
         assert!(!given.to_string().contains("dad"), "{given}");
+    }
+
+    /// The lines of a patch that name a profile no station offers read `private`: a key that switches to it, a
+    /// screen's behaviours for it in a block or a flow, and the lines under its key; the lines of offered profiles and
+    /// the rest stay as they are.
+    #[test]
+    fn a_patch_names_no_private_profile() {
+        let patch = "--- a/home.yaml\n+++ b/home.yaml\n@@ -10,9 +9,0 @@\n\
+-      dad: { order: 10, action: profile.switch, with: { profile: dad } }\n\
+-      mia: { order: 20, action: profile.switch, with: { profile: mia } }\n\
+-      radio:\n\
+-        behaviours:\n\
+-          profiles:\n\
+-            dad:\n\
+-              core.next: none\n\
+-            mia: { core.next: none }\n\
+-        label: Radio\n\
+@@ -30 +20 @@\n\
+-    behaviours: { profiles: { dad: { core.next: none } } }\n\
++    behaviours: { profiles: { mia: { core.next: none } } }\n";
+        let masked = masked_patch(patch, &offered());
+        assert_eq!(
+            masked,
+            "--- a/home.yaml\n+++ b/home.yaml\n@@ -10,9 +9,0 @@\n\
+-      private\n\
+-      mia: { order: 20, action: profile.switch, with: { profile: mia } }\n\
+-      radio:\n\
+-        behaviours:\n\
+-          profiles:\n\
+-            private\n\
+-              private\n\
+-            mia: { core.next: none }\n\
+-        label: Radio\n\
+@@ -30 +20 @@\n\
+-    private\n\
++    behaviours: { profiles: { mia: { core.next: none } } }\n"
+        );
+        let answer = json!({ "key": "dad", "made": true, "edits": [], "patch": patch });
+        assert_eq!(
+            after(Rule::Edits, answer, &offered()).unwrap()["patch"],
+            json!(masked)
+        );
     }
 
     /// A change that names a profile no station offers anywhere in its arguments is not asked of the node, whether the
