@@ -124,6 +124,7 @@ pub fn withhold_untold(
         path: Vec::new(),
         told,
         withheld,
+        by_value: false,
     };
     for (key, value) in document.iter_mut() {
         walk.path.push(key.clone());
@@ -387,11 +388,16 @@ struct Walk<'a> {
     path: Vec<String>,
     told: &'a dyn Fn(&str) -> bool,
     withheld: &'a mut Vec<Vec<String>>,
+    /// Whether a value withheld within a list is said by its own path, not the list's.
+    by_value: bool,
 }
 
 impl Walk<'_> {
     fn withhold(&mut self, within: &Within) {
-        let path = within.list.clone().unwrap_or_else(|| self.path.clone());
+        let path = match self.by_value {
+            true => self.path.clone(),
+            false => within.list.clone().unwrap_or_else(|| self.path.clone()),
+        };
         if !self.withheld.contains(&path) {
             self.withheld.push(path);
         }
@@ -464,40 +470,68 @@ impl Walk<'_> {
 /// checked by [`Withholding::keeps`] before it is written, whatever paths it names, a whole section or the documents as
 /// a whole too; what it writes back as it was shown, `private` in place of a profile's key, is put back first
 /// ([`Withholding::unmasked`]). What grants access is not judged so: a caller that may edit it sets it anew.
+///
+/// What is withheld is judged where it is: an entry left out whole, a value that reads `private`, and an element of a
+/// list that holds such a value, as a step of a rule's `then` that plays for a hidden profile. Such an element is known
+/// by what it is, not by where it stands, so the caller may add, change, move and take away the other elements of its
+/// list; only the element itself must stay as written.
 #[derive(Debug, Clone)]
 pub struct Withholding {
     /// The keys of the profiles the caller may not be told of.
     pub hidden: BTreeSet<String>,
 }
 
-/// What is withheld of a document, by path: its value, and where each value at or within it is written (the layer
-/// and the document, not the line, which an edit elsewhere in the document moves).
-type View =
-    std::collections::BTreeMap<Vec<String>, (Option<Value>, Vec<(Vec<String>, Option<String>)>)>;
+/// What of a document is withheld, by kind.
+#[derive(Debug, Default)]
+struct Hidden {
+    /// The entries left out whole, by their paths.
+    entries: Vec<Vec<String>>,
+    /// The values that read `private`, outside lists, by their paths: a profile's key, or a key that opens a screen left
+    /// out.
+    values: Vec<Vec<String>>,
+    /// The lists with elements that hold such a value, by their paths, with the indices of those elements.
+    lists: std::collections::BTreeMap<Vec<String>, BTreeSet<usize>>,
+}
+
+/// What a path of a document holds, as far as a step must keep it: its value, and where each value at or within it is
+/// written (the layer and the document, not the line, which an edit elsewhere in the document moves).
+type Kept = (Option<Value>, Vec<(Vec<String>, Option<String>)>);
 
 impl Withholding {
     /// The document as the caller is shown it, as far as profiles go: what is profiles' it may not be told of alone
-    /// left out, and their keys read `private` elsewhere; with the paths of what was withheld so.
-    fn shown(&self, document: &Map<String, Value>) -> (Map<String, Value>, Vec<Vec<String>>) {
+    /// left out, and their keys read `private` elsewhere; with what was withheld so.
+    fn shown(&self, document: &Map<String, Value>) -> (Map<String, Value>, Hidden) {
         let untold = |key: &str| self.hidden.contains(key);
-        let owned = owned(document, &untold);
+        let mut hidden = Hidden {
+            entries: owned(document, &untold),
+            ..Hidden::default()
+        };
         let mut shown = document.clone();
-        let mut paths = Vec::new();
-        leave_out(&mut shown, &owned, &mut paths);
+        let mut jumps = Vec::new();
+        leave_out(&mut shown, &hidden.entries, &mut jumps);
         // A section is listed for what was left out of it; what is left out is the entries.
-        paths.retain(|path| path.len() > 1);
-        paths.extend(owned);
+        jumps.retain(|path| path.len() > 1);
         // What grants access is withheld of every caller, and is not this.
-        let mut secrets = Vec::new();
-        withhold(&mut document.clone(), &BTreeSet::new(), &mut secrets);
-        let mut masked = Vec::new();
-        withhold(&mut shown, &self.hidden, &mut masked);
-        paths.extend(masked.into_iter().filter(|path| !secrets.contains(path)));
-        (shown, paths)
+        let secrets = withheld_values(document, &|_| true);
+        let told = |key: &str| !self.hidden.contains(key);
+        let masked = withheld_values(&shown, &told);
+        withhold(&mut shown, &self.hidden, &mut Vec::new());
+        for path in jumps
+            .into_iter()
+            .chain(masked.into_iter().filter(|path| !secrets.contains(path)))
+        {
+            match outermost_list(document, &path) {
+                Some((list, index)) => drop(hidden.lists.entry(list).or_default().insert(index)),
+                None => hidden.values.push(path),
+            }
+        }
+        (shown, hidden)
     }
 
     /// `edits` with each `private` that stands where the caller is shown `private` for a profile's key in `document`,
-    /// the documents as they are, put back to that key: what was saved as it was shown changes nothing there.
+    /// the documents as they are, put back to that key: what was saved as it was shown changes nothing there. An
+    /// element of a list is known by what it is: an element written as one that was shown is put back to what it
+    /// stands for, wherever it now stands in its list.
     pub fn unmasked(&self, document: &Map<String, Value>, edits: &[Edit]) -> Vec<Edit> {
         let (shown, _) = self.shown(document);
         let mut edits = edits.to_vec();
@@ -509,9 +543,12 @@ impl Withholding {
         edits
     }
 
-    /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was,
-    /// value and place: refused as at a key in use otherwise, which tells the caller no more than that something it is
-    /// not shown is there. `origin` says where a path's value is written in each.
+    /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was:
+    /// each entry left out and each value that reads `private`, with where it is written, and each element of a list
+    /// that holds such a value, wherever it stands in its list. Refused otherwise: as at a key in use where an entry
+    /// would change, which tells the caller no more than that something it is not shown has that key; as a value that
+    /// holds something the caller is not shown where a value or an element would. `origin` says where a path's value
+    /// is written in each.
     pub fn keeps(
         &self,
         before: &Map<String, Value>,
@@ -519,36 +556,117 @@ impl Withholding {
         origin_before: &dyn Fn(&[String]) -> Option<String>,
         origin_after: &dyn Fn(&[String]) -> Option<String>,
     ) -> Result<(), Error> {
-        let mut paths = self.shown(before).1;
-        paths.extend(self.shown(after).1);
-        let view =
-            |document: &Map<String, Value>, origin: &dyn Fn(&[String]) -> Option<String>| -> View {
-                (paths.iter())
-                    .map(|path| {
-                        let value = at(document, path).cloned();
-                        let mut places = Vec::new();
-                        if let Some(value) = &value {
-                            placed(path.clone(), value, origin, &mut places);
-                        }
-                        (path.clone(), (value, places))
-                    })
-                    .collect()
-            };
-        match view(before, origin_before) == view(after, origin_after) {
-            true => Ok(()),
-            false => Err(taken()),
+        let (_, mut hidden) = self.shown(before);
+        let (_, also) = self.shown(after);
+        hidden.entries.extend(also.entries.iter().cloned());
+        hidden.values.extend(also.values.iter().cloned());
+        let lists: BTreeSet<Vec<String>> = (hidden.lists.keys().chain(also.lists.keys()))
+            .cloned()
+            .collect();
+        let kept = |document: &Map<String, Value>,
+                    origin: &dyn Fn(&[String]) -> Option<String>,
+                    path: &[String]|
+         -> Kept {
+            let value = at(document, path).cloned();
+            let mut places = Vec::new();
+            if let Some(value) = &value {
+                placed(path.to_vec(), value, origin, &mut places);
+            }
+            (value, places)
+        };
+        let same = |path: &Vec<String>| {
+            kept(before, origin_before, path) == kept(after, origin_after, path)
+        };
+        if !hidden.entries.iter().all(same) {
+            return Err(taken());
         }
+        if !hidden.values.iter().all(same) {
+            return Err(withheld_value());
+        }
+        for list in &lists {
+            // The elements that hold what is withheld, by what they are, wherever they stand.
+            let elements = |document: &Map<String, Value>, of: &Hidden| -> Vec<String> {
+                let values = at(document, list).and_then(Value::as_array);
+                let indices = of.lists.get(list).into_iter().flatten();
+                let mut held: Vec<String> = (indices.filter_map(|index| values?.get(*index)))
+                    .map(Value::to_string)
+                    .collect();
+                held.sort();
+                held
+            };
+            // A list is one value to where it is written: it stays in its document.
+            let place = |document: &Map<String, Value>,
+                         origin: &dyn Fn(&[String]) -> Option<String>| {
+                at(document, list).map(|_| origin(list))
+            };
+            if elements(before, &hidden) != elements(after, &also)
+                || place(before, origin_before) != place(after, origin_after)
+            {
+                return Err(withheld_value());
+            }
+        }
+        Ok(())
     }
 }
 
-/// The refusal of a step that would change what is withheld of its caller: the words of a key in use, the same for a
-/// rule, a screen and a value within something shared.
+/// The refusal of a step that would change an entry left out for its caller: the words of a key in use, the same for a
+/// rule and a screen, which tell no more than that the key is taken.
 pub fn taken() -> Error {
     Error {
         kind: ErrorKind::Conflict,
         message: "this key is in use; choose another".into(),
         reason: Some("taken".into()),
     }
+}
+
+/// The refusal of a step that would change or take away a value the caller is shown as `private`, or the element of a
+/// list that holds one.
+pub fn withheld_value() -> Error {
+    Error {
+        kind: ErrorKind::Conflict,
+        message:
+            "this value holds something you are not shown; it cannot be changed or removed here"
+                .into(),
+        reason: Some("withheld".into()),
+    }
+}
+
+/// The paths of the values of `document` that [`withhold_untold`] withholds with the profiles `told`, each by its own
+/// path, within a list too.
+fn withheld_values(document: &Map<String, Value>, told: &dyn Fn(&str) -> bool) -> Vec<Vec<String>> {
+    let mut document = document.clone();
+    let mut withheld = Vec::new();
+    let mut walk = Walk {
+        path: Vec::new(),
+        told,
+        withheld: &mut withheld,
+        by_value: true,
+    };
+    for (key, value) in &mut document {
+        walk.path.push(key.clone());
+        walk.value(value, Within::default());
+        walk.path.pop();
+    }
+    withheld
+}
+
+/// The outermost list on the way to `path` in `document`, by its path, and the index of the element `path` is in.
+fn outermost_list(document: &Map<String, Value>, path: &[String]) -> Option<(Vec<String>, usize)> {
+    let (first, rest) = path.split_first()?;
+    let mut value = document.get(first)?;
+    let mut within = vec![first.clone()];
+    for key in rest {
+        match value {
+            Value::Array(values) => {
+                return Some((within, key.parse().ok()?))
+                    .filter(|(_, index)| *index < values.len());
+            }
+            Value::Object(map) => value = map.get(key)?,
+            _ => return None,
+        }
+        within.push(key.clone());
+    }
+    None
 }
 
 /// The value at `path` of `document`; a list's element by its index.
@@ -587,7 +705,9 @@ fn placed(
     }
 }
 
-/// Puts back, within `value` set at `path`, each `private` where `shown` has `private` for a key of `document`.
+/// Puts back, within `value` set at `path`, each `private` where `shown` has `private` for a key of `document`: in a
+/// map by its place, and in a list by what an element is, as an element written as one `shown` has at some index is put
+/// back to what `document` has at that index.
 fn unmask(
     value: &mut Value,
     path: &mut Vec<String>,
@@ -611,10 +731,28 @@ fn unmask(
             }
         }
         Value::Array(values) => {
-            for (index, value) in values.iter_mut().enumerate() {
-                path.push(index.to_string());
-                unmask(value, path, shown, document);
-                path.pop();
+            let shown_list = at(shown, path)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let written_list = at(document, path)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut taken = vec![false; shown_list.len()];
+            for value in values.iter_mut() {
+                // An element as it was shown, with what it stands for written otherwise: the first such not taken yet.
+                let found = (0..shown_list.len()).find(|&index| {
+                    !taken[index]
+                        && shown_list[index] == *value
+                        && written_list.get(index) != Some(value)
+                });
+                if let Some(index) = found {
+                    taken[index] = true;
+                    if let Some(written) = written_list.get(index) {
+                        *value = written.clone();
+                    }
+                }
             }
         }
         _ => {}

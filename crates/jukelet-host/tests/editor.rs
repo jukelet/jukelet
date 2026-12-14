@@ -1315,6 +1315,103 @@ fn a_document_is_named_within_the_folder_of_the_household() {
     assert_eq!(document("quiet"), "[withheld]");
 }
 
+/// A value the caller is shown as `private` within a list, as the profile a step of a rule plays for (the household's
+/// own, which a rule may name though it is private), holds that step and not the list: the caller adds steps before and after it and changes the others, and the step stays as
+/// written, wherever it now stands; taking it away or changing it is refused, saying why.
+#[test]
+fn a_step_that_plays_for_a_hidden_profile_is_kept_as_the_others_change() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-step");
+    let rule = json!({
+        "scope": "household",
+        "when": { "time": "07:00" },
+        "then": [
+            { "do": "play", "with": { "item": { "source": "catalogue", "path": "trojka" }, "profile": "ola" } },
+            { "do": "playback.stop" },
+        ],
+    });
+    node.change_configuration(
+        &Caller::local(),
+        &change(&[
+            set(&["household", "profile"], json!("ola")),
+            set(&["rules", "switch-back"], rule),
+        ]),
+    )
+    .unwrap();
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = |node: &mut Node| -> Vec<Value> {
+        let rules = node
+            .config_get(
+                &member,
+                &Get {
+                    section: Some("rules".into()),
+                },
+            )
+            .unwrap();
+        rules.configuration["rules"]["switch-back"]["then"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let then = shown(&mut node);
+    assert_eq!(then[0]["with"]["profile"], "private", "{then:?}");
+    let (olas, stop) = (then[0].clone(), then[1].clone());
+    let volume = json!({ "do": "volume.set", "with": { "percent": 20 } });
+    let written = || {
+        let layers = Layers::read(&folder).unwrap();
+        layers.effective().unwrap().document()["rules"]["switch-back"]["then"].clone()
+    };
+    let with_ola = written()[0].clone();
+    assert_eq!(with_ola["with"]["profile"], "ola");
+    let path = ["rules", "switch-back", "then"];
+    // A third step after them, one before them, and the other step changed: Ola's step stays as written.
+    for then in [
+        json!([olas.clone(), stop.clone(), volume.clone()]),
+        json!([volume.clone(), olas.clone(), stop.clone()]),
+        json!([olas.clone(), volume.clone()]),
+    ] {
+        node.change_configuration(&member, &change(&[set(&path, then.clone())]))
+            .unwrap_or_else(|error| panic!("{then}: {error:?}"));
+        let now = written();
+        let index = (then.as_array().unwrap().iter())
+            .position(|step| *step == olas)
+            .unwrap();
+        assert_eq!(now[index], with_ola, "{now}");
+        assert_eq!(
+            now.as_array().unwrap().len(),
+            then.as_array().unwrap().len(),
+            "{now}"
+        );
+    }
+    // Taking Ola's step away, or changing it, is refused, saying why; nothing is written.
+    let before = written();
+    let mut changed = olas.clone();
+    changed["with"]["item"]["path"] = json!("album");
+    for then in [json!([volume.clone()]), json!([changed, volume.clone()])] {
+        let error = node
+            .change_configuration(&member, &change(&[set(&path, then.clone())]))
+            .unwrap_err();
+        assert_eq!(
+            error.kind,
+            jukelet_api::error::ErrorKind::Conflict,
+            "{then}: {error:?}"
+        );
+        assert_eq!(
+            error.reason.as_deref(),
+            Some("withheld"),
+            "{then}: {error:?}"
+        );
+        assert_eq!(
+            error.message,
+            "this value holds something you are not shown; it cannot be changed or removed here"
+        );
+    }
+    assert_eq!(written(), before);
+}
+
 /// That `error` refuses a step as at a key in use, as one that would change what is withheld from its caller is.
 fn assert_taken(error: &jukelet_api::error::Error) {
     assert_eq!(
