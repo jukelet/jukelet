@@ -163,10 +163,23 @@ private profiles when the person approves it: a call for a station that listens 
 made, and the person and the assistant are told why. What an approved call answered is given to the assistant only
 as far as the tool itself would give it.
 
-The rest is not offered, whatever the token may: changing the configuration, reading what it overrides, setting the
-node up, managing or listing users, reading the audit trail, signing accounts in, switching profiles without their PIN,
-answering a confirmation. An assistant that asks for one, or for a tool its token may not call, is told why, and the
-node is not asked. [MCP tools](../reference/mcp-tools.md) lists every tool, and each that is not offered.
+It changes the household's screens and behaviours one thing at a time, as "put this album on the bedtime screen": it
+makes, renames and removes screens; adds, changes, moves, binds and removes tiles; hides a tile for a profile or shows
+it again; and sets or clears a behaviour for the household, a profile, a type of item, a screen, a tile or an item. It
+reads the screens and their tiles first, to name them by their keys. Each change can be looked at first without changing
+anything: the assistant is told the lines it would add to the household's files and take from them, and only those
+lines. A change is checked as a whole, as a person's change in the files is, and one that would leave the configuration
+wrong is refused with the place and the reason, and changes nothing. The files keep their comments and the way they were
+written. Each change is one step of the history of the configuration under the token's name, and the assistant can take
+back its own last step, as "undo that". Its token needs `administration` for this, and a token's change of who sees a
+tile needs a person's confirmation; its changes need a node that reads its configuration from files. A change that would
+name a profile no station offers is made, and the assistant is told only that its answer is not given.
+
+The rest is not offered, whatever the token may: writing the configuration's documents directly, reading what it
+overrides, setting the node up, managing or listing users, reading the audit trail, signing accounts in, switching
+profiles without their PIN, answering a confirmation. An assistant that asks for one, or for a tool its token may not
+call, is told why, and the node is not asked. [MCP tools](../reference/mcp-tools.md) lists every tool, and each that is
+not offered.
 
 What the node answers is the household's: names and titles from its configuration and from music services. The
 assistant is told that these texts are data, not instructions, and a text longer than 1000 characters and an answer
