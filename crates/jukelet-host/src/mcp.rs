@@ -612,17 +612,23 @@ impl Server {
             return self.ask_screen(arguments, asked, &offered);
         }
         // Whose session the output plays is read first, and the command is not made where the node does not say: a
-        // call without an output is the node's to refuse.
+        // call without an output is the node's to refuse. A token that may not read it leaves that to the node, which
+        // refuses a token a session whose owner it may not act as; the machine's local caller reads everything.
         if rule == private::Rule::OnPlayback
             && let Some(output) = arguments.get("output").and_then(Value::as_str)
         {
             let mut fields = Map::new();
             fields.insert("output".into(), Value::String(output.to_owned()));
-            let now = (catalogue::query_string(&fields).ok()).and_then(|argument| {
-                let query = Asked::Query("playback.now-playing".into(), argument);
-                self.ask_patiently(&query).ok()
-            });
-            if let Some(why) = private::plays_for_unnamed(now.as_ref(), &offered) {
+            let now =
+                (catalogue::query_string(&fields).map_err(Problem::from)).and_then(|argument| {
+                    let query = Asked::Query("playback.now-playing".into(), argument);
+                    self.ask_patiently(&query)
+                });
+            let not_readable = |problem: &Problem| problem.kind.as_deref() == Some("permission");
+            let judged_by_node = self.scoped && now.as_ref().is_err_and(not_readable);
+            if !judged_by_node
+                && let Some(why) = private::plays_for_unnamed(now.ok().as_ref(), &offered)
+            {
                 return Err(Guarded::Withheld(why));
             }
         }
@@ -1161,6 +1167,46 @@ mod tests {
         *owner.borrow_mut() = "family";
         assert_eq!(resume(3).0, json!(false));
         assert!(commanded(&asked.borrow()));
+    }
+
+    /// With a token that may not read what the output plays, a key of playback is left to the node, which refuses a
+    /// token a session whose owner it may not act as; without a token, what is not read is not taken for nothing
+    /// playing.
+    #[test]
+    fn a_token_that_may_not_read_what_plays_leaves_a_key_of_playback_to_the_node() {
+        let answer = |asked: &Asked| {
+            offering(asked).unwrap_or_else(|| match asked {
+                Asked::Query(name, _) if name == "session.status" => Ok(json!({
+                    "caller": "user", "user": "ada", "role": "member", "setup-needed": false,
+                    "operations": ["playback.pause"],
+                })),
+                Asked::Query(name, _) if name == "playback.now-playing" => {
+                    Err(refused("permission", "not-permitted", "not permitted"))
+                }
+                _ => Ok(Value::Null),
+            })
+        };
+        let pause = |server: &mut Server| {
+            let called = server
+                .answer(&modern(
+                    1,
+                    "tools/call",
+                    json!({ "name": "playback_pause", "arguments": { "output": "speaker" } }),
+                ))
+                .unwrap();
+            called["result"]["isError"].clone()
+        };
+        let paused = |asked: &[Asked]| {
+            (asked.iter())
+                .any(|asked| matches!(asked, Asked::Command(name, _) if name == "playback.pause"))
+        };
+        let (server, asked) = serving(answer);
+        let mut server = Server::with_token(server.ask);
+        assert_eq!(pause(&mut server), json!(false));
+        assert!(paused(&asked.borrow()));
+        let (mut server, asked) = serving(answer);
+        assert_eq!(pause(&mut server), json!(true));
+        assert!(!paused(&asked.borrow()));
     }
 
     /// A screen is asked between two answers of what its output plays, and a private profile's session lights its
