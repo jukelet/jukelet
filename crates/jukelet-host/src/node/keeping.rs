@@ -213,6 +213,24 @@ impl Node {
         }
     }
 
+    /// The present household date as far as the trim goes by it, for what an answer says the household keeps: none
+    /// while the node knows no date, or while it waits to trust a date that jumped ahead ([`Self::date_holds`]), as
+    /// the trim then erases nothing by it. An answer that cut a period, or named what is erased, by such a date would
+    /// give an empty chart and call erased what is kept.
+    pub(super) fn date_trimmed_by(&self) -> Option<Date> {
+        let now = self.core.now()?;
+        if self.keeping.waiting.is_some() {
+            return None;
+        }
+        let Some((last, at)) = self.keeping.trimmed_on else {
+            return Some(now.date);
+        };
+        let days_run =
+            i32::try_from((self.running.saturating_sub(at)).as_secs() / 86_400).unwrap_or(i32::MAX);
+        (now.date.days() <= last.days().saturating_add(1).saturating_add(days_run))
+            .then_some(now.date)
+    }
+
     /// Whether a trim may use the household date of `now`: one not more than a day past the last trim's, beyond the days
     /// the node ran since, or one past which the node has run for [`DATE_CONFIRMED_AFTER`] with a trusted time that
     /// moves on.

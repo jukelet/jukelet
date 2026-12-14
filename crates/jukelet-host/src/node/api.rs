@@ -1714,7 +1714,7 @@ impl Node {
                 reason: Some("period-too-long".into()),
             });
         }
-        let today = self.core.now().map(|now| now.date);
+        let today = self.date_trimmed_by();
         let kept = today.map(|today| self.config.history.totals.first_kept(today));
         let trimmed = kept.filter(|kept| first < *kept);
         Ok((
@@ -1879,12 +1879,12 @@ impl Node {
             jukelet_core::config::Period::Days(days) => format!("{days}d"),
             jukelet_core::config::Period::Years(years) => format!("{years}y"),
         };
-        let keeps_from = self.core.now().map(|now| KeepsFrom {
-            today: now.date.to_string(),
+        let keeps_from = self.date_trimmed_by().map(|today| KeepsFrom {
+            today: today.to_string(),
             detail: (settings.detail)
-                .map_or(now.date, |detail| detail.first_kept(now.date))
+                .map_or(today, |detail| detail.first_kept(today))
                 .to_string(),
-            totals: settings.totals.first_kept(now.date).to_string(),
+            totals: settings.totals.first_kept(today).to_string(),
         });
         Ok(Kept {
             profile: profile.clone(),

@@ -2330,7 +2330,7 @@
                 "type": "null"
               }
             ],
-            "description": "The first household dates of plays and of totals that the household keeps as of the present date; missing\nwhile the node does not know that date."
+            "description": "The first household dates of plays and of totals that the household keeps as of the present date; missing\nwhile the node does not go by that date: it knows none, or waits to trust one its clock jumped ahead to, by\nwhich it erases nothing."
           },
           "oldest-play": {
             "description": "The household date of the oldest play the history keeps; missing where it keeps none with a date.",
@@ -5392,7 +5392,7 @@
             "type": "array"
           },
           "kept-from": {
-            "description": "The first date of the period whose totals the household still keeps, where the period begins before it: the\ntotals of the dates before it have been erased, or are erased at the node's next trim. Missing where the period\nbegins within what the household keeps, and where the node does not know the present date.",
+            "description": "The first date of the period whose totals the household still keeps, where the period begins before it: the\ntotals of the dates before it have been erased, or are erased at the node's next trim. Missing where the period\nbegins within what the household keeps, and where the node does not go by a present date: it knows none, or\nwaits to trust one its clock jumped ahead to, by which it erases nothing.",
             "type": [
               "string",
               "null"
@@ -5425,7 +5425,7 @@
       },
       "StatisticsListening": {
         "additionalProperties": false,
-        "description": "`statistics.listening`: how long a profile listened on each household date of a period, and how many plays started\non it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them\nand both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node\nkeeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long\nperiod.\n\nWhat it does not count: plays recorded since the node last added to the totals, which it does every quarter of an\nhour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node\nfirst read a clock, which have no date; and what the profile played while its history was not kept, as nothing is\nrecorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those\nwhose totals the household keeps (`kept-from`) are not given, nor the dates after the present one.\n\nThe totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:\na profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only\na caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a\nprofile the household does not have.",
+        "description": "`statistics.listening`: how long a profile listened on each household date of a period, and how many plays started\non it (F-STAT-3, ADR 0017), for a chart: the dates from `from` to `to`, both household dates as ISO 8601 writes them\nand both in the period, at most 366 of them; `from` after `to` is refused. The answer is made of the totals the node\nkeeps of the profile's history, a record a day, and not of the plays themselves, so that it stays quick for a long\nperiod.\n\nWhat it does not count: plays recorded since the node last added to the totals, which it does every quarter of an\nhour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node\nfirst read a clock, which have no date; and what the profile played while its history was not kept, as nothing is\nrecorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those\nwhose totals the household keeps (`kept-from`) are not given, nor the dates after the present one; while the node\ndoes not go by the present date, as while it waits to trust a date its clock jumped ahead to, it cuts neither.\n\nThe totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:\na profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only\na caller that may view the profile's history reads them; anyone else is answered `no-such-profile`, as for a\nprofile the household does not have.",
         "properties": {
           "from": {
             "type": "string"

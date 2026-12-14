@@ -2335,7 +2335,8 @@ export interface components {
             household: components["schemas"]["HistorySwitches"];
             /**
              * @description The first household dates of plays and of totals that the household keeps as of the present date; missing
-             *     while the node does not know that date.
+             *     while the node does not go by that date: it knows none, or waits to trust one its clock jumped ahead to, by
+             *     which it erases nothing.
              */
             "keeps-from"?: components["schemas"]["HistoryKeepsFrom"] | null;
             /** @description The household date of the oldest play the history keeps; missing where it keeps none with a date. */
@@ -3607,7 +3608,8 @@ export interface components {
             /**
              * @description The first date of the period whose totals the household still keeps, where the period begins before it: the
              *     totals of the dates before it have been erased, or are erased at the node's next trim. Missing where the period
-             *     begins within what the household keeps, and where the node does not know the present date.
+             *     begins within what the household keeps, and where the node does not go by a present date: it knows none, or
+             *     waits to trust one its clock jumped ahead to, by which it erases nothing.
              */
             "kept-from"?: string | null;
             profile: string;
@@ -3631,7 +3633,8 @@ export interface components {
          *     hour; the time heard of a play whose end is not added yet, as one that still plays; plays from before the node
          *     first read a clock, which have no date; and what the profile played while its history was not kept, as nothing is
          *     recorded then. A play counts to the date it started on, also when it is heard past midnight. The dates before those
-         *     whose totals the household keeps (`kept-from`) are not given, nor the dates after the present one.
+         *     whose totals the household keeps (`kept-from`) are not given, nor the dates after the present one; while the node
+         *     does not go by the present date, as while it waits to trust a date its clock jumped ahead to, it cuts neither.
          *
          *     The totals of plays follow the profile's history, not its switch of statistics, which is of presses and the like:
          *     a profile whose history is not kept answers `not-recorded`, with what was counted before it was switched off. Only
