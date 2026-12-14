@@ -15,7 +15,7 @@
 //! a standing restriction, profiles carry their own (a volume, a PIN, whether they are private), and the rest is the
 //! node's. The node cannot ask for a confirmation yet, so such a call is made signed in.
 
-use crate::caller::{Caller, ProfileScope};
+use crate::caller::{Access, Caller, ProfileScope};
 use jukelet_api::config::Edit;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::{ByToken, Kind, Operation, Permission};
@@ -120,11 +120,22 @@ pub fn permit(
 }
 
 /// The operations of the API that `caller` may call, by name, in the order of their names: each that [`permit`]
-/// lets it call, so as far as the operation's permission says before the call is read. `session.status` answers them,
-/// so that a program that calls with a token, as an assistant's bridge, offers only what the token may call.
+/// lets it call, so as far as the operation's permission says before the call is read, and of those that name a
+/// profile, only where the caller may view or act as some profile at all. [`permit`] lets such an operation through
+/// before it reads which profile the call names; a caller that may view no profile, as a token without `read`, is
+/// then refused it for every profile, so it is not among them. `session.status` answers them, so that a program that
+/// calls with a token, as an assistant's bridge, offers only what the token may call.
 pub fn callable(caller: &Caller, setup_needed: Option<bool>) -> Vec<&'static str> {
+    let grants = caller.grants();
+    let views_some = grants.see_profiles != Access::none();
+    let acts_as_some = views_some || grants.activate_private != Access::none();
     (OPERATIONS.iter())
         .filter(|(name, (_, permission))| permit(caller, name, *permission, setup_needed).is_ok())
+        .filter(|(_, (_, permission))| match permission {
+            Permission::ViewProfile => views_some,
+            Permission::ControlProfile => acts_as_some,
+            _ => true,
+        })
         .map(|(name, _)| *name)
         .collect()
 }

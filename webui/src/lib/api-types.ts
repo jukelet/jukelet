@@ -2811,9 +2811,9 @@ export interface components {
             /**
              * @description The operations the caller may call, by name, in the order of their names, as far as their permission says
              *     before a call is read: what the caller's grants give and, for a call made with a token, what a token may call
-             *     without a person's confirmation. One that names a profile, a station or a section of the configuration may
-             *     still be refused for what it names. Given by `session.status` alone, and not to a caller who has not signed
-             *     in.
+             *     without a person's confirmation. One about a profile is among them only for a caller that may view, or act as,
+             *     some profile, and may still be refused for the profile, the station or the section of the configuration it
+             *     names. Given by `session.status` alone, and not to a caller who has not signed in.
              */
             operations?: string[] | null;
             /** @description The signed-in user's role. */

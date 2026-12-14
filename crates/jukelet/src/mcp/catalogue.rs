@@ -810,11 +810,11 @@ mod tests {
              fields. A tool that reads asks a query of the node; one that changes something sends a command.\n\n\
              With a token, a tool is offered only where the token may call it: its column Scope names the scopes \
              that let a token\n\
-             call it, as far as the token's user may (`any` for every scope). Where a tool names a profile, the \
-             node answers\n\
-             it only for one the token may view, which `read` gives, or act as, which `read` gives and `control` \
-             gives for its\n\
-             user's own private profiles. Without a token, every tool below is offered.\n\n\
+             call it, as far as the token's user may (`any` for every scope), for a user without private \
+             profiles of its\n\
+             own, whom `control` also lets act as those. Where a tool names a profile, the node answers it only \
+             for one the\n\
+             token may view or act as. Without a token, every tool below is offered.\n\n\
              ## Tools\n\n\
              | Tool | Kind | What it does | Fields | Scope |\n\
              |---|---|---|---|---|\n",
@@ -864,38 +864,61 @@ mod tests {
         page
     }
 
-    /// The scopes of a token that let it call a tool, by the node's own check, for a user who may do everything: each
-    /// scope alone, or `any` where every one does.
+    /// The scopes of a token that let it call a tool, as the node tells a token what it may call
+    /// (`permissions::callable`), for an administrator without private profiles of its own: the fewest scopes that do,
+    /// each set with `+` and the sets with `or`, or `any` where each scope alone does.
     fn scopes(tool: &Tool) -> String {
         use jukelet_api::token::Scope;
         use jukelet_host::caller::{Caller, Grants, Role};
         use jukelet_host::permissions;
         use std::collections::BTreeSet;
-        let (_, permission) = permissions::of(tool.operation).unwrap();
-        let scopes = [
+        let words = [
             (Scope::Read, "read"),
             (Scope::Control, "control"),
             (Scope::Administration, "administration"),
         ];
-        let allowing: Vec<&str> = (scopes.iter())
-            .filter(|(scope, _)| {
-                let user = Caller::user(
-                    "ada",
-                    Role::Administrator,
-                    None,
-                    BTreeSet::new(),
-                    BTreeSet::new(),
-                );
-                let limit = Grants::of_token(&[*scope], None, &BTreeSet::new());
-                let caller = user.unwrap().with_token("assistant", &limit).unwrap();
-                permissions::permit(&caller, tool.operation, permission, Some(false)).is_ok()
-            })
-            .map(|(_, word)| *word)
+        let allows = |set: &[Scope]| {
+            let user = Caller::user(
+                "ada",
+                Role::Administrator,
+                None,
+                BTreeSet::new(),
+                BTreeSet::new(),
+            );
+            let limit = Grants::of_token(set, None, &BTreeSet::new());
+            let caller = user.unwrap().with_token("assistant", &limit).unwrap();
+            permissions::callable(&caller, Some(false)).contains(&tool.operation)
+        };
+        // Every set of scopes, the smaller first, and of them those that allow it and hold none smaller that does.
+        let mut sets: Vec<Vec<usize>> = (1..8_usize)
+            .map(|bits| (0..3).filter(|bit| bits & (1 << bit) != 0).collect())
             .collect();
-        match allowing.len() {
-            3 => "any".into(),
-            0 => "none".into(),
-            _ => allowing.join(", "),
+        sets.sort_by_key(Vec::len);
+        let mut fewest: Vec<Vec<usize>> = Vec::new();
+        for set in sets {
+            let scopes: Vec<Scope> = set.iter().map(|index| words[*index].0).collect();
+            if allows(&scopes)
+                && !fewest
+                    .iter()
+                    .any(|smaller| smaller.iter().all(|index| set.contains(index)))
+            {
+                fewest.push(set);
+            }
+        }
+        if fewest.len() == 3 && fewest.iter().all(|set| set.len() == 1) {
+            return "any".into();
+        }
+        let shown: Vec<String> = (fewest.iter())
+            .map(|set| {
+                set.iter()
+                    .map(|index| words[*index].1)
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            })
+            .collect();
+        match shown.is_empty() {
+            true => "none".into(),
+            false => shown.join(" or "),
         }
     }
 
