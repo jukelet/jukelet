@@ -187,6 +187,32 @@ fn audited(at: SocketAddr, headers: &[String], kind: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A token's call that the command could not read is answered so at once, as when it is made, and nothing waits for a
+/// person to approve what would only fail then, nor is counted against what may wait.
+#[test]
+fn a_call_the_command_cannot_read_is_refused_and_not_kept() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    for wrong in [
+        json!({ "station": "demo", "mood": "evening" }),
+        json!({ "station": "demo" }),
+        json!({ "station": 7, "mode": "evening" }),
+    ] {
+        let refused = command(at, &assistant, "station.start-mode", wrong.clone());
+        assert_eq!(
+            status_and_reason(&refused),
+            (400, json!("malformed")),
+            "{wrong}: {}",
+            String::from_utf8_lossy(&refused.body)
+        );
+    }
+    let listed = query(at, &ada, "confirmation.list").json();
+    assert_eq!(listed["confirmations"], json!([]), "{listed}");
+    assert!(audited(at, &ada, "confirmation-asked").is_empty());
+}
+
 /// S-24, F-MCP-7: a token's start of a mode waits and does nothing; neither it nor another token, nor a program of the
 /// node's machine without signing in, nor another member, approves it; the token's user, signed in, does, and the mode
 /// starts exactly as asked. Each step is in the audit trail.
