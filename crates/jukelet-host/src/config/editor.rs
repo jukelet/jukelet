@@ -12,6 +12,7 @@
 
 use super::document::Documents;
 use super::journal::{self, Entry, Journal, Outcome, Texts};
+use super::withheld::Withholding;
 use super::{Diagnostic, Layers, Running, Written};
 use crate::node::{Author, Node, Plugins, TakeBack};
 use jukelet_api::audit::Who;
@@ -49,6 +50,10 @@ pub struct Editor {
 
 /// A change made: the layers as they are now, for whoever watches the files, and what runs of them.
 pub type Made = (Layers, Running);
+
+/// What a step made for a caller must keep as it is ([`Withholding`]), with the documents merged as they are written
+/// before the step.
+type Withheld = (Withholding, serde_json::Map<String, Value>);
 
 impl Editor {
     /// What changes the configuration that [`Layers::read`] reads from `files`.
@@ -208,7 +213,14 @@ impl Editor {
         let keep = node.config().configuration_history;
         self.catch_up(&current, keep)
             .map_err(|error| self.not_kept(&error))?;
-        let after = self.edited(&layers, &current, &change.edits)?;
+        let withholding = Self::withholding(node, &layers)?;
+        // What the caller saves as it was shown it, `private` for a profile's key, stays as written.
+        let edits = match &withholding {
+            Some((withholding, before)) => withholding.unmasked(before, &change.edits),
+            None => change.edits.clone(),
+        };
+        let after = self.edited(&layers, &current, &edits)?;
+        self.keeps_withheld(&layers, &after, withholding.as_ref())?;
         let paths = (change.edits.iter())
             .map(|edit| match edit {
                 Edit::Set { path, .. } | Edit::Drop { path } => path.clone(),
@@ -222,6 +234,51 @@ impl Editor {
         self.make(&layers, &current, &after, step, keep, |config| {
             applied(node, plugins, config)
         })
+    }
+
+    /// What of the documents `layers` has the step being made must keep, if it is made for a caller who is not told of
+    /// every profile ([`Node::withholding`]), with the documents merged as they are written.
+    fn withholding(node: &Node, layers: &Layers) -> Result<Option<Withheld>, Error> {
+        if !node.steps_for_a_caller() {
+            return Ok(None);
+        }
+        let written = layers.written().map_err(|problems| unreadable(&problems))?;
+        let before = written.document();
+        Ok(node
+            .withholding(before)
+            .map(|withholding| (withholding, before.clone())))
+    }
+
+    /// Refuses a step that takes the documents of `layers` to `after` where it changes what `withholding` withholds of
+    /// its caller, value or place: no edit made for a caller changes anything withheld from it.
+    fn keeps_withheld(
+        &self,
+        layers: &Layers,
+        after: &Texts,
+        withholding: Option<&Withheld>,
+    ) -> Result<(), Error> {
+        let Some((withholding, _)) = withholding else {
+            return Ok(());
+        };
+        let names: BTreeMap<String, String> = (after.iter())
+            .map(|(path, text)| (self.name(path), text.clone()))
+            .collect();
+        let changed = layers.with_household_documents(&names);
+        let invalid_merge = |problems: Vec<Diagnostic>| {
+            invalid(&problems.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        let before = layers.written().map_err(|problems| unreadable(&problems))?;
+        let after = changed.written().map_err(invalid_merge)?;
+        let place = |written: &super::Effective<'_>, path: &[String]| {
+            (written.origin(&path.join(".")))
+                .map(|origin| format!("{}\n{}", origin.layer.name(), origin.file))
+        };
+        withholding.keeps(
+            before.document(),
+            after.document(),
+            &|path| place(&before, path),
+            &|path| place(&after, path),
+        )
     }
 
     /// The layers as they would be after the edits, nothing written and nothing validated beyond the edits: for what
@@ -474,6 +531,8 @@ impl Editor {
                 paths.push(path.clone());
             }
         }
+        let withholding = Self::withholding(node, &layers)?;
+        self.keeps_withheld(&layers, &after, withholding.as_ref())?;
         let step = Step {
             author,
             paths,
