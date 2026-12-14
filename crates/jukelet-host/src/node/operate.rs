@@ -180,6 +180,15 @@ impl Node {
                 {
                     return Err(not_shown());
                 }
+                // A going on plays again what the output let go of while it held it paused, for that session's owner,
+                // though nothing plays: it is not made for an owner that may be private. Nothing else brings that
+                // session back, so nothing else is refused for it.
+                if name == Resume::NAME
+                    && (self.core.left_owner(&output.output))
+                        .is_some_and(|owner| self.may_be_private(owner))
+                {
+                    return Err(not_shown());
+                }
                 self.operate(&caller, kind, name, input)
             }
             (Kind::Command, rules::RunScene::NAME) => {
@@ -209,6 +218,11 @@ impl Node {
                 // household no longer has counts as private: the rule of what an integration is shown says both.
                 if !self.playback_shown(&query.output, playing.now.as_ref()) {
                     return Err(not_shown());
+                }
+                // What the output let go of while it held it paused is named only where its owner is not private.
+                let mut playing = playing;
+                if (playing.left_owner.as_ref()).is_some_and(|owner| self.may_be_private(owner)) {
+                    playing.left_owner = None;
                 }
                 Ok(json(playing))
             }

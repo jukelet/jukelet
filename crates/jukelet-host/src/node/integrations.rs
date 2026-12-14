@@ -626,10 +626,7 @@ impl Node {
         let private_there = (self.config.stations.iter())
             .filter(|station| output_key(&station.output, &station.device).as_ref() == Some(output))
             .any(|station| self.private_active(&station.key));
-        // What the output let go of while it held it paused is a session too, which a going on plays again for its
-        // owner.
-        let session = (self.core.session(output).map(|session| session.owner))
-            .or_else(|| self.core.left_owner(output).cloned());
+        let session = self.core.session(output).map(|session| session.owner);
         let mut owners = (now.and_then(|now| now.owner.as_ref()))
             .into_iter()
             .chain(&session);
