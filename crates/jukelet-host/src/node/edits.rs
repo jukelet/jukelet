@@ -400,8 +400,9 @@ impl Node {
         caller: &Caller,
         command: &SetBehaviour,
     ) -> Result<Edited, Error> {
-        self.edit::<SetBehaviour>(caller, command, asked!(command), |_, context| {
+        self.edit::<SetBehaviour>(caller, command, asked!(command), |written, context| {
             commands::set_behaviour(
+                written,
                 &command.behaviour,
                 &command.place(),
                 &command.value,
@@ -416,8 +417,8 @@ impl Node {
         caller: &Caller,
         command: &ClearBehaviour,
     ) -> Result<Edited, Error> {
-        self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, _| {
-            commands::clear_behaviour(written, &command.behaviour, &command.place())
+        self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, context| {
+            commands::clear_behaviour(written, &command.behaviour, &command.place(), context)
         })
     }
 }
@@ -488,11 +489,11 @@ fn compile_named(
         ShowTile::NAME => commands::show_tile(written, &read(arguments)?),
         SetBehaviour::NAME => {
             let set: SetBehaviour = read(arguments)?;
-            commands::set_behaviour(&set.behaviour, &set.place(), &set.value, context)
+            commands::set_behaviour(written, &set.behaviour, &set.place(), &set.value, context)
         }
         ClearBehaviour::NAME => {
             let clear: ClearBehaviour = read(arguments)?;
-            commands::clear_behaviour(written, &clear.behaviour, &clear.place())
+            commands::clear_behaviour(written, &clear.behaviour, &clear.place(), context)
         }
         _ => return None,
     })

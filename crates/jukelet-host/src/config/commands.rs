@@ -165,12 +165,15 @@ fn tile<'a>(
     let screen = screen(written, screen_key)?;
     (placements(screen).and_then(|placements| placements.get(key)))
         .and_then(Value::as_object)
-        .ok_or_else(|| {
-            refused(
-                "no-such-tile",
-                format!("the screen '{screen_key}' has no tile '{key}'"),
-            )
-        })
+        .ok_or_else(|| no_such_tile(screen_key, key))
+}
+
+/// The refusal of a tile there is not, and of one the caller is shown as `private`, which is refused the same.
+pub fn no_such_tile(screen_key: &str, key: &str) -> Error {
+    refused(
+        "no-such-tile",
+        format!("the screen '{screen_key}' has no tile '{key}'"),
+    )
 }
 
 /// A tile of a screen as its order reads it.
@@ -416,12 +419,7 @@ fn place(
             let found = (others.iter()).position(|tile| {
                 tile.key == key.as_str() && !(context.private)(screen_key, &tile.key)
             });
-            let found = found.ok_or_else(|| {
-                refused(
-                    "no-such-tile",
-                    format!("the screen '{screen_key}' has no tile '{key}'"),
-                )
-            })?;
+            let found = found.ok_or_else(|| no_such_tile(screen_key, key.as_str()))?;
             match at {
                 TilePosition::After(_) => found + 1,
                 _ => found,
@@ -1189,6 +1187,26 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
 
 /// The keys that lead to a behaviour's value at a place of the cascade (`docs/config-schema.md`, "Behaviours as
 /// built").
+/// Refuses a place of a behaviour whose screen, or the tile of it, there is not, rather than make it blank where the
+/// value is written; a tile the caller is shown as `private` is one there is not.
+fn place_is_there(
+    written: &Written,
+    place: &BehaviourPlace,
+    context: &Context,
+) -> Result<(), Error> {
+    if let Some(screen_key) = &place.screen {
+        let screen_key = screen_key.to_string();
+        match &place.tile {
+            Some(key) if (context.private)(&screen_key, key.as_str()) => {
+                return Err(no_such_tile(&screen_key, key.as_str()));
+            }
+            Some(key) => tile(written, &screen_key, key.as_str()).map(|_| ())?,
+            None => screen(written, &screen_key).map(|_| ())?,
+        };
+    }
+    Ok(())
+}
+
 pub fn behaviour_path(behaviour: &str, place: &BehaviourPlace) -> Result<Vec<String>, Error> {
     let BehaviourPlace {
         profile,
@@ -1268,12 +1286,14 @@ fn at<'a>(written: &'a Written, path: &[String]) -> Option<&'a Value> {
 
 /// `behaviour.set`.
 pub fn set_behaviour(
+    written: &Written,
     behaviour: &str,
     place: &BehaviourPlace,
     value: &Value,
     context: &Context,
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
+    place_is_there(written, place, context)?;
     // A map is put over what the defaults or a pack say there with the marker on each key of theirs it lacks, so that
     // nothing of theirs is merged into it (D594).
     let keys: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -1290,8 +1310,10 @@ pub fn clear_behaviour(
     written: &Written,
     behaviour: &str,
     place: &BehaviourPlace,
+    context: &Context,
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
+    place_is_there(written, place, context)?;
     let edits = match at(written, &path) {
         Some(_) => vec![Edit::Set {
             path,
@@ -1595,6 +1617,7 @@ mod tests {
             item: None,
         };
         let compiled = set_behaviour(
+            &below,
             "x.press",
             &place,
             &json!({ "action": "nav.back" }),

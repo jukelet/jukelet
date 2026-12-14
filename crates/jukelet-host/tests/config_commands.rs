@@ -1663,6 +1663,53 @@ fn a_refusal_does_not_tell_of_a_private_tile() {
     let key_taken = refused(&mut node, None, Some("papa"));
     assert_eq!(key_taken.reason.as_deref(), Some("key-taken"));
     assert_eq!(key_taken.message, "this key is in use; choose another");
+
+    // A behaviour is not set on a screen or a tile there is not, which would make it blank, nor on a private tile,
+    // which is answered as one there is not.
+    let behaviour = |node: &mut Node, screen: &str, tile: Option<&str>| {
+        let set = SetBehaviour {
+            behaviour: "core.next".into(),
+            value: json!("none"),
+            profile: None,
+            item_type: None,
+            screen: Some(key(screen)),
+            tile: tile.map(key),
+            item: None,
+            dry_run: true,
+            session: None,
+            description: None,
+        };
+        let set = node.behaviour_set(&token, &set).unwrap_err();
+        let clear = ClearBehaviour {
+            behaviour: "core.next".into(),
+            profile: None,
+            item_type: None,
+            screen: Some(key(screen)),
+            tile: tile.map(key),
+            item: None,
+            dry_run: true,
+            session: None,
+            description: None,
+        };
+        let clear = node.behaviour_clear(&token, &clear).unwrap_err();
+        assert_eq!((&set.reason, &set.message), (&clear.reason, &clear.message));
+        set
+    };
+    let no_screen = behaviour(&mut node, "ghost", None);
+    assert_eq!(no_screen.reason.as_deref(), Some("no-such-screen"));
+    let no_screen = behaviour(&mut node, "ghost", Some("one"));
+    assert_eq!(no_screen.reason.as_deref(), Some("no-such-screen"));
+    let private = behaviour(&mut node, "grid", Some("papa"));
+    let missing = behaviour(&mut node, "grid", Some("ghost"));
+    assert_eq!(missing.reason.as_deref(), Some("no-such-tile"));
+    assert_eq!(
+        (private.kind, private.reason, private.message),
+        (
+            missing.kind,
+            missing.reason,
+            missing.message.replace("ghost", "papa")
+        )
+    );
     assert_eq!(home(&folder), written);
 }
 
