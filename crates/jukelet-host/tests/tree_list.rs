@@ -541,3 +541,50 @@ fn a_tree_that_failed_is_asked_again() {
         ("many/121", Some("160"))
     );
 }
+
+/// The way a node was just listed through is kept however many ways to it were learnt before: a profile may open a
+/// node it was shown below an allowed branch, though other profiles listed it below many others first.
+#[test]
+fn the_way_a_node_was_just_listed_through_is_kept() {
+    use jukelet_plugin_simulators::Node as Entry;
+    let document = format!(
+        "{HOUSEHOLD}rules:\n  kid-explores-kids:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
+         {{ explore: deny, nodes: [catalogue], except: [catalogue/kids] }}\n"
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(|| {
+        let tales = || {
+            Entry::folder(
+                "tales",
+                "Tales",
+                vec![Entry::track(
+                    "tale",
+                    "A tale",
+                    stream("https://service.example/tale"),
+                )],
+            )
+        };
+        let shelves = ["one", "two", "three", "four", "five", "kids"];
+        jukelet_plugin_simulators::SimulatedSource::new(
+            (shelves.iter())
+                .map(|shelf| Entry::folder(shelf, shelf, vec![tales()]))
+                .collect(),
+        )
+    }));
+    for shelf in ["one", "two", "three", "four", "five"] {
+        node.advance(Duration::from_secs(1));
+        let listed = listed(&mut node, &list("catalogue", Some(shelf)));
+        assert_eq!(nodes(&listed), [("tales", "Tales")]);
+    }
+    node.advance(Duration::from_secs(1));
+    let kids = listed(&mut node, &by("kid", list("catalogue", Some("kids"))));
+    assert_eq!(nodes(&kids), [("tales", "Tales")]);
+    node.advance(Duration::from_secs(1));
+    assert_eq!(
+        paths(&listed(
+            &mut node,
+            &by("kid", list("catalogue", Some("tales")))
+        )),
+        ["tale"]
+    );
+}

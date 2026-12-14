@@ -26,8 +26,9 @@ const KEPT_AT_MOST: Duration = Duration::from_secs(5 * 60);
 /// How many listings are kept at once, the least recently used given up first.
 const LISTINGS_KEPT: usize = 8;
 
-/// How many ways to a node are kept, how many nodes long each is at most, and how many nodes have them: past that,
-/// the ways are forgotten and nodes are taken as opened from the library until they are listed again.
+/// How many ways to a node are kept, the latest listed last, how many nodes long each is at most, and how many nodes
+/// have them: past that, the ways are forgotten and nodes are taken as opened from the library until they are listed
+/// again.
 const ROUTES_A_NODE: usize = 4;
 const ROUTE_AT_MOST: usize = 16;
 const ROUTED_NODES: usize = 4096;
@@ -327,12 +328,12 @@ impl Node {
             if self.tree_routes.len() >= ROUTED_NODES && !self.tree_routes.contains_key(&at) {
                 self.tree_routes.clear();
             }
+            // The ways it was just listed through are kept as the latest, giving up the oldest past the most kept.
             let known = self.tree_routes.entry(at).or_default();
-            for way in &ways {
-                if known.len() < ROUTES_A_NODE && !known.contains(way) {
-                    known.push(way.clone());
-                }
-            }
+            known.retain(|way| !ways.contains(way));
+            known.extend(ways.iter().cloned());
+            let over = known.len().saturating_sub(ROUTES_A_NODE);
+            known.drain(..over);
         }
 
         let end = offset.saturating_add(limit as usize);
