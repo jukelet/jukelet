@@ -419,6 +419,17 @@ fn place(
             }
         }
         TilePosition::Cell(cell) => {
+            // A cell is a key of a variant, which only a fixed layout uses: on an automatic one it would be kept and
+            // not used, and the tile would not be where it was put.
+            if !is_fixed(screen) {
+                return Err(refused(
+                    "not-fixed",
+                    format!(
+                        "the screen '{screen_key}' is laid out automatically, so a tile has no cell of its own; make \
+                         its layout fixed first, or name a place in its order"
+                    ),
+                ));
+            }
             let grid: Grid = cell
                 .variant
                 .parse()
@@ -437,10 +448,10 @@ fn place(
                         ),
                     )
                 })?;
-            let variant = (variants(screen).into_iter())
-                .find(|(written, _)| written == &cell.variant)
-                .map(|(_, tiles)| tiles)
-                .unwrap_or_default();
+            // The variant of the grid, by the grid it names however it is written, so that one grid has one variant.
+            let (name, variant) = (variants(screen).into_iter())
+                .find(|(written, _)| written.parse::<Grid>().ok() == Some(grid))
+                .unwrap_or_else(|| (grid.to_string(), Map::new()));
             if let Some((other, _)) =
                 (taken_cells(&variant, moving).into_iter()).find(|(_, taken)| *taken == position)
             {
@@ -462,7 +473,7 @@ fn place(
                 ));
             }
             let mut placed = Placed {
-                cells: vec![(cell.variant.clone(), [cell.row, cell.column])],
+                cells: vec![(name, [cell.row, cell.column])],
                 ..Placed::default()
             };
             // A new tile goes after the others in the screen's order, for the grids the variant is not for.

@@ -343,7 +343,7 @@ fn a_tile_goes_where_its_position_says() {
 /// refused.
 #[test]
 fn a_tile_takes_a_key_of_a_fixed_layout() {
-    let (mut node, _folder) = start("cells");
+    let (mut node, folder) = start("cells");
     let local = Caller::local();
     let action = |name: &str| {
         Some(TileContent::Action(ActionStep {
@@ -417,6 +417,26 @@ fn a_tile_takes_a_key_of_a_fixed_layout() {
         .find(|tile| tile.tile.as_str() == "one")
         .unwrap();
     assert_eq!((one.cells[0].row, one.cells[0].column), (2, 3));
+
+    // A grid has one name: another spelling of it is no grid, and writes no second variant that two tiles could share
+    // a key in.
+    for spelling in ["3X2", "03x2", "3x02", "+3x2", " 3x2"] {
+        let mut spelled = add("grid", action("say.time"), Some("Time"));
+        spelled.at = Some(TilePosition::Cell(GridCell {
+            variant: spelling.into(),
+            row: 2,
+            column: 3,
+        }));
+        let refused = node.tile_add(&local, &spelled).unwrap_err();
+        assert_eq!(refused.reason.as_deref(), Some("malformed"), "{spelling}");
+    }
+    // A screen laid out automatically has no cells to put a tile in.
+    let mut automatic = add("music", action("say.time"), Some("Time"));
+    automatic.at = Some(cell(1, 1));
+    let refused = node.tile_add(&local, &automatic).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("not-fixed"));
+    assert_eq!(home(&folder).matches("\"3x2\"").count(), 1);
+    assert!(!home(&folder).contains("Time"));
 }
 
 /// A tile is changed, bound, hidden for a profile, shown again and taken away, each a step.
