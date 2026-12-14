@@ -1055,7 +1055,8 @@ mod tests {
             ]
         );
         for tool in &tools {
-            if tool.operation != "counters.reset" && !tool.operation.starts_with("station.") {
+            let waits = ["counters.reset", "screen.remove", "tile.remove"];
+            if !waits.contains(&tool.operation) && !tool.operation.starts_with("station.") {
                 assert_eq!(tool.by_token, ByToken::Allowed, "{}", tool.operation);
             }
         }

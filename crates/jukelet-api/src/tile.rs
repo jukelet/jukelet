@@ -140,6 +140,9 @@ pub enum Binding {
 /// With `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of
 /// the configuration's history, which `config.undo` takes back. A change the configuration would not take is refused
 /// with the path and the reason, and nothing is changed.
+///
+/// A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+/// signed-in person to confirm it, and nothing is changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct AddTile {
@@ -185,6 +188,9 @@ impl Operation for AddTile {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+/// signed-in person to confirm it, and nothing is changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct UpdateTile {
@@ -290,6 +296,9 @@ impl Operation for RemoveTile {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+/// signed-in person to confirm it, and nothing is changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct BindTile {
@@ -357,6 +366,9 @@ impl Operation for UnbindTile {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// With a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is
+/// changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HideTile {
@@ -390,6 +402,9 @@ impl Operation for HideTile {
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.
+///
+/// With a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is
+/// changed until then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ShowTile {

@@ -1246,3 +1246,139 @@ fn a_call_that_waits_as_the_node_stops_is_audited_as_expired() {
     assert_eq!(audited(at, &ada, "confirmation-asked").len(), 1);
     assert_eq!(audited(at, &ada, "confirmation-expired").len(), 1);
 }
+
+/// The household of [`serve_with_files`]: a screen with two tiles and a second profile, in a document of its own.
+const WITH_TILES: &str = r#"schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+    selectable-profiles: [family, leo]
+profiles:
+  family: { name: Rodzina, home: stories }
+  leo: { name: Leo, home: stories, screens: [stories] }
+screens:
+  stories:
+    name: Stories
+    placements:
+      calm: { order: 10, item: { source: catalogue, path: sam/1 }, label: Calm }
+      rain: { order: 20, item: { source: catalogue, path: sam/2 }, label: Rain }
+"#;
+
+/// The node of [`WITH_TILES`] read from a folder named `name`, whose documents its commands change, with the users of
+/// [`serve`]; and the household's document.
+fn serve_with_files(name: &str) -> (Server, std::path::PathBuf) {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("confirmations")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), WITH_TILES).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let files = folder.clone();
+    let listen = Listen {
+        local: Local::SignsIn,
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let server = Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::Layers::read(&files)
+            .and_then(|layers| layers.config())
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&config, &plugins, None)?;
+        node.use_users(users);
+        let editor = jukelet_host::config::editor::Editor::new(&files);
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    (server, folder)
+}
+
+/// A token's removal of a tile, its key bound to a switch of profile and its change of who sees a tile wait for a person
+/// and change nothing; approved, each is made as the person saw it, and one whose tile changed meanwhile is not made.
+#[test]
+fn a_token_s_change_of_a_tile_that_a_person_confirms_waits_for_the_person() {
+    let (server, folder) = serve_with_files("tiles");
+    let at = server.address();
+    let home = || std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(
+        at,
+        &ada,
+        "assistant",
+        json!(["read", "control", "administration"]),
+    ));
+    let approve = |id: &str| {
+        let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+        assert_eq!(
+            approved.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&approved.body)
+        );
+        approved.json()
+    };
+
+    // A removal waits, by the command's own word.
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "tile.remove",
+        json!({ "screen": "stories", "tile": "rain" }),
+    ));
+    assert_eq!(home(), WITH_TILES);
+    assert_eq!(approve(&id)["state"], "done");
+    assert!(!home().contains("rain:"), "{}", home());
+
+    // A key bound to a switch of profile waits, as the node finds once it has read the command; who sees a tile too.
+    let binding = json!({ "screen": "stories", "tile": "calm", "gesture": "long-press",
+        "action": { "do": "profile.switch", "with": { "profile": "leo" } } });
+    let bound = waiting(&command(at, &assistant, "tile.bind", binding.clone()));
+    let hidden = waiting(&command(
+        at,
+        &assistant,
+        "tile.hide-for",
+        json!({ "screen": "stories", "tile": "calm", "profile": "leo" }),
+    ));
+    // Another action is bound at once.
+    let told = command(
+        at,
+        &assistant,
+        "tile.bind",
+        json!({ "screen": "stories", "tile": "calm", "gesture": "double-press",
+            "action": { "do": "say.time" } }),
+    );
+    assert_eq!(told.status, 200, "{}", String::from_utf8_lossy(&told.body));
+    // The person changes the tile the binding is for while it waits: the binding is not made, as the person confirmed
+    // it for the tile as it was.
+    let relabelled = command(
+        at,
+        &ada,
+        "tile.update",
+        json!({ "screen": "stories", "tile": "calm", "label": "Quiet" }),
+    );
+    assert_eq!(relabelled.status, 200);
+    let answer = approve(&bound);
+    assert_eq!(answer["state"], "failed", "{answer}");
+    assert_eq!(answer["error"]["reason"], "changed");
+    assert!(!home().contains("profile.switch"), "{}", home());
+    // Asked again of the tile as it is now, it is made once approved.
+    let bound = waiting(&command(at, &assistant, "tile.bind", binding));
+    assert_eq!(approve(&bound)["state"], "done");
+    assert!(home().contains("profile.switch"), "{}", home());
+    // The list of the profile's screens is as it was, so its change is made.
+    assert_eq!(approve(&hidden)["state"], "done");
+    assert!(
+        home().contains(r#"{"hidden-placements":["calm"],"screen":"stories"}"#),
+        "{}",
+        home()
+    );
+}

@@ -1894,6 +1894,9 @@ export interface components {
          *     With `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of
          *     the configuration's history, which `config.undo` takes back. A change the configuration would not take is refused
          *     with the path and the reason, and nothing is changed.
+         *
+         *     A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+         *     signed-in person to confirm it, and nothing is changed until then.
          */
         AddTile: {
             /** @description Where it goes; without it, at the end. */
@@ -2137,6 +2140,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+         *     signed-in person to confirm it, and nothing is changed until then.
          */
         BindTile: {
             action: components["schemas"]["Binding"];
@@ -2230,6 +2236,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     A token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's
+         *     section, and waits for a signed-in person to confirm it; nothing is changed until then.
          */
         ClearBehaviour: {
             /** @description The behaviour's key: `core.next`. */
@@ -3016,6 +3025,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     With a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is
+         *     changed until then.
          */
         HideTile: {
             /** @description What the change does, in a few words for the history. */
@@ -4230,6 +4242,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     A token's call at a profile's own place (the profile, or an item type of the profile) changes the profile's
+         *     section, and waits for a signed-in person to confirm it; nothing is changed until then.
          */
         SetBehaviour: {
             /** @description The behaviour's key: `core.next`. */
@@ -4320,6 +4335,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     With a token, it changes a profile's list of screens, and waits for a signed-in person to confirm it; nothing is
+         *     changed until then.
          */
         ShowTile: {
             /** @description What the change does, in a few words for the history. */
@@ -5145,6 +5163,9 @@ export interface components {
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
+         *
+         *     A token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a
+         *     signed-in person to confirm it, and nothing is changed until then.
          */
         UpdateTile: {
             content?: components["schemas"]["TileContent"] | null;

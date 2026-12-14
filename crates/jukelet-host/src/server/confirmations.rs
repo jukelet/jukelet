@@ -425,7 +425,9 @@ fn readable(name: &str, arguments: &Value) -> Option<Result<(), serde_json::Erro
     fn read<T: serde::de::DeserializeOwned>(arguments: &Value) -> Result<(), serde_json::Error> {
         T::deserialize(arguments).map(drop)
     }
-    use jukelet_api::{account, config, node, rules, station, surface, token, user};
+    use jukelet_api::{
+        account, behaviour, config, node, rules, screen, station, surface, tile, token, user,
+    };
     Some(match name {
         station::StartMode::NAME => read::<station::StartMode>(arguments),
         station::StopMode::NAME => read::<station::StopMode>(arguments),
@@ -445,6 +447,21 @@ fn readable(name: &str, arguments: &Value) -> Option<Result<(), serde_json::Erro
         config::HistoryDelete::NAME => read::<config::HistoryDelete>(arguments),
         surface::Press::NAME => read::<surface::Press>(arguments),
         rules::RunScene::NAME => read::<rules::RunScene>(arguments),
+        // The commands that change the configuration one thing at a time: a removal waits by its name, and each of
+        // them where what it changes does ([`crate::node::Node::target`]).
+        screen::CreateScreen::NAME => read::<screen::CreateScreen>(arguments),
+        screen::UpdateScreen::NAME => read::<screen::UpdateScreen>(arguments),
+        screen::RemoveScreen::NAME => read::<screen::RemoveScreen>(arguments),
+        tile::AddTile::NAME => read::<tile::AddTile>(arguments),
+        tile::UpdateTile::NAME => read::<tile::UpdateTile>(arguments),
+        tile::MoveTile::NAME => read::<tile::MoveTile>(arguments),
+        tile::RemoveTile::NAME => read::<tile::RemoveTile>(arguments),
+        tile::BindTile::NAME => read::<tile::BindTile>(arguments),
+        tile::UnbindTile::NAME => read::<tile::UnbindTile>(arguments),
+        tile::HideTile::NAME => read::<tile::HideTile>(arguments),
+        tile::ShowTile::NAME => read::<tile::ShowTile>(arguments),
+        behaviour::SetBehaviour::NAME => read::<behaviour::SetBehaviour>(arguments),
+        behaviour::ClearBehaviour::NAME => read::<behaviour::ClearBehaviour>(arguments),
         _ => return None,
     })
 }
