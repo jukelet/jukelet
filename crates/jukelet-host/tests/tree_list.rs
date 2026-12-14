@@ -646,3 +646,35 @@ fn the_ways_of_a_page_are_kept_past_the_most_nodes() {
         assert_eq!(paths(&opened), [format!("{shown}-tale")]);
     }
 }
+
+/// A wait the service asked for refuses only what its tree must be asked for: a node listed before is answered from
+/// its listing, and once that is given up from the cache, which the answer says; a node not listed before is refused
+/// as `rate-limited`.
+#[test]
+fn a_wait_the_service_asked_for_refuses_only_what_must_be_asked() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("tree-list")
+        .join("limited");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
+    let store = Box::new(jukelet_core::storage::MemoryStore::default());
+    let plugins = Simulators::default();
+    let mut node = Node::start_cached(&folder, store, cache, &config, &plugins, None)
+        .expect("the node starts");
+    let sam = list("catalogue", Some("sam"));
+    assert_eq!(paths(&listed(&mut node, &sam)), ["sam/1"]);
+    plugins.throttle.wait(300);
+    let error = refused(&mut node, &list("catalogue", None));
+    assert_eq!(
+        (error.kind, error.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("rate-limited"))
+    );
+    assert!(error.message.contains("300 s"), "{}", error.message);
+    let again = listed(&mut node, &sam);
+    assert_eq!((paths(&again), again.kept), (vec!["sam/1"], false));
+    node.advance(Duration::from_secs(61));
+    let kept = listed(&mut node, &sam);
+    assert_eq!((paths(&kept), kept.kept), (vec!["sam/1"], true));
+}
