@@ -1063,7 +1063,12 @@ impl Node {
             .map(|profiles| profiles.keys().cloned().collect())
             .unwrap_or_default();
         let hidden: BTreeSet<String> = (profiles.iter())
-            .filter(|key| (key.parse().ok()).is_some_and(|key| self.hidden_from(caller, &key)))
+            // A key that is no profile's key, as in documents not valid yet, is told only to a caller that sees every
+            // profile.
+            .filter(|key| match key.parse() {
+                Ok(key) => self.hidden_from(caller, &key),
+                Err(_) => caller.grants().see_profiles != crate::caller::Access::Every,
+            })
             .cloned()
             .collect();
         let profile_shown = |key: &str| {
@@ -1110,9 +1115,12 @@ impl Node {
             ProfileScope::None | ProfileScope::Every => Some(BTreeSet::new()),
         };
         move |profile| {
-            let configured = (profile.parse::<ConfigKey>().ok())
-                .and_then(|profile| self.core.profile(&profile))
-                .is_some_and(|profile| profile.private);
+            // A key that cannot be a profile's counts as private, so that a member is refused rather than let
+            // through.
+            let configured = match profile.parse::<ConfigKey>() {
+                Ok(profile) => (self.core.profile(&profile)).is_some_and(|profile| profile.private),
+                Err(_) => true,
+            };
             configured || owned.as_ref().is_none_or(|owned| owned.contains(profile))
         }
     }

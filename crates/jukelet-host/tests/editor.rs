@@ -1063,3 +1063,27 @@ fn the_step_that_left_the_documents_is_the_journal_s_newest() {
         current.step
     );
 }
+
+/// What a member is not told of in the documents on disk, which may not be valid yet: a profile whose key cannot be a
+/// profile's.
+#[test]
+fn a_member_is_not_shown_a_profile_whose_key_is_no_profile_s() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let (mut node, folder, _) = running("get-unparsed", &written()).kept();
+    let text = home_yaml(&folder).replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  Ola: { name: Ola, home: stories, visibility: private }\n",
+    );
+    std::fs::write(folder.join("home.yaml"), text).unwrap();
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = node.config_get(&member, &Get::default()).unwrap();
+    let profiles = shown.configuration["profiles"].as_object().unwrap();
+    assert_eq!(profiles.keys().collect::<Vec<_>>(), ["family"]);
+    assert!((shown.origins.iter()).all(|origin| origin.path.get(1).is_none_or(|key| key != "Ola")));
+    // This machine is shown it, as it is written.
+    let whole = node.config_get(&Caller::local(), &Get::default()).unwrap();
+    assert!(whole.configuration["profiles"].get("Ola").is_some());
+}
