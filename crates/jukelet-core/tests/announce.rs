@@ -618,7 +618,7 @@ fn a_refused_resume_is_said_on_the_surface_that_pressed() {
         key: PLAY_PAUSE,
     });
     assert!(events(&outputs).contains(&&Event::PlayPauseRefused {
-        surface: other,
+        surface: Some(other),
         output: speaker(),
     }));
     assert!(

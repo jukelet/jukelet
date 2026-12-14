@@ -497,7 +497,7 @@ fn next_and_previous_move_through_the_queue_and_are_refused_at_its_ends() {
     let refused = core.step(press(next));
     assert_eq!(asked(&refused), None);
     assert!(events(&refused).contains(&&Event::SkipRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
     }));
 }

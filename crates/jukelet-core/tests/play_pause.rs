@@ -169,7 +169,7 @@ fn with_nothing_to_pause_the_key_changes_nothing_and_says_so() {
     let mut core = node();
     let pressed = core.step(press(PLAY_PAUSE));
     assert!(pressed.contains(&Output::Event(Event::PlayPauseRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: speaker(),
     })));
     assert_eq!(effects(&pressed), []);
@@ -195,7 +195,7 @@ fn a_pause_the_output_did_not_make_marks_the_key() {
     core.step(press(PLAY_PAUSE));
     let refused = core.step(Input::PlayPauseNotDone { output: speaker() });
     assert!(refused.contains(&Output::Event(Event::PlayPauseRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: speaker(),
     })));
     assert_eq!(tiles(&refused).unwrap()[PLAY_PAUSE].live, Live::Refused);
@@ -222,7 +222,7 @@ fn a_press_waits_for_the_output_to_say_what_came_of_the_last() {
     // The output says it still plays: the pause was refused, and the key says so.
     let still = core.step(reported(Transport::Playing));
     assert!(still.contains(&Output::Event(Event::PlayPauseRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: speaker(),
     })));
 
@@ -235,7 +235,7 @@ fn a_press_waits_for_the_output_to_say_what_came_of_the_last() {
     let millis = jukelet_core::TOGGLE_ANSWER.as_millis() as u32;
     let late = core.step(Input::TimePassed { millis });
     assert!(late.contains(&Output::Event(Event::PlayPauseRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: speaker(),
     })));
     assert_eq!(

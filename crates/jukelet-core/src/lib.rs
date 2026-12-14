@@ -67,13 +67,13 @@ use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::{Cell, Grid};
 use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Transformer};
 use jukelet_domain::screen::{
-    Action, Command, Left, Placement, Screen, ScreenId, Search, Slot, SlotContent, Target,
+    Action, Command, Left, Placement, Replay, Screen, ScreenId, Search, Slot, SlotContent, Target,
 };
 use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::{Awaited, Following, Origin, PREVIOUS_RESTARTS, Playback, Queue, Whose};
+use playback::{Awaited, Following, Origin, PREVIOUS_RESTARTS, Playback, Queue, Toggle, Whose};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -214,6 +214,13 @@ pub enum SessionOrigin {
     Scene {
         station: ConfigKey,
         scene: ConfigKey,
+        user: Option<String>,
+    },
+    /// A call of the API on the station's output by a user of the remote, named as in `User` (`playback.play`, and
+    /// `playback.resume` where it plays again what the output let go of). The station acts, as at a press of one of its
+    /// keys (ADR 0013): its active profile owns what plays, and that profile's rules hold the session.
+    Call {
+        station: ConfigKey,
         user: Option<String>,
     },
     /// The action of a rule.
@@ -455,6 +462,32 @@ pub enum Input {
         scene: ConfigKey,
         user: Option<String>,
     },
+    /// A user of the remote asked for `item` to play on `output` as a key of the station that plays there plays it
+    /// (`playback.play`): for the station's active profile, which owns what plays and whose rules hold it, refused as
+    /// that key's press is. Only an item a key of the station's screens stands for plays, as the profile sees them
+    /// ([`Core::offers`]); it plays alone, without the queue of a list. What a call does first is done first, after
+    /// what [`Input::SetVolume`] does to a fade and a sleep timer, and only if the play is not refused. An output on
+    /// which no station plays refuses it as one that is not attached.
+    Play {
+        output: ConfigKey,
+        item: ItemId,
+        user: Option<String>,
+    },
+    /// A user of the remote asked for what plays on `output` to pause (`playback.pause`), or for what is paused there
+    /// to go on (`playback.resume`), as the key of play and pause of the station that plays there would: a pause
+    /// always works, and what goes on passes the gate of the station's active profile. Asking for what is so already
+    /// changes nothing; a pause where nothing plays, a play and pause whose answer the output still owes, and a going
+    /// on where nothing is paused, are refused ([`Event::PlayPauseRefused`]). A call that goes on never plays again
+    /// what ended, whatever the key's `replay` says, only what the output let go of while it was paused.
+    Pause { output: ConfigKey },
+    Resume {
+        output: ConfigKey,
+        user: Option<String>,
+    },
+    /// A user of the remote asked for the next item (`forward`) or the previous of what plays on `output`
+    /// (`playback.next`, `playback.previous`), as the station's key of next or previous does. Refused where the key
+    /// would be ([`Event::SkipRefused`]).
+    Skip { output: ConfigKey, forward: bool },
     /// Someone asked for this profile to be the active profile of `station` (F-PRF-2). If it is one of the station's
     /// selectable profiles and not the active one, it becomes active and every surface of the station goes to its home
     /// ([`Event::ProfileSwitched`]); if it is not selectable, or the setup has no such station, nothing changes
@@ -942,15 +975,17 @@ pub enum Event {
     },
     /// A press on play and pause changed nothing: the output still starts what it was asked for, nothing was asked
     /// for yet to play again, the output refused or did not answer, or it had not said what came of the last press.
-    /// The key is marked as refused.
+    /// The key is marked as refused. A call of the API to pause or to go on (`surface` none) is refused where nothing
+    /// plays or is paused that it could pause or go on with.
     PlayPauseRefused {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
     },
     /// A press on next or previous changed nothing: the station's output plays nothing of Jukelet's that a press
-    /// started from a container, or it is at that end of the container. The key is marked as refused.
+    /// started from a container, or it is at that end of the container. The key is marked as refused. `surface` is
+    /// none for a call of the API (`playback.next`, `playback.previous`).
     SkipRefused {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
     },
     /// `item` became a favourite of `profile`, or stopped being one (F-ACT-14): by a press on the key of favourites of
@@ -1027,9 +1062,10 @@ pub enum Event {
     },
     /// A press of play and pause would have gone on with what someone else plays on the output, and a rule denies the
     /// active profile everything that plays now (F-SES-2, F-SES-3, ADR 0014): the key is marked as refused, and the
-    /// rule and its feedback are named. A pause of it is never refused.
+    /// rule and its feedback are named. A pause of it is never refused. `surface` is none for a call of the API
+    /// (`playback.resume`).
     ResumeRefused {
-        surface: SurfaceId,
+        surface: Option<SurfaceId>,
         output: ConfigKey,
         rule: ConfigKey,
         feedback: rules::Feedback,
@@ -1086,6 +1122,12 @@ pub enum Event {
         station: ConfigKey,
         scene: ConfigKey,
         step: usize,
+    },
+    /// A call of the API on the playback of `output` (`playback.play`, `playback.pause`, `playback.resume`,
+    /// `playback.next`, `playback.previous`) was refused, and changed nothing: its own refusal comes before it, the
+    /// first of the step's, so that a caller tells it from the refusals of what a call that went through set off.
+    CallRefused {
+        output: ConfigKey,
     },
     /// `volume.set` asked for more than the station's ceiling, and the volume is set to the ceiling (ADR 0009): the
     /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on. Without a surface, a
@@ -1910,13 +1952,13 @@ struct Entering {
     before: Option<Before>,
 }
 
-/// How a queue goes on: by itself, after an item came to its end, or by a press on next or previous.
+/// How a queue goes on: by itself, after an item came to its end, or by a press on next or previous at `at` (the
+/// surface and the key), or a call of the API for them without one.
 #[derive(Debug, Clone, Copy)]
 enum GoingOn {
     ByItself,
     Skip {
-        surface: SurfaceId,
-        key: usize,
+        at: Option<(SurfaceId, usize)>,
         by: isize,
     },
 }
@@ -2767,7 +2809,9 @@ impl Core {
                         surface, feedback, ..
                     }
                     | Event::ResumeRefused {
-                        surface, feedback, ..
+                        surface: Some(surface),
+                        feedback,
+                        ..
                     }
                     | Event::ScreenRefused {
                         surface, feedback, ..
@@ -3995,6 +4039,160 @@ impl Core {
         outputs
     }
 
+    /// Play and pause on the station `s`: a press on its key at `at` (the surface and the key), or a call of the API
+    /// that only pauses or only goes on (`toggle`, `at` none), by the user named as in [`SessionOrigin::Call`]. Both
+    /// meet the same gate: what goes on or plays again is checked against the rules of the station's active profile,
+    /// the sign-in and an account that streams elsewhere; a pause always works (F-SES-2). A press's key is marked where
+    /// it is refused, and waits for the output's answer; a call is answered as soon as the output was asked.
+    fn play_pause(
+        &mut self,
+        s: usize,
+        at: Option<(SurfaceId, usize)>,
+        replay: Replay,
+        toggle: Toggle,
+        user: Option<String>,
+    ) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let surface = at.map(|(surface, _)| surface);
+        // While the output has not said what came of a press, another would ask the same again: it is refused, as a
+        // press that changes nothing.
+        let station = &self.stations[s];
+        // The item resumed or played again passes the gate as any press that plays (D19, ADR 0009): a rule may deny it
+        // since it was paused, or deny the profile acting now. A call that pauses resumes nothing.
+        let would = match toggle {
+            Toggle::Pause => None,
+            _ => self.playback.would_play(&output, replay),
+        };
+        let denied = would.and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
+        // So do the sign-in (F-SRC-9) and an account that streams elsewhere (F-OUT-6): a session going on is its
+        // owner's, as is what the output let go of while it was paused (F-PRG-10), and an item played again is the
+        // active profile's, each with their account.
+        // Going on with what someone else plays is a command of the profile that presses as well, checked against what
+        // its rules deny everything now; a pause always works (F-SES-2, ADR 0014).
+        let foreign_denied = (toggle != Toggle::Pause
+            && would.is_none()
+            && (self.playback.foreign(&output))
+                .is_some_and(|foreign| foreign.state == Transport::Paused))
+        .then(|| self.denial_of_anything(s, &station.active))
+        .flatten();
+        let unsigned = would.and_then(|item| {
+            let paused = (self.playback.session(&output))
+                .filter(|session| session.item() == item)
+                .map(|session| &session.whose);
+            // Going on with the paused session asks the output to go on, not to play the item again, so that an item
+            // that is offline is not refused for it: it would stream with the account again.
+            if let Some(whose) = paused
+                && self.playback.offline(&output, item)
+            {
+                return self.busy(&output, surface, item, whose);
+            }
+            let asked = self.asking_session(s, at, station.active.clone(), user.clone());
+            let whose =
+                (paused.or_else(|| self.playback.left_whose(&output, item))).unwrap_or(&asked);
+            self.not_now(&output, surface, item, whose)
+        });
+        let outputs = match station.toggled {
+            Some(_) => vec![Output::Event(Event::PlayPauseRefused {
+                surface,
+                output: output.clone(),
+            })],
+            None if let Some(denial) = foreign_denied => {
+                vec![Output::Event(Event::ResumeRefused {
+                    surface,
+                    output: output.clone(),
+                    rule: denial.rule,
+                    feedback: denial.feedback,
+                })]
+            }
+            None if denied.is_none() && unsigned.is_some() => unsigned.unwrap_or_default(),
+            None if let Some((item, denial)) = denied => {
+                vec![Output::Event(Event::PlayRefused {
+                    surface,
+                    item,
+                    reason: Refusal::Restricted {
+                        rule: denial.rule,
+                        feedback: denial.feedback,
+                    },
+                })]
+            }
+            None => {
+                // What the key would play again starts where `core.resume` says, unless the output let go of it while
+                // it held it paused: that goes on from where it was left (D234).
+                let active = station.active.clone();
+                let resumes =
+                    (self.playback.last_asked(&output)).is_some_and(|(item, origin, queue)| {
+                        self.resumes(s, &active, item, origin, queue)
+                    });
+                let whose = self.asking_session(s, at, active.clone(), user);
+                let progresses = &self.progresses;
+                let start_of = |item| match resumes {
+                    true => progresses.start(&active, item),
+                    false => 0,
+                };
+                (self.playback).play_pause(&output, surface, replay, toggle, whose, start_of)
+            }
+        };
+        let Some((surface, key)) = at else {
+            return outputs;
+        };
+        let wanted = outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
+            Output::Effect(Effect::Resume { .. }) => Some(Transport::Playing),
+            _ => None,
+        });
+        let play = self.playback.current_play(&output);
+        let station = &mut self.stations[s];
+        match wanted {
+            Some(wanted) => {
+                station.toggled = Some(Toggled {
+                    surface,
+                    key,
+                    at: station.navigation.at(surface),
+                    play,
+                    wanted,
+                    waited: 0,
+                });
+            }
+            None if outputs.iter().any(|output| {
+                matches!(
+                    output,
+                    Output::Event(
+                        Event::PlayPauseRefused { .. }
+                            | Event::PlayRefused { .. }
+                            | Event::ResumeRefused { .. }
+                    )
+                )
+            }) =>
+            {
+                station.navigation.refuse(surface, key)
+            }
+            // The item last asked for plays again.
+            None => {}
+        }
+        outputs
+    }
+
+    /// A new session of `owner` that a press on the key `at` of the station `s` starts, or, without a key, a call of
+    /// the API by the user `user` ([`SessionOrigin::Call`]).
+    fn asking_session(
+        &self,
+        s: usize,
+        at: Option<(SurfaceId, usize)>,
+        owner: ConfigKey,
+        user: Option<String>,
+    ) -> Whose {
+        match at {
+            Some((surface, _)) => self.press_session(s, surface, owner),
+            None => Whose::new(
+                owner,
+                SessionOrigin::Call {
+                    station: self.stations[s].key.clone(),
+                    user,
+                },
+            ),
+        }
+    }
+
     /// What a press that navigation turned into `pressed` leads to on the station `s`.
     fn pressed(
         &mut self,
@@ -4033,115 +4231,7 @@ impl Core {
             Pressed::Steps { steps, origin } => self.steps(s, surface, key, steps, origin),
             Pressed::Oops => self.oops(s, surface, key),
             Pressed::PlayPause { replay } => {
-                // While the output has not said what came of a press, another would ask the same again: it is
-                // refused, as a press that changes nothing.
-                let station = &self.stations[s];
-                // The item resumed or played again passes the gate as any press that plays (D19, ADR 0009): a rule
-                // may deny it since it was paused, or deny the profile acting now.
-                let would = self.playback.would_play(&output, replay);
-                let denied =
-                    would.and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
-                // So do the sign-in (F-SRC-9) and an account that streams elsewhere (F-OUT-6): a session going on is
-                // its owner's, as is what the output let go of while it was paused (F-PRG-10), and an item played again
-                // is the active profile's, each with their account.
-                // Going on with what someone else plays is a command of the profile that presses as well, checked
-                // against what its rules deny everything now; a pause always works (F-SES-2, ADR 0014).
-                let foreign_denied = (would.is_none()
-                    && (self.playback.foreign(&output))
-                        .is_some_and(|foreign| foreign.state == Transport::Paused))
-                .then(|| self.denial_of_anything(s, &station.active))
-                .flatten();
-                let unsigned = would.and_then(|item| {
-                    let paused = (self.playback.session(&output))
-                        .filter(|session| session.item() == item)
-                        .map(|session| &session.whose);
-                    // Going on with the paused session asks the output to go on, not to play the item again, so
-                    // that an item that is offline is not refused for it: it would stream with the account again.
-                    if let Some(whose) = paused
-                        && self.playback.offline(&output, item)
-                    {
-                        return self.busy(&output, Some(surface), item, whose);
-                    }
-                    let pressed = self.press_session(s, surface, station.active.clone());
-                    let whose = (paused.or_else(|| self.playback.left_whose(&output, item)))
-                        .unwrap_or(&pressed);
-                    self.not_now(&output, Some(surface), item, whose)
-                });
-                let outputs = match station.toggled {
-                    Some(_) => vec![Output::Event(Event::PlayPauseRefused {
-                        surface,
-                        output: output.clone(),
-                    })],
-                    None if let Some(denial) = foreign_denied => {
-                        vec![Output::Event(Event::ResumeRefused {
-                            surface,
-                            output: output.clone(),
-                            rule: denial.rule,
-                            feedback: denial.feedback,
-                        })]
-                    }
-                    None if denied.is_none() && unsigned.is_some() => unsigned.unwrap_or_default(),
-                    None if let Some((item, denial)) = denied => {
-                        vec![Output::Event(Event::PlayRefused {
-                            surface: Some(surface),
-                            item,
-                            reason: Refusal::Restricted {
-                                rule: denial.rule,
-                                feedback: denial.feedback,
-                            },
-                        })]
-                    }
-                    None => {
-                        // What the key would play again starts where `core.resume` says, unless the output
-                        // let go of it while it held it paused: that goes on from where it was left (D234).
-                        let active = station.active.clone();
-                        let resumes = (self.playback.last_asked(&output)).is_some_and(
-                            |(item, origin, queue)| self.resumes(s, &active, item, origin, queue),
-                        );
-                        let whose = self.press_session(s, surface, active.clone());
-                        let progresses = &self.progresses;
-                        let start_of = |item| match resumes {
-                            true => progresses.start(&active, item),
-                            false => 0,
-                        };
-                        (self.playback).play_pause(&output, surface, replay, whose, start_of)
-                    }
-                };
-                let wanted = outputs.iter().find_map(|output| match output {
-                    Output::Effect(Effect::Pause { .. }) => Some(Transport::Paused),
-                    Output::Effect(Effect::Resume { .. }) => Some(Transport::Playing),
-                    _ => None,
-                });
-                let play = self.playback.current_play(&output);
-                let station = &mut self.stations[s];
-                match wanted {
-                    Some(wanted) => {
-                        station.toggled = Some(Toggled {
-                            surface,
-                            key,
-                            at: station.navigation.at(surface),
-                            play,
-                            wanted,
-                            waited: 0,
-                        });
-                    }
-                    None if outputs.iter().any(|output| {
-                        matches!(
-                            output,
-                            Output::Event(
-                                Event::PlayPauseRefused { .. }
-                                    | Event::PlayRefused { .. }
-                                    | Event::ResumeRefused { .. }
-                            )
-                        )
-                    }) =>
-                    {
-                        station.navigation.refuse(surface, key)
-                    }
-                    // The item last asked for plays again.
-                    None => {}
-                }
-                outputs
+                self.play_pause(s, Some((surface, key)), replay, Toggle::Either, None)
             }
             // A private profile may keep the station's devices from switching away from it (F-PRF-3): the key is
             // refused, before a PIN is asked for.
@@ -4498,8 +4588,8 @@ impl Core {
                 }
                 outputs
             }
-            Pressed::Next => self.skip(s, surface, key, 1),
-            Pressed::Previous => self.skip(s, surface, key, -1),
+            Pressed::Next => self.skip(s, Some((surface, key)), 1),
+            Pressed::Previous => self.skip(s, Some((surface, key)), -1),
             // "How many are left?", which no rule does.
             Pressed::Command(Command::SayLeft(left)) => self.say_left(s, surface, key, &left),
             // What a rule does too, for no rule: a timer that cannot start before the node read a clock marks the key.
@@ -4869,7 +4959,8 @@ impl Core {
     /// A press on next (`by` 1) or previous (-1) on the station `s`: the item next to the session of the station's
     /// output in its queue, for the session's owner, from where `core.resume` says (D234). Previous plays the item that
     /// plays again from its start once it has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
-    fn skip(&mut self, s: usize, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
+    /// A call of the API for next or previous (`at` none) goes the same way, and marks no key.
+    fn skip(&mut self, s: usize, at: Option<(SurfaceId, usize)>, by: isize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let restart =
             |played: Option<u64>, first: bool| played.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
@@ -4883,10 +4974,18 @@ impl Core {
             None => None,
         };
         let Some(following) = step else {
-            self.stations[s].navigation.refuse(surface, key);
+            self.refuse_at(s, at);
+            let surface = at.map(|(surface, _)| surface);
             return vec![Output::Event(Event::SkipRefused { surface, output })];
         };
-        self.skip_to(s, surface, key, by, following)
+        self.skip_to(s, at, by, following)
+    }
+
+    /// Marks the key `at` of the station `s` as refused; nothing for a call of the API, which has no key.
+    fn refuse_at(&mut self, s: usize, at: Option<(SurfaceId, usize)>) {
+        if let Some((surface, key)) = at {
+            self.stations[s].navigation.refuse(surface, key);
+        }
     }
 
     /// The press on next or previous goes on to `following`, or past it to the first entry after it, in the direction
@@ -4894,28 +4993,30 @@ impl Core {
     fn skip_to(
         &mut self,
         s: usize,
-        surface: SurfaceId,
-        key: usize,
+        at: Option<(SurfaceId, usize)>,
         by: isize,
         following: Following,
     ) -> Vec<Output> {
         let output = following.output.clone();
-        let following = match self.next_to_play(following, GoingOn::Skip { surface, key, by }) {
+        let surface = at.map(|(surface, _)| surface);
+        let following = match self.next_to_play(following, GoingOn::Skip { at, by }) {
             Next::Play(following) => following,
             Next::Wait(outputs) => {
-                self.stations[s].navigation.await_list(surface, key);
+                if let Some((surface, key)) = at {
+                    self.stations[s].navigation.await_list(surface, key);
+                }
                 return outputs;
             }
             Next::Refused(_, item, reason) => {
-                self.stations[s].navigation.refuse(surface, key);
+                self.refuse_at(s, at);
                 return vec![Output::Event(Event::PlayRefused {
-                    surface: Some(surface),
+                    surface,
                     item,
                     reason,
                 })];
             }
             Next::Over => {
-                self.stations[s].navigation.refuse(surface, key);
+                self.refuse_at(s, at);
                 return vec![Output::Event(Event::SkipRefused { surface, output })];
             }
         };
@@ -4931,7 +5032,7 @@ impl Core {
         let active = self.stations[s].active.clone();
         let outputs = self.play(
             s,
-            Some(surface),
+            surface,
             item,
             None,
             &active,
@@ -4940,7 +5041,7 @@ impl Core {
             Some(following.queue),
         );
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
-            self.stations[s].navigation.refuse(surface, key);
+            self.refuse_at(s, at);
         }
         outputs
     }
@@ -7078,7 +7179,11 @@ impl Core {
                         // A press of next that waited is overtaken, as when the queue goes on by itself meanwhile:
                         // its key is no longer busy.
                         if let Some(AwaitedNext {
-                            going: GoingOn::Skip { surface, .. },
+                            going:
+                                GoingOn::Skip {
+                                    at: Some((surface, _)),
+                                    ..
+                                },
                             ..
                         }) = replaced
                         {
@@ -7192,7 +7297,11 @@ impl Core {
         else {
             return Vec::new();
         };
-        if let GoingOn::Skip { surface, .. } = awaited.going {
+        if let GoingOn::Skip {
+            at: Some((surface, _)),
+            ..
+        } = awaited.going
+        {
             self.no_longer_awaited(surface);
         }
         if self.playback.current_play(&output) != awaited.playing {
@@ -7204,7 +7313,7 @@ impl Core {
             let refused = refused.map(|refused| match (refused, &awaited.going) {
                 (Refusal::AuthorisationNeeded { source, .. }, going) => {
                     let surface = match going {
-                        GoingOn::Skip { surface, .. } => Some(*surface),
+                        GoingOn::Skip { at, .. } => at.map(|(surface, _)| surface),
                         GoingOn::ByItself => awaited.following.surface,
                     };
                     let whose = &awaited.following.whose;
@@ -7223,11 +7332,15 @@ impl Core {
             }
             // What it plays is the press's on next or previous, which waited for the entry, with the mark the press
             // gave it.
-            GoingOn::Skip { surface, key, by } => match self.station_of(surface) {
+            // A call of the API that waited goes on on the output's station, if it still has one.
+            GoingOn::Skip { at, by } => match at.map_or_else(
+                || self.stations_on(&output).first().copied(),
+                |(surface, _)| self.station_of(surface),
+            ) {
                 Some(s) => {
                     let pressed = awaited.following.pressed;
                     self.marked_as_pressed(pressed, |core| {
-                        core.skip_to(s, surface, key, by, awaited.following)
+                        core.skip_to(s, at, by, awaited.following)
                     })
                 }
                 // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
@@ -7279,7 +7392,10 @@ impl Core {
                 if station.navigation.at(surface) == at {
                     station.navigation.refuse(surface, key);
                 }
-                vec![Output::Event(Event::PlayPauseRefused { surface, output })]
+                vec![Output::Event(Event::PlayPauseRefused {
+                    surface: Some(surface),
+                    output,
+                })]
             }
             None => Vec::new(),
         }
@@ -8682,6 +8798,42 @@ impl Core {
                 None => Vec::new(),
             },
             Input::SetVolume { output, percent } => self.set_volume(&output, percent),
+            Input::Play { output, item, user } => {
+                let refused = Event::PlayRefused {
+                    surface: None,
+                    item,
+                    reason: Refusal::OutputUnavailable {
+                        output: output.clone(),
+                    },
+                };
+                self.call_on(output, refused, |core, s| core.call_play(s, item, user))
+            }
+            Input::Pause { output } => {
+                let refused = Event::PlayPauseRefused {
+                    surface: None,
+                    output: output.clone(),
+                };
+                self.call_on(output, refused, |core, s| {
+                    core.play_pause(s, None, Replay::Never, Toggle::Pause, None)
+                })
+            }
+            Input::Resume { output, user } => {
+                let refused = Event::PlayPauseRefused {
+                    surface: None,
+                    output: output.clone(),
+                };
+                self.call_on(output, refused, |core, s| {
+                    core.play_pause(s, None, Replay::Never, Toggle::Resume, user)
+                })
+            }
+            Input::Skip { output, forward } => {
+                let refused = Event::SkipRefused {
+                    surface: None,
+                    output: output.clone(),
+                };
+                let by = if forward { 1 } else { -1 };
+                self.call_on(output, refused, |core, s| core.skip(s, None, by))
+            }
             Input::RunScene {
                 station,
                 scene,
@@ -9115,7 +9267,8 @@ impl Core {
             .map(|(output, session)| {
                 let station = match &session.whose.origin {
                     SessionOrigin::Station { station, .. }
-                    | SessionOrigin::Scene { station, .. } => Some(station),
+                    | SessionOrigin::Scene { station, .. }
+                    | SessionOrigin::Call { station, .. } => Some(station),
                     _ => (self.stations.iter())
                         .find(|known| known.output == *output)
                         .map(|known| &known.key),
@@ -9123,9 +9276,9 @@ impl Core {
                 let origin = match &session.whose.origin {
                     _ if session.by_itself => history::Origin::Queue,
                     SessionOrigin::Station { .. } => history::Origin::Device,
-                    SessionOrigin::User { .. } | SessionOrigin::Scene { .. } => {
-                        history::Origin::Remote
-                    }
+                    SessionOrigin::User { .. }
+                    | SessionOrigin::Scene { .. }
+                    | SessionOrigin::Call { .. } => history::Origin::Remote,
                     SessionOrigin::Rule { rule } => history::Origin::Rule(rule.clone()),
                 };
                 history::Seen {
@@ -9388,7 +9541,7 @@ impl Core {
                     },
                 ),
                 Output::Event(Event::ResumeRefused {
-                    surface,
+                    surface: Some(surface),
                     output,
                     rule,
                     ..
@@ -10376,6 +10529,93 @@ impl Core {
             | rules::Action::StartMode { .. }
             | rules::Action::StopMode(_) => Vec::new(),
         }
+    }
+
+    /// The station that plays on `output`, by its place; none for an output on which no station plays.
+    fn on_output(&self, output: &ConfigKey) -> Option<usize> {
+        (self.stations.iter()).position(|station| station.output == *output)
+    }
+
+    /// Whether a key of the station `station` stands for `item` now, as its active profile sees the screens, under its
+    /// mode: a placement of one of the screens the station shows the profile, or of a screen the core made that one of
+    /// its surfaces shows or may come back to, as a container's entries; and not hidden from the profile
+    /// (`core.hidden`, F-SRC-6). A press reaches no other item, and neither does `playback.play`. False for a station
+    /// the setup does not have.
+    pub fn offers(&self, station: &ConfigKey, item: ItemId) -> bool {
+        let Some(s) = self.station(station) else {
+            return false;
+        };
+        let station = &self.stations[s];
+        let hidden = (self.playback.item(item)).is_some_and(|known| {
+            let context = Context {
+                profile: Some(&station.active),
+                item_type: known.item_type,
+                item: Some(item),
+                mode: self.modes.active(&station.key),
+                ..Context::default()
+            };
+            self.behaviours.value(HIDDEN, &context) == Some(&Value::Boolean(true))
+        });
+        !hidden && station.navigation.offers(item)
+    }
+
+    /// A call of the API on the playback of `output`, as [`Self::as_a_call`] makes it on the station that plays there;
+    /// on an output where none plays it is refused with `unattached`, as one that is not attached.
+    fn call_on(
+        &mut self,
+        output: ConfigKey,
+        unattached: Event,
+        act: impl FnOnce(&mut Core, usize) -> Vec<Output>,
+    ) -> Vec<Output> {
+        match self.on_output(&output) {
+            Some(s) => self.as_a_call(s, |core| act(core, s)),
+            None => vec![
+                Output::Event(unattached),
+                Output::Event(Event::CallRefused { output }),
+            ],
+        }
+    }
+
+    /// What a call of the API on the station `s` does (`act`), after what every call does first ([`Self::called`]), on
+    /// a copy of the core as a scene is run: a call that is refused leaves a fade going and the timers as they were, and
+    /// changes nothing else.
+    fn as_a_call(&mut self, s: usize, act: impl FnOnce(&mut Core) -> Vec<Output>) -> Vec<Output> {
+        let mut trial = self.clone();
+        let mut outputs = trial.called(s);
+        let done = act(&mut trial);
+        if done.iter().any(refuses) {
+            let mut refused: Vec<Output> = done.into_iter().filter(refuses).collect();
+            refused.push(Output::Event(Event::CallRefused {
+                output: self.stations[s].output.clone(),
+            }));
+            return refused;
+        }
+        outputs.extend(done);
+        *self = trial;
+        outputs
+    }
+
+    /// `item` played on the station `s` for a user of the remote ([`Input::Play`]): as a key of the station that stands
+    /// for it plays it, for its active profile, from where that profile left it or where `core.resume` says, alone.
+    fn call_play(&mut self, s: usize, item: ItemId, user: Option<String>) -> Vec<Output> {
+        let station = self.stations[s].key.clone();
+        // An item that no key of the station stands for, or one the profile does not see, is refused as one the
+        // household does not have: the answer does not tell which.
+        if !self.offers(&station, item) {
+            return vec![Output::Event(Event::PlayRefused {
+                surface: None,
+                item,
+                reason: Refusal::UnknownItem,
+            })];
+        }
+        let output = self.stations[s].output.clone();
+        let active = self.stations[s].active.clone();
+        // What the profile plays or paused here, or let go of while paused, goes on from where it is, as after a press.
+        let start_ms = (self.playback.here(&output, item, &active))
+            .or_else(|| self.playback.left(&output, item, &active))
+            .unwrap_or_else(|| self.start_of(s, &active, item, None, None));
+        let whose = Whose::new(active.clone(), SessionOrigin::Call { station, user });
+        self.play(s, None, item, None, &active, whose, start_ms, None)
     }
 }
 

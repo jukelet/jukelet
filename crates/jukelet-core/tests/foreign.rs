@@ -281,7 +281,7 @@ fn a_pause_of_what_someone_else_plays_that_does_not_come_marks_the_key() {
     core.step(press(1));
     let refused = core.step(plays_elsewhere());
     assert!(refused.contains(&Output::Event(Event::PlayPauseRefused {
-        surface: DECK,
+        surface: Some(DECK),
         output: key("speaker"),
     })));
 
@@ -290,7 +290,7 @@ fn a_pause_of_what_someone_else_plays_that_does_not_come_marks_the_key() {
     assert!(
         core.step(press(1))
             .contains(&Output::Event(Event::PlayPauseRefused {
-                surface: DECK,
+                surface: Some(DECK),
                 output: key("speaker"),
             })),
         "a second press waits for the first's answer"
