@@ -231,6 +231,7 @@ again, and is sent what it may see now.
 | 400 | `no-such-confirmation` | No confirmation of this identifier that the caller may see. |
 | 409 | `not-pending` | The confirmation was answered already, or expired. |
 | 409 | `too-many-pending` | The token has 8 calls that wait for a person, its user's tokens 16, or the node 64 that do not give way. |
+| 409 | `taken` | `config.change` at a key in use that the caller is not shown: an entry of a profile it is not told of. |
 | 400 | `too-large-to-keep` | A token's command that a person confirms first, with a body longer than 64 KiB. |
 | 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile, or the owner of the session a call of playback acts on. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
