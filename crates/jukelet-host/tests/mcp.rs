@@ -15,13 +15,18 @@ const MODERN: &str = "2026-07-28";
 /// The household's node, whose users are ada, an administrator, and bob, a guest; programs of this machine that do not
 /// sign in are its local caller, as `jukeletd run` takes them.
 fn serve() -> Server {
+    serve_document(HOUSEHOLD)
+}
+
+/// [`serve`], of the household's document `document`.
+fn serve_document(document: &'static str) -> Server {
     let users = Users::in_memory();
     users.create_first("ada", "made-up password").unwrap();
     users
         .create("bob", jukelet_host::caller::Role::Guest, "made-up password")
         .unwrap();
     Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
-        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+        let config = jukelet_host::config::parse(document, "home.yaml")
             .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         let mut node = Node::start(&config, &Simulators::default(), None)?;
         node.use_users(users);
@@ -548,4 +553,72 @@ fn a_malformed_or_oversized_message_is_refused() {
         &modern(3, "ping", json!({})).to_string(),
     );
     assert_eq!(streams.status, 406);
+}
+
+/// A key of playback is not pressed over HTTP either on an output that plays a private profile's session, also once
+/// the station listens as a profile it offers: the node is not asked, and what plays goes on.
+#[test]
+fn no_key_of_playback_acts_on_a_private_profile_s_session_over_http() {
+    let document = HOUSEHOLD.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        1,
+    );
+    let server = serve_document(Box::leak(document.into_boxed_str()));
+    let at = server.address();
+    // The machine's own programs, which sign in to nothing, may make a private profile active.
+    let headers = ["Content-Type: application/json"];
+    let command = |name: &str, body: Value| {
+        let reply = request(
+            at,
+            "POST",
+            &format!("/api/v1/commands/{name}"),
+            &headers,
+            &body.to_string(),
+        );
+        assert_eq!(
+            reply.status,
+            200,
+            "{name}: {}",
+            String::from_utf8_lossy(&reply.body)
+        );
+    };
+    // Dad listens and plays the radio, and the station goes back to the family; Dad's session plays on.
+    command(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "dad" }),
+    );
+    command("surface.press", json!({ "surface": "deck", "key": 1 }));
+    command(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "family" }),
+    );
+    let owner = || {
+        let reply = request(
+            at,
+            "GET",
+            "/api/v1/queries/playback.now-playing?output=browser/tab",
+            &headers,
+            "",
+        );
+        reply.json()["now"]["owner"].clone()
+    };
+    assert_eq!(owner(), json!("dad"));
+
+    let secret = token(at, "ada", json!(["read", "control"]));
+    let pause = json!({ "name": "playback_pause", "arguments": { "output": "browser/tab" } });
+    let paused = call(at, &secret, modern(1, "tools/call", pause)).json();
+    assert_eq!(paused["result"]["isError"], true, "{paused}");
+    let said = paused["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(said.contains("session of a private profile"), "{paused}");
+    // The node was not asked: the trail has no pause by the token.
+    let session = signed_in(at, "ada");
+    let signed: Vec<&str> = session.iter().map(String::as_str).collect();
+    let trail = request(at, "GET", "/api/v1/queries/audit.log", &signed, "").json();
+    let paused_by_token = (trail["entries"].as_array().unwrap().iter())
+        .any(|entry| entry["what"]["operation"] == json!("playback.pause"));
+    assert!(!paused_by_token, "{trail}");
+    assert_eq!(owner(), json!("dad"));
 }
