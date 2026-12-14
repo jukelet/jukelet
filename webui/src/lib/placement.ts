@@ -17,30 +17,50 @@ function anchor(value: unknown, width:number, rows:number) {
   return row >= 0 && row < rows && column >= 0 && column < width ? row*width+column : -1;
 }
 
-export function previewGrid(config:Record<string,unknown>, screen:string, width:number, rows:number, keys:string[]) {
+export function previewGrid(config:Record<string,unknown>, screen:string, width:number, rows:number, keys:string[], profile = "") {
   const doc = map(map(config.screens)[screen]);
-  const template = doc.template ?? map(config.household)["layout-template"];
+  const template = doc.template ?? map(map(config.profiles)[profile])["layout-template"] ?? map(config.household)["layout-template"];
   const slots = typeof template === "string" ? map(map(map(config.templates)[template]).slots) : {};
   const reserved = new Map<number,string>();
+  const turns = new Map<number,string>();
   for (const [id, value] of Object.entries(slots)) {
     const slot = map(value);
-    if (map(doc.slots)[id] === false || ["nav.previous-page","nav.next-page"].includes(String(slot.action))) continue;
+    if (map(doc.slots)[id] === false) continue;
     const index = anchor(slot.anchor,width,rows);
-    if (index >= 0) reserved.set(index,id);
+    if (index < 0) continue;
+    if (slot.action === "nav.previous-page" || slot.action === "nav.next-page") {
+      if (!turns.has(index)) turns.set(index,slot.action);
+    } else if (!reserved.has(index)) reserved.set(index,id);
   }
   const layout = map(doc.layout);
   const grid = width+"x"+rows;
   const variant = map(map(layout.variants)[grid]);
   const cells = Array<string>(width*rows).fill("");
   const fixed = new Set<string>();
+  // As in the domain layout, remove a template that leaves no room beside paging keys.
+  if (keys.length > cells.length-reserved.size && cells.length-reserved.size <= 2) {
+    reserved.clear();
+    turns.clear();
+  }
+  for (const index of reserved.keys()) turns.delete(index);
   if (layout.mode === "fixed") {
     for (const key of keys) {
       const pair = variant[key];
       if (!Array.isArray(pair)) continue;
       const index = (Number(pair[0])-1)*width+Number(pair[1])-1;
-      if (index >= 0 && index < cells.length && !reserved.has(index)) {
+      if (index >= 0 && index < cells.length && !reserved.has(index) && !turns.has(index)) {
         cells[index] = key;
         fixed.add(key);
+      }
+    }
+  }
+  if (keys.length > cells.length-reserved.size && cells.length-reserved.size > 2) {
+    for (const index of turns.keys()) reserved.set(index,"@page");
+    let missing = 2-turns.size;
+    for (let i=cells.length-1;i>=0 && missing>0;i--) {
+      if (!reserved.has(i) && !cells[i]) {
+        reserved.set(i,"@page");
+        missing--;
       }
     }
   }
@@ -50,7 +70,7 @@ export function previewGrid(config:Record<string,unknown>, screen:string, width:
     while (cells[n] || reserved.has(n)) n++;
     cells[n++] = key;
   }
-  return {cells, reserved, fixed, grid, layout, variant};
+  return {cells, reserved, fixed, grid, layout, variant, turns};
 }
 
 // Follow actual screen links, even when the keys share no prefix. A cycle has no natural

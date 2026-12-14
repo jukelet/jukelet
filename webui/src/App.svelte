@@ -38,7 +38,7 @@
   let problem: string | undefined = $state();
   // What a service sent back to `/accounts/finish`, until the page completes the sign-in with it.
   let answer = $state(answerAt(window.location));
-  let preview = $state<Pick<api.Shown, "screen" | "columns"> & {empty?:number}>();
+  let preview = $state<api.Preview>();
   let view: View = $state(answerAt(window.location) ? "accounts" : viewOf(window.location.hash));
 
   const administrator = $derived(

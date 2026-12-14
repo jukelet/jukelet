@@ -27,7 +27,7 @@ it("moves a tile with a tap and submits one history step",async () => {
   await waitFor(() => expect(edit).toHaveBeenCalledWith([
     {set:{path:["screens","home","placements","second","order"],value:1}},
     {set:{path:["screens","home","placements","first","order"],value:2}}
-  ],expect.any(String)));
+  ],expect.any(String),expect.any(String)));
 });
 
 it("refreshes stale data before sending an edit",async () => {
@@ -96,7 +96,7 @@ it("replaces only the item of a pinned placement",async () => {
   await fireEvent.click(screen.getByText("Replace track"));
   await waitFor(() => expect(edit).toHaveBeenCalledWith([{set:{
     path:["screens","home","placements","song","item"],value:{source:"files",path:"New.wav"}
-  }}],expect.any(String)));
+  }}],expect.any(String),expect.any(String)));
 });
 
 it("follows screen buttons, searches by the parent and lets the shortcut itself be edited",async () => {
@@ -151,4 +151,31 @@ it("removes all pins with a button and shows a refusal from the node",async () =
     {drop:{path:["screens","home","layout","variants","8x4","song"]}},
     {drop:{path:["screens","home","placements","song"]}},
   ]);
+});
+
+it("pins a new track on the last row of a three by three surface",async () => {
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{home:{}},sources:{files:{plugin:"local-files"}}},revision:"a",origins:[],
+  });
+  const edit = vi.spyOn(api,"editScreen").mockResolvedValue();
+  render(Studio,{history:false,operations:["config.change"],preview:{screen:"home",columns:3,rows:3,empty:6}});
+  await fireEvent.input(await screen.findByLabelText("File path or item identifier"),{target:{value:"New.wav"}});
+  await fireEvent.click(screen.getByText("Assign track"));
+  await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+  expect(edit.mock.calls[0]![0][2]).toMatchObject({set:{path:["screens","home","layout","variants","3x3",expect.any(String)],value:[3,1]}});
+});
+
+it("shows who changed a document and fetches the next page of history",async()=>{
+  const steps=vi.spyOn(api,"steps").mockResolvedValueOnce({kept:true,"more-after":"step1",steps:[{
+    id:"step1",at:"2026-01-01T10:00:00Z",how:"change",who:{kind:"user",name:"tester"},
+    patch:"+ New title",paths:[["screens","jazz"]]
+  }]}).mockResolvedValueOnce({kept:true,steps:[{id:"step2",at:"2026-01-02T10:00:00Z",how:"file",patch:""}]});
+  render(Studio,{history:true,operations:["config.history"]});
+  expect(await screen.findByText("screens › jazz")).toBeTruthy();
+  expect(screen.getByText(/tester/)).toBeTruthy();
+  await fireEvent.click(screen.getByText("Show differences"));
+  expect(screen.getByText("+ New title")).toBeTruthy();
+  await fireEvent.click(screen.getByText("More results"));
+  expect(await screen.findByText("File edited")).toBeTruthy();
+  expect(steps).toHaveBeenLastCalledWith("step1");
 });

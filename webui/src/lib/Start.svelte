@@ -85,7 +85,7 @@
         step = 0;
         return;
       }
-      await api.editScreen(edits,id);
+      await api.editScreen(edits,id,t("create"));
       step = 4;
     } catch (cause) {error = diagnostic(cause);}
     finally {busy = false;}

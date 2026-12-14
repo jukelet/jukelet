@@ -11,9 +11,9 @@
   import { t } from "./i18n.svelte";
   let { operations = [], onshown }: {
     operations?: string[];
-    onshown?: (value: Pick<Shown, "screen" | "columns"> & {empty?:number} | undefined) => void;
+    onshown?: (value: api.Preview | undefined) => void;
   } = $props();
-  let choices = $state<{name:string; output:string}[]>([]);
+  let choices = $state<{name:string; output:string; station:string}[]>([]);
   let surface: string | undefined = $state();
   let fallback = $state("");
   let output: string | undefined = $state();
@@ -39,7 +39,7 @@
       }
       fallback = node["default-output"];
       choices = (node["station-details"] ?? []).flatMap(station =>
-        station.surfaces.map(name => ({name, output: station.output})));
+        station.surfaces.map(name => ({name, output: station.output, station:station.station})));
       surface = choices[0]?.name ?? node.surfaces[0];
       keeps = node["keeps-changes"] ?? false;
       if (!surface) {
@@ -63,7 +63,7 @@
         onEvent(event) {
           if (event.event === "surface-changed" && event.surface === surface) {
             shown = event.screen;
-            onshown?.({screen: shown.screen, columns: shown.columns});
+            onshown?.({...shown,station:choices.find(c => c.name === surface)?.station});
             redrawn += 1;
           } else if (event.event === "playback-changed" && event.playing.output === output) {
             playing = event.playing;
@@ -78,8 +78,8 @@
     problem = undefined;
     if (shown && shown.page === 0 && !shown.screen.startsWith("@") && shown.keys[key]?.text === ""
         && keeps && operations.includes("config.get") && operations.includes("config.change")
-        && [3,5,8].includes(shown.columns)) {
-      onshown?.({screen:shown.screen,columns:shown.columns,empty:key});
+        && shown.columns > 0) {
+      onshown?.({...shown,station:choices.find(c => c.name === surface)?.station,empty:key});
       window.location.hash = "screens";
       return;
     }

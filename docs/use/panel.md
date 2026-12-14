@@ -51,3 +51,15 @@ Select a button and choose **Delete** to remove it from the screen and all its s
 In **Manage**, open the library to delete a screen, profile, series or station. Deleting a station leaves its
 other entries in place. To undo the entire setup together, use **Undo station setup** in the wizard after creation.
 The node checks that remaining entries still work together. If it refuses the change, read the reason in the alert.
+
+## Review changes and access
+
+In **Changes**, check the time, author and affected entries. Expand **Show differences** to see edits to the files
+before deciding whether to revert them. **More results** loads another page.
+
+In **Manage**, select a listening profile and up to 366 dates. When recording is off, totals can still include
+earlier plays. Access tokens appear automatically for signed-in users. Choose the permissions and profiles for
+a new token carefully. Leaving the profile list empty gives access to all profiles your account can use.
+
+In **Editor**, the selected station and profile determine the search results. A playback restriction appears beside
+a result and still applies at playback. A profile template may reserve additional buttons.

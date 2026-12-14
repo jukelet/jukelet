@@ -268,9 +268,10 @@ export const transport = (action: "previous" | "next" | "pause" | "resume", outp
   command("playback." + action, { output });
 export const volume = (output: string, percent: number) => command("playback.set-volume", { output, percent });
 export const current = () => query<Schemas["ConfigCurrent"]>("config.get");
-export const steps = () => query<Schemas["ConfigSteps"]>("config.history");
+export const steps = (after?:string) => query<Schemas["ConfigSteps"]>("config.history",after ? {after} : {});
 export const revert = (step: string) => command("config.revert", { step });
-export const editScreen = (edits: Edit[], session: string) => command("config.change", { edits, session });
+export const editScreen = (edits: Edit[], session: string, description?:string) =>
+  command("config.change", { edits, session, description });
 export const undo = (session: string) => command("config.undo", { session });
 export const search = (source:string, term:string, cursor?:string, signal?:AbortSignal, station?:string, profile?:string) =>
   poll(() => query<Schemas["SearchPage"]>("source.search", {
@@ -295,4 +296,25 @@ async function poll<T>(read:()=>Promise<T>, pending:(value:T)=>boolean, signal?:
     if (Date.now() >= deadline) throw new ApiError("unavailable","Search timed out","timeout");
     await new Promise<void>(resolve => setTimeout(resolve,750));
   }
+}
+
+export type Preview = Pick<Shown,"screen"|"columns"> & Partial<Pick<Shown,"rows"|"keys"|"page">> &
+  {empty?:number;station?:string};
+export const profiles = (station:string) => query<Schemas["Profiles"]>("station.profile",{station});
+
+export async function fullListening(profile:string, from:string, to:string, signal:AbortSignal) {
+  const result = await listening(profile,from,to);
+  let cursor = from;
+  while (result["more-from"]) {
+    signal.throwIfAborted();
+    const next = result["more-from"];
+    if (next <= cursor || next > to) throw new ApiError("unavailable","Invalid date cursor");
+    const page = await listening(profile,next,to);
+    result.days.push(...page.days);
+    result.all.plays += page.all.plays;
+    result.all["heard-ms"] += page.all["heard-ms"];
+    result["more-from"] = page["more-from"];
+    cursor = next;
+  }
+  return result;
 }

@@ -3,12 +3,12 @@
   import { onMount } from "svelte";
   const signal = lifetime();
   import * as api from "./api";
-  import { t } from "./i18n.svelte";
+  import { preferences, t } from "./i18n.svelte";
 
   let {history, operations, preview}: {
     history:boolean;
     operations:string[];
-    preview?: Pick<api.Shown, "screen" | "columns"> & {empty?:number};
+    preview?: api.Preview;
   } = $props();
   let config = $state<Awaited<ReturnType<typeof api.current>>>();
   let log = $state<Awaited<ReturnType<typeof api.steps>>>();
@@ -19,6 +19,12 @@
   let right = $state(false);
   let columns = $state(0);
   let deviceWidth = $state(0);
+  let deviceRows = $state(0);
+  let shown = $state<api.Preview>();
+  let station = $state("");
+  let profile = $state("");
+  let options = $state<Awaited<ReturnType<typeof api.profiles>>>();
+  let warning = $state("");
   let selected = $state("");
   import {map, previewGrid, screenPaths} from "./placement";
   let empty = $state(-1);
@@ -30,7 +36,7 @@
     busy = true;
     results = undefined;
     error = "";
-    try { results = await api.search(source,term.trim(),cursor,signal); }
+    try { results = await api.search(source,term.trim(),cursor,signal,station || undefined,profile || undefined); }
     catch (cause) { error = diagnostic(cause); }
     finally { busy = false; }
   }
@@ -75,8 +81,8 @@
     return grids[0] === "8x4" ? 8 : grids[0] === "5x3" ? 5 : grids[0] === "3x2" ? 3 : 0;
   });
   const width = $derived(columns || deviceWidth || savedWidth || (keys.length > 15 ? 8 : keys.length > 6 ? 5 : 3));
-  const rows = $derived(width === 8 ? 4 : width === 5 ? 3 : 2);
-  const layout = $derived(previewGrid(config?.configuration ?? {},screen,width,rows,keys));
+  const rows = $derived(!columns && deviceRows ? deviceRows : width === 8 ? 4 : width === 5 ? 3 : 2);
+  const layout = $derived(previewGrid(config?.configuration ?? {},screen,width,rows,keys,profile));
   const sources = $derived(map(config?.configuration.sources));
   const spotify = $derived(map(sources[source]).plugin === "spotify");
   const editable = $derived(empty >= 0 || (keys.includes(selected) && map(tiles[selected]).item != null));
@@ -117,13 +123,19 @@
       ? [{set:{path:[...base,key,"item"],value:item}}]
       : [{set:{path:[...base,key],value:{order,item}}}, ...position(key,empty)];
     if (!edits.every(e => "set" in e && allowed(e.set.path))) { error = t("failed"); return; }
-    void refresh(() => api.editScreen(edits,session)).then(() => {
+    void refresh(() => api.editScreen(edits,session,t(selected ? "replace" : "assign"))).then(() => {
       if (!error) choose(key);
     });
+  }
+  function liveKey(key:string) {
+    if (shown?.screen !== screen || shown.page !== 0 || shown.columns !== width || shown.rows !== rows ||
+        (options && profile !== options.active.key)) return;
+    return shown.keys?.[layout.cells.indexOf(key)];
   }
   function caption(key:string) {
     const item = map(map(tiles[key]).item);
     const path = String(item.path ?? item.uri ?? "");
+    if (liveKey(key)?.label) return liveKey(key)!.label;
     if (destination(key)) return label(key) || title(destination(key));
     return label(key) || (key.startsWith("tile-") && path ? path.split("/").pop() || path : key);
   }
@@ -138,7 +150,7 @@
     try {
       if (action) {
         if (config && (await api.current()).revision !== config.revision) {choose(); error = t("stale");}
-        else await action();
+        else {await action(); shown = undefined;}
       }
       if (history) log = await api.steps();
       else {
@@ -152,7 +164,7 @@
   function move(key:string, index:number) {
     const ordered = layout.cells.filter(k => k && k !== key);
     const target = layout.cells[index];
-    if (layout.reserved.has(index) || target === key || busy || !keys.includes(key) || index < 0) return;
+    if (layout.reserved.has(index) || layout.turns.has(index) || target === key || busy || !keys.includes(key) || index < 0) return;
     if (layout.fixed.size || !target) {
       const from = layout.cells.indexOf(key);
       if (index >= width*rows || (target && from >= width*rows)) {error = t("failed"); return;}
@@ -160,7 +172,7 @@
       if (target) edits.push(...position(target,from));
       if (!edits.every(e => "set" in e && allowed(e.set.path))) {error = t("failed"); return;}
       choose(key);
-      void refresh(() => api.editScreen(edits,session)).then(() => right = index%8 >= 4);
+      void refresh(() => api.editScreen(edits,session,t("position"))).then(() => right = index%8 >= 4);
       return;
     }
     index = layout.cells.filter(Boolean).indexOf(target);
@@ -173,7 +185,7 @@
       return;
     }
     choose(key);
-    void refresh(() => api.editScreen(edits,session)).then(() => {
+    void refresh(() => api.editScreen(edits,session,t("position"))).then(() => {
       right = layout.cells.indexOf(key) % 8 >= 4;
     });
   }
@@ -188,34 +200,48 @@
     }
     edits.push({drop:{path:[...base,selected]}});
     if (edits.some(edit => "drop" in edit && !allowed(edit.drop.path))) {error = t("error-permission"); return;}
-    void refresh(() => api.editScreen(edits,session)).then(() => { if (!error) choose(); });
+    void refresh(() => api.editScreen(edits,session,t("buttons-removed"))).then(() => { if (!error) choose(); });
   }
   function rename(value:string) {
     const path = [...base,selected,"label"];
     if (!allowed(path) || !value.trim() || label(selected) === value) return;
-    void refresh(() => api.editScreen([{set:{path,value:value.trim()}}],session));
+    void refresh(() => api.editScreen([{set:{path,value:value.trim()}}],session,t("label")));
+  }
+  async function moreSteps() {
+    if (busy || !log?.["more-after"]) return;
+    busy = true;
+    error = "";
+    try {
+      const next = await api.steps(log["more-after"]);
+      log = {...next,steps:[...log.steps,...next.steps]};
+    } catch (cause) {error = diagnostic(cause);}
+    finally {busy = false;}
   }
   async function initialize() {
     const requested = preview;
     if (!history) {
       if (requested && !requested.screen.startsWith("@")) screen = requested.screen;
-      let size = requested?.columns;
-      // Direct links and reloads bypass the remote and its stream subscription.
-      if (!size && operations.includes("node.overview") && operations.includes("surface.screen")) {
-        try {
+      shown = requested;
+      station = requested?.station ?? "";
+      try {
+        if (!shown && operations.includes("node.overview") && operations.includes("surface.screen")) {
           const node = await api.overview();
-          const surface = node["station-details"]?.find(s => s.surfaces.length)?.surfaces[0] ?? node.surfaces[0];
-          if (surface) size = (await api.screen(surface)).columns;
-        } catch {
-          // Offline devices can still be edited using the saved grid or a manual width.
-          size = undefined;
+          const details = node["station-details"]?.find(s => s.surfaces.length);
+          station = details?.station ?? "";
+          const surface = details?.surfaces[0] ?? node.surfaces[0];
+          if (surface) shown = await api.screen(surface);
         }
-      }
-      if (size && [3,5,8].includes(size)) deviceWidth = size;
+        deviceWidth = shown?.columns ?? 0;
+        deviceRows = shown?.rows ?? 0;
+        if (station && operations.includes("station.profile")) {
+          options = await api.profiles(station);
+          profile = options.active.key === "private" ? "" : options.active.key;
+        }
+      } catch (cause) {warning = diagnostic(cause);}
     }
     await refresh();
     const index = requested?.empty;
-    if (requested?.screen === screen && index != null && layout.cells[index] === "" && !layout.reserved.has(index)) {
+    if (requested?.screen === screen && index != null && layout.cells[index] === "" && !layout.reserved.has(index) && !layout.turns.has(index)) {
       right = index%8 >= 4;
       choose("",index);
     }
@@ -229,8 +255,13 @@
 {#if history}
   {#each log?.steps ?? [] as step}
     <article>
-      <time>{step.at}</time>
-      <p>{step.description || step.how}</p>
+      <time datetime={step.at}>{new Date(step.at).toLocaleString(preferences.language)}</time>
+      {#if step.who}
+        · {step.who.kind === "local" ? t("local-user") : step.who.kind === "user" ? step.who.name : step.who.key}
+      {/if}
+      <h3>{step.description || t("step-"+step.how)}</h3>
+      {#each step.paths ?? [] as path}<div><code>{path.join(" › ")}</code></div>{/each}
+      {#if step.patch}<details><summary>{t("patch")}</summary><pre>{step.patch}</pre></details>{/if}
       {#if operations.includes("config.revert") && step.how !== "start"}
         <button disabled={busy} onclick={() => confirm(t("sure")) && refresh(() => api.revert(step.id))}>{t("revert")}</button>
       {/if}
@@ -238,6 +269,7 @@
   {:else}
     {#if log}<p>{t("empty")}</p>{/if}
   {/each}
+  {#if log?.["more-after"]}<button disabled={busy} onclick={moreSteps}>{t("more")}</button>{/if}
 {:else if config}
   <div class="trail">
     {#each trail as id,i}
@@ -285,13 +317,24 @@
     </label>
     <p>{t("live")}</p>
   </div>
+  {#if warning}<p role="alert">{warning}</p>{/if}
+  {#if options?.selectable.length}
+    <label>{t("profile")}
+      <select disabled={busy} bind:value={profile} onchange={() => {choose(); right=false;}}>
+        {#if !options.selectable.some(p => p.key === options?.active.key)}
+          <option value={options.active.key === "private" ? "" : options.active.key}>{t("active-profile")}</option>
+        {/if}
+        {#each options.selectable as p}<option value={p.key}>{p.name}</option>{/each}
+      </select>
+    </label>
+  {/if}
   <div class="workbench">
     <div class="deck-frame">
     {#if width === 8}<Halves bind:right />{/if}
     <div class="deck" class:split={width === 8} class:right style:--columns={width}>
       {#each layout.cells as key,n}
-        {#if layout.reserved.has(n)}
-          <div class="blank reserved" title={t("reserved")}>{layout.reserved.get(n) === "back" ? "↩ "+t("back") : layout.reserved.get(n)}</div>
+        {#if layout.reserved.has(n) || (!key && layout.turns.has(n))}
+          <div class="blank reserved" title={t("reserved")}>{layout.reserved.get(n) === "back" ? (shown?.screen === screen && shown.keys?.[n]?.text === "" ? "" : "↩ "+t("back")) : layout.reserved.get(n) === "@page" || layout.turns.has(n) ? t("page-key") : layout.reserved.get(n)}</div>
         {:else if !key}
           <button class="blank" disabled={busy || !screen} aria-pressed={empty === n}
             aria-label={t("empty-button")+" "+(n+1)} onclick={() => choose("",n)}
@@ -301,9 +344,14 @@
           ondragstart={() => dragged = key} ondragend={() => dragged = ""}
           ondragover={e => e.preventDefault()} ondrop={e => {e.preventDefault(); move(dragged,n);}}
           onclick={() => activate(key)} title={caption(key)}>
+          {#if liveKey(key)?.tile}
+            <img src={api.tileUrl(liveKey(key)!.tile)} alt="" draggable="false"/>
+            <span class="sr">{caption(key)}</span>
+          {:else}
           <span aria-hidden="true">{map(map(tiles[key]).icon).emoji ?? "♪"}</span>
           <strong>{caption(key)}</strong>
           {#if destination(key) && !editLinks}<i aria-hidden="true">›</i>{/if}
+          {/if}
         </button>
         {/if}
       {/each}
@@ -322,7 +370,7 @@
       <button disabled={busy || i === 0 || layout.reserved.has(i-1)} onclick={() => move(selected,i-1)}>{t("left")}</button>
       <button disabled={busy || i === layout.cells.length-1 || layout.reserved.has(i+1)} onclick={() => move(selected,i+1)}>{t("right")}</button>
       {#if allowed([...base,selected,"label"]) && typeof (map(tiles[selected]).label ?? "") === "string"}
-        <label>{t("label")} <input disabled={busy} value={label(selected)} onchange={e => rename(e.currentTarget.value)} /></label>
+        <label>{t("label")} <input disabled={busy} placeholder={caption(selected)} value={label(selected)} onchange={e => rename(e.currentTarget.value)} /></label>
       {/if}
       <button disabled={busy} onclick={removeButton}>{t("delete")}</button>
     {:else if empty >= 0}
@@ -351,7 +399,7 @@
     {#if results}
       <div class="studio">
         {#each results.items as item}
-          <button disabled={busy || !!item["denied-by"]} onclick={() => assign(item.path)}>{t(selected ? "replace" : "assign")} · {item.title} {item.subtitle ?? ""}</button>
+          <button disabled={busy} onclick={() => assign(item.path)}>{t(selected ? "replace" : "assign")} · {item.title} {item.subtitle ?? ""} {item["denied-by"] ? " · "+t("blocked")+" · "+item["denied-by"] : ""}</button>
         {:else}<p>{t("empty")}</p>{/each}
         {#if results.next}<button disabled={busy} onclick={() => search(results?.next ?? undefined)}>{t("more")}</button>{/if}
       </div>
@@ -363,6 +411,10 @@
 {/if}
 
 <style>
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+  details { margin-block:1rem; }
+  .deck img { display:block; width:100%; height:100%; }
+  .deck .sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
   .trail { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-bottom:1rem; }
   .trail strong { font-size:1.2rem; }
   .trail span { color:var(--muted); font-size:1.35rem; }

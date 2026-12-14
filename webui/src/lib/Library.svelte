@@ -37,7 +37,7 @@
         error = t("stale");
         choose();
       } else if (edit) {
-        await api.editScreen([edit],session);
+        await api.editScreen([edit],session,t(section)+" · "+t("drop" in edit ? "delete" : key ? "step-change" : "new"));
         if ("drop" in edit) choose();
         if (!key && "set" in edit) key = edit.set.path[1]!;
       }
