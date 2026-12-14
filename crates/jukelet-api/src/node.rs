@@ -479,7 +479,8 @@ pub struct DevicePlugin {
     /// Whether a search for its devices runs now: call again for what it finds.
     #[serde(default)]
     pub searching: bool,
-    /// The instance to write where the configuration has none of the plugin.
+    /// The instance to write where the configuration has none of the plugin and a search can find its devices. None
+    /// for a plugin that is not searchable, whose instance needs settings the node does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add: Option<NewInstance>,
     /// Its devices: those of each instance in the order of the instances, then those a search found, each in the order
