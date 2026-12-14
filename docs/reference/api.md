@@ -258,11 +258,14 @@ overrides of the sections it may edit in the same way, and none of a private pro
 `config.get` shows the configuration so, whole or one section, taking a profile the files make private as private before
 the node runs it: where a value names such a profile elsewhere, the key reads `private`, and what is that profile's
 alone, a rule written for it and a screen that only such profiles have, is left out with its key and listed in
-`withheld` by its section alone; where a value is written, a document whose path has such a profile's key in it reads
-`[withheld]`. A key the household chose that names someone, on an entry other profiles share, is shown as written. It
-leaves out what can grant access (a header's text, a value in a plugin's settings under a member named as a password, a
-token, a secret or a key, and what the log leaves out of an address) and lists each such value in `withheld`, a list as
-a whole; its `revision` changes with every change of the documents it is merged from, a person's edit of a file too.
+`withheld` by its section alone; where a value is written, a document whose path names such a profile, as a word between
+`/`, `.`, `-` and `_`, reads `[withheld]`. A key the household chose that names someone, on an entry other profiles
+share, is shown as written. It leaves out what can grant access (a header's text, a value in a plugin's settings under a
+member named as a password, a token, a secret or a key, and what the log leaves out of an address) and lists each such
+value in `withheld`, a list as a whole; its `revision` changes with every change of the documents it is merged from, a
+person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no station offers
+as one the caller may not be told of, also where the caller may see every profile or is shown no section of the
+profiles.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.

@@ -109,19 +109,20 @@ node, and do not let it run programs there unless you trust it as much.
 Of what follows, it is offered only what its token may call; [MCP tools](../reference/mcp-tools.md) says which scope
 each tool needs. It reads what the node can tell: what each output plays, what each surface shows, the rules and their
 log, favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
-the household keeps it, with how long each profile listened a day, what it played most and how long its history is
-kept, so that it can answer "what did Mia listen to this week?", and where the household counts statistics, the presses
-rules refused, how far limits got and which tiles a profile did not press, one profile a station offers at a time. It
-reads the shape of the configuration, the JSON Schema with every option, whole or one section, to say what a setting
-does or how one is written. Where its token may change the configuration, it reads the configuration itself as the node
-reads it, with where each value is written: with a token the screens only, which a token may change without a person's
+the household keeps it, with how long each profile listened a day, what it played most and how long its history is kept,
+so that it can answer "what did Mia listen to this week?", and where the household counts statistics, the presses rules
+refused, how far limits got and which tiles a profile did not press, one profile a station offers at a time. It reads
+the shape of the configuration, the JSON Schema with every option, whole or one section, to say what a setting does or
+how one is written. Where its token may change the configuration, it reads the configuration itself as the node reads
+it, with where each value is written: with a token the screens only, which a token may change without a person's
 confirmation, and without a token every section, the household's profiles among them. What grants access, as a password
 or a token in an address or a header, is left out, as the API leaves it out. So is what belongs only to a profile it is
-not told of: a rule written for that profile, a screen only that profile has, and the name of a file named after it. A
-name the household chose for something others share is shown as written, so a rule called after someone keeps that name.
-What it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item that a key
-of its station stands for, pauses and goes on, skips to the next or the previous of a list, stops what an output plays,
-sets an output's volume, runs the household's scenes, and marks favourites.
+not told of: a rule written for that profile, a screen only that profile has, and the name of a file named after it. The
+node judges this, as it knows every profile, also for a token that is shown the screens alone. A name the household
+chose for something others share is shown as written, so a rule called after someone keeps that name. What it reads goes
+to the assistant's model, wherever that runs. It presses keys, plays on an output an item that a key of its station
+stands for, pauses and goes on, skips to the next or the previous of a list, stops what an output plays, sets an
+output's volume, runs the household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. Playing, going on,
@@ -176,13 +177,13 @@ texts are not cut, and it is about 60 kB whole and at most about 16 kB a section
 
 An assistant can watch what an output plays, as the resource `jukelet://queries/playback.now-playing?output=<output>`,
 and is told each time what a read of it shows changes: something starts, stops, pauses or goes on, or another item
-plays. It is told only that the resource changed, by its address, and reads it again to learn what plays, with every
-care above: a private profile's session reads `private` there too, and of it an assistant is told only when it starts,
-pauses, goes on or stops, not when it plays another item. An assistant that opens with `initialize` watches with
-`resources/subscribe` on the node's machine only; one of 2026-07-28 watches with `subscriptions/listen` both ways, which
-over the local network keeps a stream of events open from the node until the assistant closes it, or until its token
-ends or is revoked. Nothing else is watched yet, and an assistant is not told when what it is offered changes: it asks
-again.
+plays, or whose session it is reads `private` now, as when no station offers that profile any more. It is told only that
+the resource changed, by its address, and reads it again to learn what plays, with every care above: a private profile's
+session reads `private` there too, and of it an assistant is told only when it starts, pauses, goes on or stops, not
+when it plays another item. An assistant that opens with `initialize` watches with `resources/subscribe` on the node's
+machine only; one of 2026-07-28 watches with `subscriptions/listen` both ways, which over the local network keeps a
+stream of events open from the node until the assistant closes it, or until its token ends or is revoked. Nothing else
+is watched yet, and an assistant is not told when what it is offered changes: it asks again.
 
 ## Who it is to the node
 
