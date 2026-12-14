@@ -1975,6 +1975,9 @@ struct AwaitedNext {
     following: Following,
     going: GoingOn,
     playing: Option<PlayId>,
+    /// The station a call of the API acted on, which goes on once the entry is known if it still plays on the output;
+    /// none for a press, whose surface says, and for the queue that goes on by itself.
+    called: Option<ConfigKey>,
 }
 
 /// What a queue goes on to ([`Core::next_to_play`]): an entry to play, an entry to ask for first, an entry that cannot
@@ -5026,8 +5029,14 @@ impl Core {
         let following = match self.next_to_play(following, GoingOn::Skip { at, by }) {
             Next::Play(following) => following,
             Next::Wait(outputs) => {
-                if let Some((surface, key)) = at {
-                    self.stations[s].navigation.await_list(surface, key);
+                match at {
+                    Some((surface, key)) => self.stations[s].navigation.await_list(surface, key),
+                    // A call goes on on its station once the entry is known.
+                    None => {
+                        if let Some(awaited) = self.awaiting_next.get_mut(&output) {
+                            awaited.called = Some(self.stations[s].key.clone());
+                        }
+                    }
                 }
                 return outputs;
             }
@@ -7198,6 +7207,7 @@ impl Core {
                                 following,
                                 going,
                                 playing,
+                                called: None,
                             },
                         );
                         // A press of next that waited is overtaken, as when the queue goes on by itself meanwhile:
@@ -7356,9 +7366,13 @@ impl Core {
             }
             // What it plays is the press's on next or previous, which waited for the entry, with the mark the press
             // gave it.
-            // A call of the API that waited goes on on the output's station, if it still has one.
+            // A call of the API that waited goes on on the station it acted on, if that still plays on the output.
             GoingOn::Skip { at, by } => match at.map_or_else(
-                || self.on_output(&output).ok().flatten(),
+                || {
+                    let called = awaited.called.as_ref()?;
+                    (self.stations.iter())
+                        .position(|station| station.key == *called && station.output == output)
+                },
                 |(surface, _)| self.station_of(surface),
             ) {
                 Some(s) => {
@@ -7372,11 +7386,15 @@ impl Core {
                     }
                     outputs
                 }
-                // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
-                // again.
+                // The surface is gone, and with it the press, or the call's station left the output: the answer is not
+                // kept for a later queue, which asks again. A call's answer was that it waits: that it went nowhere is
+                // told as its refusal, for the log.
                 None => {
                     self.next_answers.remove(&output);
-                    Vec::new()
+                    match at {
+                        Some(_) => Vec::new(),
+                        None => vec![Output::Event(Event::CallRefused { output })],
+                    }
                 }
             },
         }
@@ -10564,6 +10582,13 @@ impl Core {
         }
     }
 
+    /// Whether a call of the API's next or previous on `output` waits for the node to describe the entry it goes on
+    /// to: not a press's, nor the queue's going on by itself.
+    pub fn call_skip_awaited(&self, output: &ConfigKey) -> bool {
+        (self.awaiting_next.get(output))
+            .is_some_and(|awaited| matches!(awaited.going, GoingOn::Skip { at: None, .. }))
+    }
+
     /// The station that plays on `output`, by its place; none for an output on which no station plays.
     fn on_output(&self, output: &ConfigKey) -> Result<Option<usize>, SeveralStations> {
         let stations = self.stations_on(output);
@@ -10602,13 +10627,6 @@ impl Core {
         (self.stations.iter())
             .filter(move |station| station.output == *output)
             .map(|station| &station.key)
-    }
-
-    /// Whether a call of the API's next or previous on `output` waits for the node to describe the entry it goes on
-    /// to: not a press's, nor the queue's going on by itself.
-    pub fn call_skip_awaited(&self, output: &ConfigKey) -> bool {
-        (self.awaiting_next.get(output))
-            .is_some_and(|awaited| matches!(awaited.going, GoingOn::Skip { at: None, .. }))
     }
 
     /// Whether a station on `output` waits for the output to say what came of a pause or a going on it asked for,

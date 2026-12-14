@@ -674,37 +674,46 @@ fn a_call_s_pause_waits_for_its_answer_across_a_switch_of_the_profile() {
     assert!(!has(&refused, &Effect::Resume { output: speaker }));
 }
 
-/// The hall and the attic share the speaker, each with a deck whose keys are the song and play and pause; the attic's
-/// key plays the song, so the calls are the attic's.
-fn shared(rules: Json) -> Core {
+/// The setup of [`shared`], with the attic's station playing on `attic`.
+fn shared_setup(attic: Option<ConfigKey>) -> Setup {
     let document = json!({
         "schema": 1,
         "outputs": { "speaker": { "plugin": "simulated-output" } },
         "stations": { "hall": { "output": "speaker/one", "default-profile": "family" } },
         "profiles": { "family": { "name": "Family", "home": "home" } },
-        "screens": { "home": { "name": "Home", "placements": {
-            "song": { "order": 1, "item": SONG },
-            "toggle": { "order": 2, "action": "playback.play-pause" }
-        } } },
-        "rules": rules
+        "screens": { "home": {
+            "name": "Home",
+            "behaviours": { "core.next": "group" },
+            "placements": {
+                "song": { "order": 1, "item": SONG },
+                "toggle": { "order": 2, "action": "playback.play-pause" },
+                "story": { "order": 3, "item": STORY }
+            }
+        } }
     });
     let config =
         validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
-    let station = |name: &str| {
+    let station = |name: &str, output: Option<ConfigKey>| {
         StationSetup::new(
             key(name),
             config.stations[0].profiles.clone(),
-            config.stations[0].output.clone(),
+            output.unwrap_or_else(|| config.stations[0].output.clone()),
         )
     };
-    let mut core = Core::new(Setup {
-        stations: vec![station("hall"), station("attic")],
+    Setup {
+        stations: vec![station("hall", None), station("attic", attic)],
         screens: config.screens.clone(),
+        // The story is placed and not described yet.
         items: vec![item(SONG, "song", ItemType::Track, false)],
         behaviours: config.behaviours.clone(),
-        rules: config.rules.clone(),
         ..Default::default()
-    });
+    }
+}
+
+/// The hall and the attic share the speaker, each with a deck whose keys are the song, play and pause, and the story,
+/// which the node has not described yet; the attic's key plays the song, so the calls are the attic's.
+fn shared() -> Core {
+    let mut core = Core::new(shared_setup(None));
     for (surface, station) in [(DECK, "hall"), (LOFT, "attic")] {
         core.step(Input::SurfaceAttached {
             surface,
@@ -737,7 +746,7 @@ fn shared(rules: Json) -> Core {
 /// is not asked to pause again.
 #[test]
 fn a_call_waits_for_the_answer_another_station_s_key_is_owed_on_the_output() {
-    let mut core = shared(json!({}));
+    let mut core = shared();
     let speaker = key("speaker");
     let pause = Effect::Pause {
         output: speaker.clone(),
@@ -766,5 +775,47 @@ fn a_call_waits_for_the_answer_another_station_s_key_is_owed_on_the_output() {
             },
             "speaker",
         )
+    );
+}
+
+/// Next by a call that waits for its entry goes on on the station the call acted on, once the entry is known: not on
+/// another station of the output where that one has left it meanwhile, and the call's refusal is told for the log.
+#[test]
+fn a_call_s_next_that_waited_goes_on_only_on_the_station_it_acted_on() {
+    let mut core = shared();
+    let speaker = key("speaker");
+    let waits = core.step(Input::Skip {
+        output: speaker.clone(),
+        forward: true,
+    });
+    assert!(
+        has(
+            &waits,
+            &Effect::DescribeNext {
+                output: speaker.clone(),
+                item: id(STORY),
+            }
+        ),
+        "{waits:?}"
+    );
+    // The attic plays on another output now; the hall alone is the speaker's.
+    core.step(Input::SetupChanged {
+        setup: Box::new(shared_setup(Some(key("other")))),
+    });
+    assert_eq!(core.station_called_on(&speaker), Ok(Some(&key("hall"))));
+    let described = core.step(Input::ItemsDescribed {
+        items: vec![item(STORY, "story", ItemType::Track, false)],
+        gone: Vec::new(),
+    });
+    let settled = core.step(Input::NextDescribed {
+        output: speaker.clone(),
+        item: id(STORY),
+        refused: None,
+    });
+    let settled: Vec<Output> = described.into_iter().chain(settled).collect();
+    assert_eq!(asked(&settled), None, "{settled:?}");
+    assert!(
+        settled.contains(&Output::Event(Event::CallRefused { output: speaker })),
+        "{settled:?}"
     );
 }
