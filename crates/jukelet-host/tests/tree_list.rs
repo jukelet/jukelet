@@ -706,3 +706,15 @@ fn a_source_made_again_is_listed_by_its_new_plugin() {
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(paths(&listed(&mut node, &sam)), ["sam/2"]);
 }
+
+/// A node of a tree of the configuration lists its own child nodes and items also when nothing it lists `from`
+/// answers, as a device shows them.
+#[test]
+fn a_node_of_the_configuration_shows_its_own_when_its_sources_fail() {
+    let (mut node, plugins) = start(HOUSEHOLD);
+    node.advance(Duration::from_millis(100));
+    plugins.offline.set(true);
+    let stories = listed(&mut node, &list("kids", Some("stories")));
+    assert_eq!(nodes(&stories), [("more", "Więcej")]);
+    assert_eq!(paths(&stories), ["trojka"]);
+}
