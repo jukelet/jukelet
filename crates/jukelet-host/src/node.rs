@@ -1156,6 +1156,8 @@ pub struct Node {
     listing_nodes: BTreeMap<SurfaceId, (PendingNode, Duration)>,
     /// What the trees listed of the nodes that clients of the API explore (`tree.list`), the latest used last.
     browsing: Vec<browse::Browse>,
+    /// The links of ways to nodes that `tree.list` saw, each a node of a source's tree listing a child node.
+    seen: Vec<browse::Seen>,
     /// The searches of nodes of trees by letters whose trees have not answered yet, by the surface whose press began
     /// them or typed their first letter, with how long the node has waited; they are asked again as time goes by.
     searching_nodes: BTreeMap<SurfaceId, (PendingSearch, Duration)>,
@@ -1641,6 +1643,7 @@ impl Node {
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
             browsing: Vec::new(),
+            seen: Vec::new(),
             searching_nodes: BTreeMap::new(),
             further: BTreeMap::new(),
             renewing: BTreeMap::new(),
@@ -2379,6 +2382,9 @@ impl Node {
         self.further
             .retain(|_, further| !from_replaced(&further.pending));
         self.forget_browsing(from_replaced);
+        for source in replaced {
+            self.forget_seen(source, |_| true);
+        }
     }
 
     pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
@@ -5969,6 +5975,9 @@ impl Node {
         self.renewing
             .retain(|_, (pending, _)| !of_the_account(pending));
         self.forget_browsing(of_the_account);
+        self.forget_seen(source, |accounts| {
+            accounts.get(source).map(String::as_str) == Some(account)
+        });
         // A listing under way read what the cache kept before it was forgotten: it goes on without it. A search
         // by letters reads nothing from the cache.
         for (pending, _) in self.listing_nodes.values_mut() {
