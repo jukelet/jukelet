@@ -158,7 +158,8 @@ pub struct Origin {
     pub path: Vec<String>,
     /// The layer: `defaults`, `packs` or `files`.
     pub layer: String,
-    /// The document: a file's path on the node.
+    /// The document: a file's path on the node; `[withheld]` where the path has the key of a profile the caller may
+    /// not be told of in it, and then without `line` and `column`.
     pub document: String,
     /// The line and the column in the document, counted from 1, where they are known.
     #[serde(default, skip_serializing_if = "Option::is_none")]

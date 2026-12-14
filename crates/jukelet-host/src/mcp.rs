@@ -2380,57 +2380,78 @@ mod tests {
     }
 
     /// F-MCP-4, F-PRF-3: the configuration reaches an assistant without the profiles no station offers, and without
-    /// what grants access; the section of the profiles is a resource of its own.
+    /// what grants access; the section of the profiles is a resource of its own. What belongs to Dad's private profile
+    /// alone, a rule written for him and a screen only he has, is left out whole, keys and all, and where a value is
+    /// written is said without a document whose name names him, or where its value is withheld. A rule others share
+    /// that switches to him names him `private`; a word in place of a key, as a rule's `play` for `active`, names none.
     #[test]
     fn the_configuration_is_read_without_a_profile_no_station_offers() {
-        let (mut server, _) = serving(|asked| {
+        let origin = |path: &[&str], document: &str| json!({ "path": path, "layer": "files", "document": document, "line": 3 });
+        let whole = json!({
+            "configuration": {
+                "rule-templates": { "back": { "rule": { "then": [{ "with": { "profile": "$profile" } }] } } },
+                "profiles": {
+                    "family": { "name": "Family", "screens": ["stories"] },
+                    "mia": { "name": "Mia", "screens": ["stories"] },
+                    "dad": { "name": "Dad", "visibility": "private", "home": "dad-audiobooks",
+                             "screens": ["dad-audiobooks", "stories"] },
+                },
+                "screens": {
+                    "stories": { "name": "Stories" },
+                    "dad-audiobooks": { "name": "Audiobooks", "placements": { "dad-crime": { "item": "crime" } } },
+                },
+                "stations": { "hall": { "default-profile": "family", "selectable-profiles": ["family", "mia"] } },
+                "rules": {
+                    "dad-bedtime": { "scope": { "profile": "dad" }, "then": [{ "do": "playback.stop" }] },
+                    "evenings": { "scope": { "profile": "mia" } },
+                    "switch-back": { "then": [{ "do": "profile.switch", "with": { "profile": "dad" } }] },
+                    // Words in place of a profile's key, which name none.
+                    "evening": { "then": [
+                        { "do": "play", "with": { "item": "radio", "profile": "active" } },
+                        { "do": "play", "with": { "item": "radio", "profile": "household" } },
+                    ] },
+                    // No profile has this key: it names none, in documents not valid yet.
+                    "stale": { "scope": { "profile": "nobody" } },
+                },
+                "collections": { "liked": { "smart": { "favourites-of": "profile" } } },
+                "http-requests": { "lights": { "headers": { "Authorization": "[secret]" } } },
+            },
+            "origins": [
+                origin(&["profiles", "dad", "name"], "/home/made-up/jukelet/people.yaml"),
+                origin(&["profiles", "mia", "name"], "/home/made-up/jukelet/people.yaml"),
+                origin(&["profiles", "family", "name"], "/home/made-up/jukelet/family.yaml"),
+                origin(&["screens", "dad-audiobooks", "name"], "/home/made-up/jukelet/screens.yaml"),
+                origin(&["screens", "stories", "name"], "/home/made-up/jukelet/dad.yaml"),
+                origin(&["rules", "dad-bedtime", "then"], "/home/made-up/jukelet/rules.yaml"),
+                origin(&["rules", "evenings", "scope", "profile"], "/home/made-up/jukelet/rules.yaml"),
+                origin(&["rules", "switch-back", "then"], "/home/made-up/jukelet/household.yaml"),
+                origin(&["rules", "stale", "scope", "profile"], "/home/made-up/jukelet/household.yaml"),
+                origin(&["rules", "evening", "then"], "/home/made-up/jukelet/household.yaml"),
+            ],
+            "withheld": [["http-requests", "lights", "headers", "Authorization"], ["profiles", "dad", "pin"]],
+            "revision": "0123",
+        });
+        let kept = whole.clone();
+        let (mut server, _) = serving(move |asked| {
             if let Some(answer) = offering(asked) {
                 return answer;
             }
             match asked {
-                // A section alone names a profile without the section of the profiles beside it.
+                // A section alone, as the node gives it: names a profile without the section of the profiles beside
+                // it.
                 Asked::Query(query, argument)
-                    if query == "config.get" && argument.contains("section=rules") =>
+                    if query == "config.get" && argument.contains("section=") =>
                 {
-                    Ok(json!({
-                        "configuration": { "rules": {
-                            "quiet": { "scope": { "profile": "dad" } },
-                            "evenings": { "scope": { "profile": "mia" } },
-                            // No profile has this key: it names none, in documents not valid yet.
-                            "stale": { "scope": { "profile": "nobody" } },
-                            "evening": { "then": [{ "do": "play", "with": { "profile": "active" } }] },
-                        } },
-                        "origins": [{ "path": ["rules", "quiet", "scope", "profile"], "layer": "files" }],
-                        "revision": "0123",
-                    }))
+                    let section = argument.rsplit('=').next().unwrap();
+                    let mut answer = kept.clone();
+                    let document = answer["configuration"].as_object_mut().unwrap();
+                    document.retain(|key, _| key == section);
+                    let origins = answer["origins"].as_array_mut().unwrap();
+                    origins.retain(|origin| origin["path"][0] == section);
+                    answer["withheld"] = json!([]);
+                    Ok(answer)
                 }
-                Asked::Query(query, _) if query == "config.get" => Ok(json!({
-                    "configuration": {
-                        "rule-templates": { "back": { "rule": { "then": [{ "with": { "profile": "$profile" } }] } } },
-                        "profiles": {
-                            "family": { "name": "Family" },
-                            "mia": { "name": "Mia" },
-                            "dad": { "name": "Dad", "visibility": "private" },
-                        },
-                        "stations": { "hall": { "default-profile": "family", "selectable-profiles": ["family", "mia"] } },
-                        "rules": {
-                            "quiet": { "scope": { "profile": "dad" } },
-                            // Words in place of a profile's key, which name none.
-                            "evening": { "then": [
-                                { "do": "play", "with": { "item": "radio", "profile": "active" } },
-                                { "do": "play", "with": { "item": "radio", "profile": "household" } },
-                            ] },
-                        },
-                        "collections": { "liked": { "smart": { "favourites-of": "profile" } } },
-                        "http-requests": { "lights": { "headers": { "Authorization": "[secret]" } } },
-                    },
-                    "origins": [
-                        { "path": ["profiles", "dad", "name"], "layer": "files", "document": "home.yaml" },
-                        { "path": ["profiles", "mia", "name"], "layer": "files", "document": "home.yaml" },
-                    ],
-                    "withheld": [["http-requests", "lights", "headers", "Authorization"], ["profiles", "dad", "pin"]],
-                    "revision": "0123",
-                })),
+                Asked::Query(query, _) if query == "config.get" => Ok(kept.clone()),
                 _ => Ok(Value::Null),
             }
         });
@@ -2445,62 +2466,119 @@ mod tests {
             uris.contains(&"jukelet://queries/config.get?section=profiles"),
             "{uris:?}"
         );
-        let read = server
-            .answer(&modern(
-                2,
-                "resources/read",
-                json!({ "uri": "jukelet://queries/config.get" }),
-            ))
-            .unwrap();
-        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
-        let given: Value = serde_json::from_str(text).unwrap();
-        let profiles: Vec<&String> = given["configuration"]["profiles"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect();
-        assert_eq!(profiles, ["family", "mia"]);
+        let mut read = |id: u32, uri: &str| -> (String, Value) {
+            let read = server
+                .answer(&modern(id, "resources/read", json!({ "uri": uri })))
+                .unwrap();
+            let text = read["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let given = serde_json::from_str(&text).unwrap();
+            (text, given)
+        };
+        let (text, given) = read(2, "jukelet://queries/config.get");
+        assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+        let configuration = &given["configuration"];
+        let keys = |section: &str| -> Vec<String> {
+            configuration[section]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(keys("profiles"), ["family", "mia"]);
+        assert_eq!(keys("screens"), ["stories"]);
         assert_eq!(
-            given["configuration"]["rules"]["quiet"]["scope"]["profile"],
+            keys("rules"),
+            ["evening", "evenings", "stale", "switch-back"]
+        );
+        assert_eq!(
+            configuration["rules"]["switch-back"]["then"][0]["with"]["profile"],
             "private"
         );
-        assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
-        assert_eq!(given["origins"].as_array().unwrap().len(), 1);
         assert_eq!(
-            given["withheld"],
-            json!([
-                ["http-requests", "lights", "headers", "Authorization"],
-                ["rules", "quiet", "scope", "profile"]
-            ])
+            configuration["rules"]["stale"]["scope"]["profile"],
+            "nobody"
         );
-        let template = &given["configuration"]["rule-templates"]["back"]["rule"]["then"][0];
-        assert_eq!(template["with"]["profile"], "$profile");
-        let evening = &given["configuration"]["rules"]["evening"]["then"];
+        let evening = &configuration["rules"]["evening"]["then"];
         assert_eq!(evening[0]["with"]["profile"], "active");
         assert_eq!(evening[1]["with"]["profile"], "household");
         assert_eq!(
-            given["configuration"]["collections"]["liked"]["smart"]["favourites-of"],
+            configuration["collections"]["liked"]["smart"]["favourites-of"],
             "profile"
         );
-
-        let read = server
-            .answer(&modern(
-                3,
-                "resources/read",
-                json!({ "uri": "jukelet://queries/config.get?section=rules" }),
-            ))
-            .unwrap();
-        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
-        assert!(!text.contains("dad"), "{text}");
-        let given: Value = serde_json::from_str(text).unwrap();
-        let rules = &given["configuration"]["rules"];
-        assert_eq!(rules["quiet"]["scope"]["profile"], "private");
-        assert_eq!(rules["evenings"]["scope"]["profile"], "mia");
-        assert_eq!(rules["stale"]["scope"]["profile"], "nobody");
-        assert_eq!(rules["evening"]["then"][0]["with"]["profile"], "active");
+        let template = &configuration["rule-templates"]["back"]["rule"]["then"][0];
+        assert_eq!(template["with"]["profile"], "$profile");
+        let mut withheld: Vec<Value> = given["withheld"].as_array().unwrap().clone();
+        withheld.sort_by_key(Value::to_string);
         assert_eq!(
-            given["withheld"],
-            json!([["rules", "quiet", "scope", "profile"]])
+            withheld,
+            [
+                json!(["http-requests", "lights", "headers", "Authorization"]),
+                json!(["rules", "switch-back", "then"]),
+                json!(["rules"]),
+                json!(["screens"]),
+            ]
         );
+        let documents: Vec<(String, Value)> = (given["origins"].as_array().unwrap().iter())
+            .map(|origin| {
+                (
+                    origin["path"][1].as_str().unwrap().to_owned(),
+                    origin["document"].clone(),
+                )
+            })
+            .collect();
+        let withheld_document = json!(crate::config::withheld::WITHHELD_DOCUMENT);
+        assert_eq!(
+            documents,
+            [
+                // The file of the stories is named after Dad; the shared rule's value names him `private` now.
+                ("mia".to_owned(), json!("/home/made-up/jukelet/people.yaml")),
+                (
+                    "family".to_owned(),
+                    json!("/home/made-up/jukelet/family.yaml")
+                ),
+                ("stories".to_owned(), withheld_document.clone()),
+                (
+                    "evenings".to_owned(),
+                    json!("/home/made-up/jukelet/rules.yaml")
+                ),
+                ("switch-back".to_owned(), withheld_document.clone()),
+                (
+                    "stale".to_owned(),
+                    json!("/home/made-up/jukelet/household.yaml")
+                ),
+                (
+                    "evening".to_owned(),
+                    json!("/home/made-up/jukelet/household.yaml")
+                ),
+            ]
+        );
+        assert!(given["origins"][2].get("line").is_none(), "{text}");
+
+        // One section is judged by the whole configuration.
+        for (id, section) in [(3, "rules"), (4, "screens"), (5, "stations")] {
+            let (text, given) = read(
+                id,
+                &format!("jukelet://queries/config.get?section={section}"),
+            );
+            assert!(
+                !text.contains("dad") && !text.contains("Dad"),
+                "{section}: {text}"
+            );
+            if section == "rules" {
+                let rules = &given["configuration"]["rules"];
+                assert!(rules.get("dad-bedtime").is_none(), "{text}");
+                assert_eq!(rules["evenings"]["scope"]["profile"], "mia");
+                assert_eq!(rules["stale"]["scope"]["profile"], "nobody");
+                assert_eq!(rules["evening"]["then"][0]["with"]["profile"], "active");
+                assert_eq!(
+                    rules["switch-back"]["then"][0]["with"]["profile"],
+                    "private"
+                );
+            }
+        }
     }
 }

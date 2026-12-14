@@ -1006,14 +1006,16 @@ fn the_configuration_is_read_with_its_origins_and_without_what_grants_access() {
     assert_eq!(sections, ["profiles", "rule-templates", "rules", "screens"]);
     assert!(shown.configuration["profiles"].get("ola").is_none());
     assert!(shown.configuration["profiles"].get("family").is_some());
-    assert_eq!(
-        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
-        "private"
-    );
-    assert!(
-        (shown.origins.iter()).all(|origin| origin.path[0] != "http-requests"
-            && origin.path.get(1).is_none_or(|key| key != "ola"))
-    );
+    // A rule written for her alone is left out, key and all, and only that something of the rules is withheld is said.
+    assert!(shown.configuration["rules"].get("ola-quiet").is_none());
+    assert!(shown.withheld.contains(&vec!["rules".to_owned()]));
+    assert!((shown.origins.iter()).all(|origin| {
+        origin.path[0] != "http-requests"
+            && origin
+                .path
+                .get(1)
+                .is_none_or(|key| key != "ola" && key != "ola-quiet")
+    }));
     let node_section = Get {
         section: Some("http-requests".into()),
     };
@@ -1133,8 +1135,93 @@ fn a_private_profile_taken_out_of_the_files_is_still_not_named() {
     std::fs::write(folder.join("home.yaml"), text).unwrap();
     let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
     let shown = node.config_get(&member, &Get::default()).unwrap();
-    assert_eq!(
-        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
-        "private"
+    assert!(shown.configuration["rules"].get("ola-quiet").is_none());
+}
+
+/// What belongs to a private profile alone is not shown to a caller who may not be told of it: a rule written for it
+/// and a screen only it has are left out, keys and items too, also from a section read alone; a document named after
+/// it is not named; a rule others share that switches to it reads `private`, and a word in place of a key, as `active`
+/// for whom a rule plays, is shown as written.
+#[test]
+fn what_belongs_to_a_private_profile_alone_is_not_shown() {
+    use jukelet_api::config::Get;
+    use jukelet_host::caller::Role;
+    use std::collections::BTreeSet;
+
+    let household = written().replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories, screens: [stories] }\n  ola: { name: Ola, home: ola-audiobooks, \
+         screens: [ola-audiobooks, stories], visibility: private }\n",
     );
+    let folder = folder("get-owned", &household);
+    std::fs::write(
+        folder.join("ola.yaml"),
+        r#"schema: 1
+screens:
+  ola-audiobooks:
+    name: Audiobooks
+    placements:
+      ola-crime: { item: { source: catalogue, path: album }, order: 10 }
+rules:
+  ola-bedtime:
+    scope: { profile: ola }
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }
+  evening:
+    scope: household
+    when: { time: "19:00" }
+    then:
+      - { do: play, with: { item: { source: catalogue, path: trojka }, profile: active } }
+"#,
+    )
+    .unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+
+    for section in [None, Some("rules"), Some("screens")] {
+        let asked = Get {
+            section: section.map(str::to_owned),
+        };
+        let shown = node.config_get(&member, &asked).unwrap();
+        let text = serde_json::to_string(&shown).unwrap();
+        assert!(
+            !text.contains("ola") && !text.contains("Ola"),
+            "{section:?}: {text}"
+        );
+        if section != Some("screens") {
+            let rules = &shown.configuration["rules"];
+            assert_eq!(
+                rules["evening"]["then"][0]["with"]["profile"], "active",
+                "{text}"
+            );
+            assert!(shown.withheld.contains(&vec!["rules".to_owned()]), "{text}");
+            let evening = (shown.origins.iter())
+                .find(|origin| origin.path[..2] == ["rules", "evening"])
+                .unwrap();
+            assert_eq!(evening.document, "[withheld]");
+            assert_eq!(evening.line, None);
+        }
+        if section != Some("rules") {
+            let screens: Vec<&String> = shown.configuration["screens"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect();
+            assert_eq!(screens, ["stories"], "{text}");
+        }
+    }
+    // The household's own sees it all.
+    let whole = node.config_get(&Caller::local(), &Get::default()).unwrap();
+    assert!(whole.configuration["rules"].get("ola-bedtime").is_some());
+    assert!(
+        whole.configuration["screens"]
+            .get("ola-audiobooks")
+            .is_some()
+    );
+    assert!((whole.origins.iter()).any(|origin| origin.document.ends_with("ola.yaml")));
 }

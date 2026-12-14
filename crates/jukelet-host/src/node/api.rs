@@ -1456,6 +1456,9 @@ impl Node {
                     private,
                 )
         };
+        // What belongs to hidden profiles alone is judged by the whole configuration, before a section is chosen.
+        let owned =
+            crate::config::withheld::owned(&current.configuration, &|key| hidden.contains(key));
         current.configuration.retain(|section, _| {
             query.section.as_ref().is_none_or(|asked| asked == section) && shown(section, &private)
         });
@@ -1470,11 +1473,22 @@ impl Node {
                 [section, profile, ..] if section == "profiles" => profile_shown(profile),
                 _ => true,
             });
+        crate::config::withheld::leave_out(
+            &mut current.configuration,
+            &owned,
+            &mut current.withheld,
+        );
         crate::config::withheld::withhold(
             &mut current.configuration,
             &hidden,
             &mut current.withheld,
         );
+        let gone = |path: &[String]| {
+            matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile))
+                || owned.iter().any(|entry| path.starts_with(entry))
+        };
+        // The document of a value withheld is said, as a person edits it there.
+        crate::config::withheld::withhold_documents(&mut current.origins, &gone, &hidden, &[]);
         Ok(current)
     }
 

@@ -438,24 +438,45 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
 /// `play` for `active`, reads as written. Where the profiles are not known, as by a token, which the node does not show
 /// them, every text where a profile is named reads `private` unless a station offers it.
 pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
-    let keys: Option<BTreeSet<String>> = (whole.unwrap_or(answer))
-        .pointer("/configuration/profiles")
+    use crate::config::withheld;
+    use jukelet_api::config::Origin;
+    let whole = whole.unwrap_or(answer).clone();
+    let whole_document = whole.get("configuration").and_then(Value::as_object);
+    let profile_keys: Option<BTreeSet<String>> = whole_document
+        .and_then(|document| document.get("profiles"))
         .and_then(Value::as_object)
-        .map(|profiles| {
-            (profiles.keys().cloned())
-                .chain(offer.offered.iter().cloned())
-                .chain(offer.unnamed.iter().cloned())
-                .collect()
-        });
+        .map(|profiles| profiles.keys().cloned().collect());
+    let keys: Option<BTreeSet<String>> = profile_keys.as_ref().map(|profile_keys| {
+        (profile_keys.iter().cloned())
+            .chain(offer.offered.iter().cloned())
+            .chain(offer.unnamed.iter().cloned())
+            .collect()
+    });
     let told = |key: &str| {
         offer.offered.contains(key) || keys.as_ref().is_some_and(|keys| !keys.contains(key))
     };
     let offered = |key: &str| offer.offered.contains(key);
-    let of_untold = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile));
-    let mut withheld: Vec<Vec<String>> = (answer["withheld"].as_array().into_iter().flatten())
-        .filter_map(|path| serde_json::from_value(path.clone()).ok())
+    // The keys of the profiles that are not told of, as far as they are known: the documents' and those that run.
+    let untold_keys: BTreeSet<String> = (keys.iter().flatten())
+        .chain(offer.unnamed.iter())
+        .filter(|key| !offered(key))
+        .cloned()
         .collect();
-    withheld.retain(|path| !of_untold(path));
+    let owned = whole_document
+        .map(|document| withheld::owned(document, &|key| !told(key)))
+        .unwrap_or_default();
+    let gone = |path: &[String]| {
+        matches!(path, [section, profile, ..] if section == "profiles" && !offered(profile))
+            || owned.iter().any(|entry| path.starts_with(entry))
+    };
+    let origins_of = |answer: &Value| -> Vec<Origin> {
+        serde_json::from_value(answer["origins"].clone()).unwrap_or_default()
+    };
+    let mut withheld_paths: Vec<Vec<String>> =
+        (answer["withheld"].as_array().into_iter().flatten())
+            .filter_map(|path| serde_json::from_value(path.clone()).ok())
+            .collect();
+    withheld_paths.retain(|path| !gone(path));
     let Some(document) = answer
         .get_mut("configuration")
         .and_then(Value::as_object_mut)
@@ -465,18 +486,17 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_object_mut) {
         profiles.retain(|key, _| offered(key));
     }
-    crate::config::withheld::withhold_untold(document, &told, &mut withheld);
-    if let Some(origins) = answer.get_mut("origins").and_then(Value::as_array_mut) {
-        origins.retain(|origin| {
-            let path: Vec<String> =
-                serde_json::from_value(origin["path"].clone()).unwrap_or_default();
-            !of_untold(&path)
-        });
+    withheld::leave_out(document, &owned, &mut withheld_paths);
+    withheld::withhold_untold(document, &told, &mut withheld_paths);
+    if answer.get("origins").is_some() {
+        let mut origins = origins_of(answer);
+        withheld::withhold_documents(&mut origins, &gone, &untold_keys, &withheld_paths);
+        answer["origins"] = json!(origins);
     }
     if let Some(fields) = answer.as_object_mut() {
-        match withheld.is_empty() {
+        match withheld_paths.is_empty() {
             true => fields.remove("withheld"),
-            false => fields.insert("withheld".into(), json!(withheld)),
+            false => fields.insert("withheld".into(), json!(withheld_paths)),
         };
     }
 }

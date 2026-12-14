@@ -1012,9 +1012,15 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
         assert_eq!(profiles, ["family"], "{text}");
         if id == 2 {
             let configuration = &given["configuration"];
-            assert_eq!(
-                configuration["rules"]["quiet-evenings"]["scope"]["profile"],
-                "private"
+            // Dad's own rule is left out, key and all.
+            assert!(
+                configuration["rules"].get("quiet-evenings").is_none(),
+                "{text}"
+            );
+            assert!(
+                (given["withheld"].as_array().unwrap().iter())
+                    .any(|path| *path == json!(["rules"])),
+                "{text}"
             );
             assert_eq!(
                 configuration["http-requests"]["lights-off"]["headers"]["Authorization"],
@@ -1027,7 +1033,7 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
             );
         }
     }
-    // A section without the profiles beside it names Dad as `private` all the same.
+    // A section without the profiles beside it is judged the same way.
     for (id, section) in [(4, "rules"), (5, "stations")] {
         let uri = format!("jukelet://queries/config.get?section={section}");
         let answer = assistant
@@ -1042,8 +1048,12 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
         );
         if section == "rules" {
             let given: Value = serde_json::from_str(text).unwrap();
-            let rule = &given["configuration"]["rules"]["quiet-evenings"];
-            assert_eq!(rule["scope"]["profile"], "private", "{text}");
+            assert!(
+                given["configuration"]["rules"]
+                    .get("quiet-evenings")
+                    .is_none(),
+                "{text}"
+            );
         }
     }
 }
