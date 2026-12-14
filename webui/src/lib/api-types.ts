@@ -1989,8 +1989,9 @@ export interface components {
             column?: number | null;
             /**
              * @description The document: a file's path on the node; `[withheld]` where the words of its path within the folder of the
-             *     household's documents, or of its file name for a document elsewhere, without the extension, its runs of letters
-             *     and digits in any case, name a profile the caller may not be told of, and then without `line` and `column`.
+             *     household's documents, or of its whole path for a document elsewhere, without the extension, its runs of
+             *     letters and digits in any case, name a profile the caller may not be told of, and then without `line` and
+             *     `column`.
              */
             document: string;
             /** @description The layer: `defaults`, `packs` or `files`. */

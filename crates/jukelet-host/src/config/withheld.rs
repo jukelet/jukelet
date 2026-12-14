@@ -282,9 +282,11 @@ pub fn leave_out(
 /// name a profile the caller may not be told of: where the document's name has the key of one of `untold` as a part of
 /// its own ([`names`]), as `dad.yaml` and `profiles/dad/` have, and where the value is withheld (`withheld`, a path
 /// within an entry). A document's name is its path within `folder`, the folder of the household's documents, without
-/// its extension; of a document elsewhere, as a pack's, or where the folder is not known, its file name without the
-/// extension. The folders the documents lie in, as `/home/<someone>/` or `/etc/jukelet/`, are the machine's, and a
-/// key that is a word of them, as `home`, would otherwise withhold every document and so tell that it is a key.
+/// its extension: the folders the documents lie in, as `/home/<someone>/`, are the machine's, and a key that is a word
+/// of them, as `home`, would otherwise withhold every document and so tell that it is a key. Of a document elsewhere,
+/// as a pack's, or where the folder is not known, it is the whole path without the extension, as which of its folders
+/// are the machine's is not known: a folder named after a profile, as `profiles/dad/`, is judged too, and a document
+/// is withheld more often than it need be.
 pub fn withhold_documents(
     origins: &mut Vec<jukelet_api::config::Origin>,
     gone: &dyn Fn(&[String]) -> bool,
@@ -306,16 +308,15 @@ pub fn withhold_documents(
 }
 
 /// What of a document's path is judged for whether it names a profile ([`withhold_documents`]): its path within
-/// `folder`, or else its file name, without the extension either way.
+/// `folder`, or else the whole path, without the extension either way.
 fn document_name(document: &str, folder: Option<&std::path::Path>) -> String {
     let path = std::path::Path::new(document);
     let within = folder.and_then(|folder| path.strip_prefix(folder).ok());
-    match within {
-        Some(within) => within.with_extension("").display().to_string(),
-        None => {
-            (path.file_stem()).map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
-        }
-    }
+    within
+        .unwrap_or(path)
+        .with_extension("")
+        .display()
+        .to_string()
 }
 
 /// Whether a document's path names `key`: where the key's words are words of the path, one after the other, a word
@@ -981,21 +982,32 @@ mod tests {
                 .collect()
         };
         let folder = Some("/home/made-up/jukelet");
+        // Within the folder, the folders it lies in are not judged; a document elsewhere is judged by its whole path.
         assert_eq!(
             judged(&["home"], folder),
-            [false, true, true, false, false, true]
+            [false, true, true, false, true, true]
         );
-        for key in ["etc", "made-up", "jukelet", "packs"] {
-            assert_eq!(judged(&[key], folder), [false; 6], "{key}");
+        assert_eq!(judged(&["made-up"], folder), [false; 6]);
+        for key in ["etc", "jukelet", "packs"] {
+            assert_eq!(
+                judged(&[key], folder),
+                [false, false, false, false, true, true],
+                "{key}"
+            );
         }
         assert_eq!(
             judged(&["yaml"], folder),
             [false, false, false, true, false, false]
         );
-        // Without the folder, each document is judged by its file name.
         assert_eq!(
-            judged(&["home"], None),
-            [false, true, false, false, false, true]
+            judged(&["radio"], folder),
+            [false, false, false, false, false, true]
+        );
+        // Without the folder, each document is judged by its whole path, and a folder named after a profile with it.
+        assert_eq!(judged(&["home"], None), [true; 6]);
+        assert_eq!(
+            judged(&["profiles"], None),
+            [false, false, true, false, false, false]
         );
     }
 
