@@ -35,6 +35,31 @@ pub struct Found {
     pub product: u16,
 }
 
+/// A Stream Deck attached to the machine, as the system lists it, without opening it: for a program that shows a
+/// household its decks before it has an instance of the plugin, while another program may hold them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attached {
+    pub model: Model,
+    /// The serial number the system lists for it, as the plugin names a deck: in lower case. None where the system
+    /// lists none, or one that is not letters and digits. The plugin reads the serial number from the deck itself
+    /// once it opens it.
+    pub serial: Option<String>,
+}
+
+impl Attached {
+    /// The deck of a product identifier of [`VENDOR`] and the serial number the system lists, if the plugin knows
+    /// the model.
+    pub fn of(product: u16, serial: Option<&str>) -> Option<Self> {
+        let serial = serial.map(str::to_ascii_lowercase).filter(|serial| {
+            !serial.is_empty() && serial.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        Some(Self {
+            model: Model::from_product(product)?,
+            serial,
+        })
+    }
+}
+
 /// The device did not take or give a report: it is unplugged, or another program holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lost;
