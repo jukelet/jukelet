@@ -1428,22 +1428,43 @@ fn a_step_does_not_show_what_was_withheld() {
     };
     let before = files();
     let screens = ["profiles", "family", "screens"];
-    for edit in [
-        Edit::Drop {
-            path: screens.map(String::from).to_vec(),
-        },
-        set(&screens, json!(["stories", "ola-audiobooks"])),
+    // A profile without a list of its screens would see every screen, the hidden one too: it is asked for a list.
+    let leo = json!({ "name": "Leo", "home": "stories" });
+    for (edit, reason) in [
+        (
+            Edit::Drop {
+                path: screens.map(String::from).to_vec(),
+            },
+            "screens-needed",
+        ),
+        (set(&["profiles", "leo"], leo), "screens-needed"),
+        (
+            set(&screens, json!(["stories", "ola-audiobooks"])),
+            "withheld",
+        ),
     ] {
         let error = node
             .change_configuration(&member, &change(core::slice::from_ref(&edit)))
             .unwrap_err();
-        assert_eq!(
-            error.reason.as_deref(),
-            Some("withheld"),
-            "{edit:?}: {error:?}"
-        );
+        assert_eq!(error.reason.as_deref(), Some(reason), "{edit:?}: {error:?}");
+        if reason == "screens-needed" {
+            assert_eq!(
+                error.message,
+                "give this profile a list of its screens: without one it would see every screen, also screens you \
+                 are not shown"
+            );
+        }
         assert_eq!(files(), before, "{edit:?}");
     }
+    // With a list of its own screens, the new profile sees nothing hidden.
+    node.change_configuration(
+        &member,
+        &change(&[set(
+            &["profiles", "leo"],
+            json!({ "name": "Leo", "home": "stories", "screens": ["stories"] }),
+        )]),
+    )
+    .unwrap();
     // A screen of the family's own, added to its list, shows nothing hidden.
     let bedtime = json!({ "name": "Bedtime", "placements": {} });
     node.change_configuration(&member, &change(&[set(&["screens", "bedtime"], bedtime)]))

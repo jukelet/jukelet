@@ -544,13 +544,14 @@ impl Withholding {
         edits
     }
 
-    /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was:
-    /// each entry left out and each value that reads `private`, with where it is written, and each element of a list
-    /// that holds such a value, wherever it stands in its list; and whether what was withheld before is withheld after,
-    /// as a profile the caller is told of that comes to have a hidden profile's screen would show it. Refused otherwise: as at a key in use where an entry
-    /// would change, which tells the caller no more than that something it is not shown has that key; as a value that
-    /// holds something the caller is not shown where a value or an element would. `origin` says where a path's value
-    /// is written in each.
+    /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was: each
+    /// entry left out and each value that reads `private`, with where it is written, and each element of a list that
+    /// holds such a value, wherever it stands in its list; and whether what was withheld before is withheld after, as a
+    /// profile the caller is told of that comes to have a hidden profile's screen would show it, as would one that comes
+    /// to have no list of its screens, as it would see every screen. Refused otherwise: as at a key in use where an
+    /// entry would change, which tells the caller no more than that something it is not shown has that key; as a value
+    /// that holds something the caller is not shown where a value or an element would, or that a profile needs a list of
+    /// its screens where it would have none. `origin` says where a path's value is written in each.
     pub fn keeps(
         &self,
         before: &Map<String, Value>,
@@ -616,9 +617,37 @@ impl Withholding {
             }
         }
         if !stays {
+            // A profile without a list of its screens sees every screen: one the caller is told of that comes to have
+            // none, added so or with its list taken away, would see the hidden ones too. That is said as such, as it
+            // tells no more than the refusal itself, that something withheld from the caller is there.
+            let listless = |document: &Map<String, Value>| -> BTreeSet<String> {
+                let profiles = document.get("profiles").and_then(Value::as_object);
+                (profiles.into_iter().flatten())
+                    .filter(|(key, profile)| {
+                        !self.hidden.contains(*key)
+                            && !profile.get("screens").is_some_and(Value::is_array)
+                    })
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            };
+            if !listless(after).is_subset(&listless(before)) {
+                return Err(screens_needed());
+            }
             return Err(withheld_value());
         }
         Ok(())
+    }
+}
+
+/// The refusal of a step that would leave a profile the caller is told of without a list of its screens while a
+/// screen is withheld from the caller: without one, the profile would see that screen too.
+pub fn screens_needed() -> Error {
+    Error {
+        kind: ErrorKind::Conflict,
+        message: "give this profile a list of its screens: without one it would see every screen, also screens you \
+                  are not shown"
+            .into(),
+        reason: Some("screens-needed".into()),
     }
 }
 
