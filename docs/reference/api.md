@@ -131,7 +131,9 @@ volume are, as every press and scene of a token is. A token's `playback.play`, `
 `playback.next` and `playback.previous` are held as its press on the station's key is: refused while a profile it may
 not act as is active on the station of the output (`token-cannot-act`). Pause, going on, next and previous act on the
 session the output plays, for its owner, so they are also refused while the session is that of a profile the token may
-not act as, though the station listens as another now. What someone else plays on the output has no owner.
+not act as, though the station listens as another now, and so is a going on where the output let go of such a
+profile's session while it held it paused, which plays it again for that profile (`left-owner` of
+`playback.now-playing`). What someone else plays on the output has no owner.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
