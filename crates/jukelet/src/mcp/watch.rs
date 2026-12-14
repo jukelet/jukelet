@@ -13,7 +13,8 @@
 //! The stations are read again on each change of a station's profiles, as a change of the configuration that adds a
 //! station may change those of another, and every [`STATIONS_AGAIN`] while something is watched, as no event of a
 //! station followed says that another was added; a station added is followed from then on, and the state the stream
-//! gives of it then is read like a change too.
+//! gives of it then is read like a change too. A read of them that fails keeps those followed, and is tried again a
+//! moment later.
 
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_host::mcp::subscriptions::{Shared, told};
@@ -40,8 +41,8 @@ type Socket = tungstenite::WebSocket<TcpStream>;
 pub trait Reads {
     /// What a read of the resource `uri` shows now.
     fn seen(&mut self, uri: &str) -> Value;
-    /// The node's stations by their keys.
-    fn stations(&mut self) -> Vec<String>;
+    /// The node's stations by their keys, or that the node did not say.
+    fn stations(&mut self) -> Result<Vec<String>, jukelet_host::mcp::Problem>;
 }
 
 impl Reads for jukelet_host::mcp::Server {
@@ -49,7 +50,7 @@ impl Reads for jukelet_host::mcp::Server {
         jukelet_host::mcp::Server::seen(self, uri)
     }
 
-    fn stations(&mut self) -> Vec<String> {
+    fn stations(&mut self) -> Result<Vec<String>, jukelet_host::mcp::Problem> {
         jukelet_host::mcp::Server::stations(self)
     }
 }
@@ -102,8 +103,14 @@ pub fn follow(
         let now = match stations.take() {
             Some(known) if outputs == subscribed && !stale => known,
             _ => {
-                looked = std::time::Instant::now();
-                reader.stations().into_iter().collect()
+                let (now, read) = stations_now(reader.stations(), &followed);
+                // A read that failed is tried again a moment later, not after the whole while.
+                looked = match read {
+                    true => std::time::Instant::now(),
+                    false => (std::time::Instant::now().checked_sub(STATIONS_AGAIN - PATIENCE))
+                        .unwrap_or_else(std::time::Instant::now),
+                };
+                now
             }
         };
         stations = Some(now.clone());
@@ -166,6 +173,19 @@ pub fn follow(
     }
 }
 
+/// The stations to follow after a read of them, and whether it was answered: those `read` lists, or where the node
+/// did not answer, those `followed` until now, so that a read that fails for a moment does not stop the stream from
+/// telling of a change of their profiles.
+fn stations_now(
+    read: Result<Vec<String>, jukelet_host::mcp::Problem>,
+    followed: &BTreeSet<String>,
+) -> (BTreeSet<String>, bool) {
+    match read {
+        Ok(stations) => (stations.into_iter().collect(), true),
+        Err(_) => (followed.clone(), false),
+    }
+}
+
 /// Waits a moment before the stream is opened again, unless the program is to stop.
 fn pause(stop: &AtomicBool) {
     let mut waited = Duration::ZERO;
@@ -213,8 +233,32 @@ fn connect(node: &str, bearer: Option<&str>) -> Result<Socket, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::reach;
+    use super::{reach, stations_now};
+    use std::collections::BTreeSet;
     use std::net::TcpListener;
+
+    /// A read of the stations that fails keeps those followed: taken as none, it would stop the stream from telling
+    /// of a change of their profiles until the next read.
+    #[test]
+    fn a_read_of_the_stations_that_fails_keeps_those_followed() {
+        let followed: BTreeSet<String> = ["demo".to_owned(), "kitchen".to_owned()].into();
+        let refused = jukelet_host::mcp::Problem {
+            kind: None,
+            reason: None,
+            message: None,
+            said: "the node did not answer".into(),
+        };
+        assert_eq!(
+            stations_now(Err(refused), &followed),
+            (followed.clone(), false)
+        );
+        let read = stations_now(Ok(vec!["demo".into()]), &followed);
+        assert_eq!(read, (["demo".to_owned()].into(), true));
+        assert_eq!(
+            stations_now(Ok(Vec::new()), &followed),
+            (BTreeSet::new(), true)
+        );
+    }
 
     /// A node named by a name that resolves to several addresses is reached at the one where it listens: `localhost`
     /// may name `::1` first, while a node listens on `127.0.0.1`.
