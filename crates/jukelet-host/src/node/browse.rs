@@ -260,8 +260,8 @@ impl Node {
         }
         browse.waiting = None;
         let parts = browse.pending.shown_parts();
-        if !from.is_empty() && parts.iter().all(Option::is_none) {
-            // Nothing listed: the listing is not kept, and the next query asks again.
+        if !from.is_empty() && parts.iter().all(Option::is_none) && shown.1 == 0 {
+            // Nothing listed, and nothing of its own to show: the listing is not kept, and the next query asks again.
             let unsigned = browse
                 .pending
                 .progress
