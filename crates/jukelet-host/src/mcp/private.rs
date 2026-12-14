@@ -67,9 +67,10 @@ pub const ARGUMENTS_WITHHELD: &str =
 pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profiles its stations offer, so nothing that \
                                  can name a profile is given to an assistant.";
 
-/// Why the placements no profile pressed are not given: the node counted a profile that no station offers.
-pub const COUNTS_UNNAMED: &str = "Not answered: the answer counts the presses of a profile that no station offers. Ask \
-                                  about one profile a station offers.";
+/// Why the placements no profile pressed are not asked for without a profile: the node would count every profile, also
+/// one that no station offers.
+pub const PROFILE_NEEDED: &str = "Not asked: an assistant asks for the tiles not pressed about one profile, which a \
+                                  station offers. Name the profile.";
 
 /// Why an operation is not answered when no rule says what of a private profile it names.
 pub const UNDECIDED: &str = "Not answered: this program does not know yet what this operation says of private \
@@ -123,12 +124,10 @@ pub enum Rule {
     /// `station.blocked`: wrong PINs and locked switches, each for a profile, which reads `private` if no station
     /// offers it.
     Blocked,
-    /// `statistics.unused`: the placements that the profiles it counts did not press, with those profiles. With a
-    /// profile it is as [`Rule::AboutProfile`]. Without one the node counts every profile whose statistics it counts,
-    /// private ones too for the program's caller, so its answer is not given where it counts a profile that no station
-    /// offers, as which placements are listed then says something of what that profile pressed; the assistant may ask
-    /// about each profile a station offers instead. Of the profiles it names as not counted, those that no station
-    /// offers are left out.
+    /// `statistics.unused`: the placements that the profiles it counts did not press, with those profiles. It is asked
+    /// only with a profile, and is then as [`Rule::AboutProfile`]: without one the node counts every profile whose
+    /// statistics it counts, private ones too for the program's caller. Every call without one is refused in the same
+    /// words, so that the refusal says nothing of which profiles the household has.
     Unused,
     /// `confirmation.list`: the calls of the assistant's token that waited for a person, with the fields it sent and,
     /// once made, what each answered. That answer is given as its operation's own rule would give it, and withheld
@@ -304,6 +303,7 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
         {
             Some(NOT_OFFERED)
         }
+        (Rule::Unused, None | Some(Value::Null)) => Some(PROFILE_NEEDED),
         (Rule::AboutActive, None | Some(Value::Null)) if offer.listens_unnamed(text("station")) => {
             Some(ACTIVE_NOT_ASKED)
         }
@@ -402,13 +402,11 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 profiles.retain(|profile| !hidden(profile));
             }
         }
+        // Asked about one profile a station offers alone, the answer counts and names no other.
         Rule::Unused => {
             let counted = answer.get("profiles").and_then(Value::as_array);
             if hidden(&answer["profile"]) || counted.into_iter().flatten().any(hidden) {
-                return Err(COUNTS_UNNAMED);
-            }
-            if let Some(profiles) = (answer.get_mut("not-counted")).and_then(Value::as_array_mut) {
-                profiles.retain(|profile| !hidden(profile));
+                return Err(ACTIVE_IS_PRIVATE);
             }
         }
         Rule::Blocked => {
@@ -774,27 +772,32 @@ mod tests {
         );
     }
 
-    /// The placements no profile pressed are given only where the node counted no profile that no station offers, and
-    /// name none of those among the profiles not counted; a profile asked about is as for any query about a profile.
+    /// An assistant asks for the placements not pressed only about a profile a station offers, and every call without
+    /// one is refused in the same words, whatever the household's profiles, so that the refusal tells nothing of them.
     #[test]
-    fn unused_placements_count_no_profile_no_station_offers() {
+    fn unused_placements_are_asked_about_one_profile_a_station_offers() {
         let asking =
             |arguments: Value| before(Rule::Unused, arguments.as_object().unwrap(), &offered());
         assert_eq!(asking(json!({ "profile": "dad" })), Some(NOT_OFFERED));
         assert_eq!(asking(json!({ "profile": "mia" })), None);
-        assert_eq!(asking(json!({ "from": "2026-12-08" })), None);
-        let unused = |profiles: Value| {
-            json!({ "profiles": profiles, "not-counted": ["dad", "family"], "placements": [
-                { "screen": "stories", "placement": "sam", "profiles": ["mia"] },
+        assert_eq!(
+            asking(json!({ "from": "2026-12-08" })),
+            Some(PROFILE_NEEDED)
+        );
+        assert_eq!(asking(json!({ "profile": null })), Some(PROFILE_NEEDED));
+        let unused = |profile: &str| {
+            json!({ "profile": profile, "profiles": [profile], "not-counted": [], "placements": [
+                { "screen": "stories", "placement": "sam", "profiles": [profile] },
             ] })
         };
         assert_eq!(
-            after(Rule::Unused, unused(json!(["dad", "mia"])), &offered()),
-            Err(COUNTS_UNNAMED)
+            after(Rule::Unused, unused("dad"), &offered()),
+            Err(ACTIVE_IS_PRIVATE)
         );
-        let given = after(Rule::Unused, unused(json!(["mia"])), &offered()).unwrap();
-        assert_eq!(given["not-counted"], json!(["family"]));
-        assert_eq!(given["placements"], unused(json!(["mia"]))["placements"]);
+        assert_eq!(
+            after(Rule::Unused, unused("mia"), &offered()),
+            Ok(unused("mia"))
+        );
     }
 
     /// A refusal about the station's active profile, which is private, names it `private`.
