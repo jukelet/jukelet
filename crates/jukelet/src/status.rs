@@ -78,29 +78,8 @@ pub(crate) fn command_as(
     exchange(node, name, &request)
 }
 
-/// Why an operation has no answer.
-#[derive(Debug)]
-pub(crate) struct Problem {
-    /// The kind of error the node named with its refusal (ADR 0007); none when the node did not answer.
-    pub kind: Option<String>,
-    /// The reason the node gave with its refusal; none when the node did not answer.
-    pub reason: Option<String>,
-    /// The node's own words when it refused.
-    pub message: Option<String>,
-    /// The problem in a sentence.
-    pub said: String,
-}
-
-impl From<String> for Problem {
-    fn from(said: String) -> Self {
-        Self {
-            kind: None,
-            reason: None,
-            message: None,
-            said,
-        }
-    }
-}
+/// Why an operation has no answer: the protocol of MCP, which is the host's, says it as this program does.
+pub(crate) use jukelet_host::mcp::Problem;
 
 /// Sends a whole request of the operation `name` and reads the answer. The whole of it, from the connection to the
 /// last byte of the answer, takes no longer than [`PATIENCE`].

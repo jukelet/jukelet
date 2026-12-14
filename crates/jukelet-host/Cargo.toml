@@ -23,6 +23,10 @@ jukelet-plugin-api = { workspace = true }
 jukelet-render = { workspace = true, features = ["bundled-fonts", "decode"] }
 png = { workspace = true }
 rusqlite = { workspace = true, optional = true }
+# The schemas of the API's operations, made whole for the tools of MCP (`mcp`); already in the build through jukelet-api.
+schemars = { workspace = true, optional = true }
+# The fields of a query in its address, for MCP's tools and resources; already in the build through axum.
+serde_urlencoded = { workspace = true, optional = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 socket2 = { workspace = true, optional = true }
@@ -60,8 +64,8 @@ libc = { workspace = true }
 
 [features]
 default = ["native"]
-# The parts that need an operating system: the HTTP server, SQLite, the HTTPS client and the stream proxy.
-native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-core", "dep:rustls-native-certs", "dep:tokio", "dep:tokio-util", "dep:socket2", "dep:yaml-edit", "dep:diffy"]
+# The parts that need an operating system: the HTTP server with MCP, SQLite, the HTTPS client and the stream proxy.
+native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-core", "dep:rustls-native-certs", "dep:tokio", "dep:tokio-util", "dep:socket2", "dep:yaml-edit", "dep:diffy", "dep:schemars", "dep:serde_urlencoded"]
 # What tests and benchmarks need and a program must not call, such as `Node::wait_for_pictures`, which blocks the
 # node's thread. This crate's own tests and benchmarks have it through the dev-dependency on the crate below.
 test-support = []

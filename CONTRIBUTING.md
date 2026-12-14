@@ -51,10 +51,11 @@ JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
 ```
 
 The reference page of the MCP tools, `docs/reference/mcp-tools.md`, is generated from the API's operations and from
-what `jukelet mcp` offers. After a change to either, write it again and commit it with the change:
+what an assistant is offered (`crates/jukelet-host/src/mcp/catalogue.rs`). After a change to either, write it again and
+commit it with the change:
 
 ```sh
-JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
+JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib page_of_the_tools
 ```
 
 The pictures of the WebUI in the documentation, as `docs/use/needs-attention.png`, are made by its end-to-end tests

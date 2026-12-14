@@ -14,12 +14,9 @@ workspace = true
 [dependencies]
 jukelet-api = { workspace = true }
 jukelet-host = { workspace = true, features = ["native"] }
-# The schemas of the API's operations, made whole for the tools of `jukelet mcp`; already in the build through
-# jukelet-api.
-schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The fields of a query in its address, for `jukelet mcp`; already in the build through axum.
+# The fields of a query in its address; already in the build through axum.
 serde_urlencoded = { workspace = true }
 
 [dev-dependencies]

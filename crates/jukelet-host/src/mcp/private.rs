@@ -14,7 +14,7 @@
 //! test fail and is answered with nothing, so that an operation added to the catalogue reaches no assistant before
 //! someone decides what of a private profile it names.
 
-use crate::status::Problem;
+use super::Problem;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 

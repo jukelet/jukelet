@@ -20,6 +20,8 @@ pub mod export;
 pub mod history;
 pub mod http;
 pub mod identity;
+#[cfg(feature = "native")]
+pub mod mcp;
 pub mod messages;
 pub mod node;
 pub mod permissions;
