@@ -31,7 +31,7 @@
 
 use super::fold::{self, NotFolded};
 use super::read::{ENDS_AHEAD, ENTRIES_AT_ONCE, Period};
-use jukelet_core::history::{self as recorded, Entry, What};
+use jukelet_core::history::{self as recorded, Entry, Interaction, What};
 use jukelet_core::storage::{Entry as Stored, Record, Store, StoreError, Write};
 use jukelet_core::time::Date;
 use jukelet_domain::id::{ConfigKey, RecordId};
@@ -300,6 +300,36 @@ pub(crate) fn trim(
     }
     trimmed.done = cut.done;
 
+    // The interaction records live until the fold counts them, so that only those of a history whose fold waits for a
+    // rebuild grow old: those dated before the detail the household keeps go, and those without a date, which count to
+    // no day, with them.
+    let records_left = if unfolded.is_none() {
+        let interactions = recorded::interactions(profile);
+        let records = store.read(&interactions, 0, ENTRIES_AT_ONCE as usize)?;
+        let kept = (records.iter()).position(|stored| {
+            serde_json::from_slice::<Interaction>(&stored.entry)
+                .ok()
+                .and_then(|record| record.date?.parse::<Date>().ok())
+                .is_some_and(|date| date >= keeps.detail)
+        });
+        let erased = kept.unwrap_or(records.len());
+        if let (Some(first), Some(last)) = (records.first(), records[..erased].last()) {
+            trimmed.writes.push(Write::Erase {
+                journal: interactions,
+                from: first.position,
+                before: last.position + 1,
+            });
+            trimmed.entries += erased as u64;
+        }
+        let more = records.len() == ENTRIES_AT_ONCE as usize;
+        trimmed.done &= kept.is_some() || !more;
+        kept.is_some() || more
+    } else {
+        !store
+            .read(&recorded::interactions(profile), 0, 1)?
+            .is_empty()
+    };
+
     // What the erasure took of the day index: the starts without a date before where it cut.
     let undated = fold::index_within(store, profile, &fold::undated(0), |key| {
         (key.strip_prefix(fold::UNDATED))
@@ -343,7 +373,12 @@ pub(crate) fn trim(
     }
     // Only a history the trim leaves empty, of its plays, its totals and its index, takes the records naming the
     // profile and its fold away: a profile no longer named is trimmed no more.
-    if cut.emptied && !more && !configured && !left(store, profile, keeps.totals, cut.before)? {
+    if cut.emptied
+        && !more
+        && !configured
+        && !records_left
+        && !left(store, profile, keeps.totals, cut.before)?
+    {
         trimmed.writes.extend([
             Write::Delete {
                 collection: fold::FOLDED.into(),
@@ -552,6 +587,43 @@ pub(crate) fn delete(
         entries: part.entries,
         ..Deletion::default()
     };
+
+    // The interaction records that no fold has counted yet, which are few, as the fold counts them within a quarter of
+    // an hour and erases them: all of them for every date, and those of the period's dates among the first
+    // [`ENTRIES_AT_ONCE`] otherwise. What the fold counted goes with the totals below.
+    let interactions = recorded::interactions(profile);
+    let records = store.read(&interactions, 0, ENTRIES_AT_ONCE as usize)?;
+    match every {
+        true if !records.is_empty() => {
+            // As many as were read: a part of a whole deletion says that it erased some, not how many.
+            deletion.records += records.len() as u64;
+            deletion.writes.push(Write::Erase {
+                journal: interactions.clone(),
+                from: 0,
+                before: store.last(&interactions)? + 1,
+            });
+        }
+        true => {}
+        false => {
+            let held: BTreeSet<u64> = (records.iter())
+                .filter(|stored| {
+                    let date = serde_json::from_slice::<Interaction>(&stored.entry)
+                        .ok()
+                        .and_then(|record| record.date?.parse::<Date>().ok());
+                    date.is_some_and(|date| period.holds(Some(&date)))
+                })
+                .map(|stored| stored.position)
+                .collect();
+            deletion.records += held.len() as u64;
+            for (from, before) in ranges(&held) {
+                deletion.writes.push(Write::Erase {
+                    journal: interactions.clone(),
+                    from,
+                    before,
+                });
+            }
+        }
+    }
 
     // The totals of the period's days.
     let first = period
@@ -1178,5 +1250,113 @@ mod tests {
         }
         assert!(keys(&store, fold::FOLDED).is_empty());
         assert!(keys(&store, recorded::PROFILES).is_empty());
+    }
+
+    /// Appends to Mia's interaction records a press dated `date`, as the node keeps them.
+    fn interact(store: &mut MemoryStore, dates: &[Option<&str>]) {
+        let batch = (dates.iter())
+            .map(|date| {
+                let mut record = json!({
+                    "version": 1,
+                    "interaction": "pressed",
+                    "station": "hall",
+                    "screen": "stories",
+                    "placement": "sam",
+                });
+                if let Some(date) = date {
+                    record["date"] = json!(date);
+                }
+                Write::Append {
+                    journal: recorded::interactions(&mia()),
+                    entry: serde_json::to_vec(&record).unwrap(),
+                }
+            })
+            .collect();
+        store.apply(batch).unwrap();
+    }
+
+    fn records(store: &MemoryStore) -> Vec<u64> {
+        let read = store
+            .read(&recorded::interactions(&mia()), 0, 100_000)
+            .unwrap();
+        read.iter().map(|entry| entry.position).collect()
+    }
+
+    /// The interaction records no fold has counted yet go with the deletion: all of them with a whole history, which is
+    /// gone only with them, and those of the period's dates with a period.
+    #[test]
+    fn a_deletion_takes_the_interaction_records_not_counted_yet() {
+        let mut store = MemoryStore::default();
+        name(&mut store);
+        append(&mut store, &plays(1, 2, "2026-12-02"));
+        interact(
+            &mut store,
+            &[
+                Some("2026-12-01"),
+                Some("2026-12-02"),
+                None,
+                Some("2026-12-02"),
+            ],
+        );
+        let part = deleted(&mut store, period("2026-12-02", "2026-12-02"), None);
+        assert!(part.erased());
+        assert_eq!(
+            records(&store),
+            [1, 3],
+            "the other date's, and the one without a date, stay"
+        );
+
+        let part = deleted(&mut store, Period::default(), None);
+        assert!(part.gone);
+        assert!(records(&store).is_empty());
+        assert!(keys(&store, recorded::PROFILES).is_empty());
+
+        // A history of interaction records alone is deleted too.
+        let mut store = MemoryStore::default();
+        name(&mut store);
+        interact(&mut store, &[Some("2026-12-02")]);
+        let part = deleted(&mut store, Period::default(), None);
+        assert!((part.erased(), part.gone) == (true, true));
+        assert!(records(&store).is_empty());
+    }
+
+    /// The fold counts the interaction records and erases them, so a trim meets none but where the fold waits for a
+    /// rebuild: then those dated before the detail kept go, with those without a date, and a profile taken out of the
+    /// configuration stays named while any is left.
+    #[test]
+    fn a_trim_takes_the_old_interaction_records_where_the_fold_waits() {
+        let mut store = MemoryStore::default();
+        name(&mut store);
+        interact(
+            &mut store,
+            &[
+                Some("2026-11-20"),
+                None,
+                Some("2026-12-02"),
+                Some("2026-11-20"),
+            ],
+        );
+        let step = trim(&store, &mia(), keeps(), false, false).unwrap();
+        assert_eq!(step.entries, 0, "the fold takes them");
+        store.apply(step.writes).unwrap();
+        assert_eq!(records(&store), [1, 2, 3, 4]);
+
+        let step = trim(&store, &mia(), keeps(), false, true).unwrap();
+        assert_eq!((step.entries, step.done, step.gone), (2, true, false));
+        store.apply(step.writes).unwrap();
+        assert_eq!(records(&store), [3, 4], "a trim cuts the beginning");
+        assert_eq!(keys(&store, recorded::PROFILES), ["mia"]);
+
+        fold(&mut store, 1_000, 1);
+        assert!(
+            records(&store).is_empty(),
+            "the fold counts them and erases them"
+        );
+        assert_eq!(
+            keys(&store, &fold::totals(&mia())),
+            ["2026-11-20", "2026-12-02"]
+        );
+        let step = trim(&store, &mia(), keeps(), false, false).unwrap();
+        assert!(!step.gone, "its totals are left");
     }
 }

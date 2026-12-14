@@ -1286,8 +1286,8 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 ### History as built
 
 Since milestone 0.5 the configuration says whether the node keeps history and statistics, and for how long (F-STAT-1,
-F-STAT-5, F-STAT-6, ADR 0017). The node records what each profile listens to, as the end of this section says, makes
-totals of it and trims both; the records of interactions come later in 0.5.
+F-STAT-5, F-STAT-6, ADR 0017). The node records what each profile listens to and, with statistics, what it does, as
+the end of this section says, makes totals of it and trims both.
 
 ```yaml
 household:
@@ -1350,6 +1350,13 @@ profiles:
   how long the item was heard, pauses and announcements left out, and whether the profile finished it. Nothing is
   noted for something that was never heard (only ever paused, too), for announcements, or for what another app plays
   on a speaker.
+- Where a profile's statistics are kept too, the node notes, for the profile active on the station: each press on a
+  placement of a screen, each press a rule refused with the rule, each time wrong PINs locked the switching to
+  profiles with a PIN and each press that asked for one while it was locked (not which profile), and the count of each
+  counter of limits when its date ended, with the least count a rule compared it with. A press is noted within two
+  seconds, with the presses that came meanwhile; a power cut in those seconds loses them. The fold counts each in the
+  totals of its day and erases it, so that the totals keep only counts, and a deletion of a history takes them too.
+  At most 500 placements a day are counted by name; presses of more count as *other*.
 
 ### Favourites as built
 

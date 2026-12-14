@@ -82,7 +82,8 @@ jukelet: A deletion of history does not reach, and these still say what the prof
   counters of its limits;
 - the log of the rules, which notes the plays a rule refused, by item;
 - the node's log in the system's journal, which notes each press, what the device showed and what played;
-- how many entries the history ever had, kept under its name history/<profile>;
+- how many entries the history ever had, and how many records its statistics had, kept under their names
+  history/<profile> and interactions/<profile>;
 - what the file system or the memory card keeps of the places where the data was.
 ";
 
