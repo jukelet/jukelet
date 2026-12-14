@@ -363,6 +363,17 @@ pub fn may_edit(
     edits: &[Edit],
     private: impl Fn(&str) -> bool,
 ) -> Result<(), Error> {
+    may_edit_granted(caller, edits, private)?;
+    edits_confirmed(caller, edits)
+}
+
+/// What of [`may_edit`] the caller's grants decide: whether it may make every edit at all, a person's confirmation
+/// aside. A dry run is answered once this holds, as it changes nothing and so waits for no one.
+pub fn may_edit_granted(
+    caller: &Caller,
+    edits: &[Edit],
+    private: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
     let grants = caller.grants();
     for edit in edits {
         let path = match edit {
@@ -414,9 +425,27 @@ pub fn may_edit(
                 format!("an edit of {} needs {what}", at()),
             ));
         }
-        // A token edits what the surfaces show and what their keys do; a person confirms the rest first.
-        if section(first) != Section::Screens && caller.token().is_some() && !caller.confirmed() {
-            return Err(confirmation_needed(&format!("an edit of {}", at())));
+    }
+    Ok(())
+}
+
+/// What of [`may_edit`] waits for a person: a token edits what the surfaces show and what their keys do, and a person
+/// confirms the rest first.
+pub fn edits_confirmed(caller: &Caller, edits: &[Edit]) -> Result<(), Error> {
+    if caller.token().is_none() || caller.confirmed() {
+        return Ok(());
+    }
+    for edit in edits {
+        let path = match edit {
+            Edit::Set { path, .. } | Edit::Drop { path } => path,
+        };
+        let first = path.first().map(String::as_str);
+        if section(first) != Section::Screens {
+            let at = match first {
+                Some(first) => format!("'{first}'"),
+                None => "the whole configuration".into(),
+            };
+            return Err(confirmation_needed(&format!("an edit of {at}")));
         }
     }
     Ok(())
