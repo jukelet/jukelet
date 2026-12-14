@@ -3951,6 +3951,33 @@ impl Core {
         self.profiles.get(key)
     }
 
+    /// The placements of the library's screens that a station shows to `profile`, by screen: on the screens it sees,
+    /// without those it hides, those that open a screen it does not see and those `core.hidden` hides for it (F-SCR-1,
+    /// F-SRC-6), and on the screens of each mode that has screens of its own, which a station shows whichever profile
+    /// is active while the mode is. These are the placements whose presses go to its interaction records. Nothing for
+    /// a key that is no profile.
+    pub fn placements_seen(&self, profile: &ConfigKey) -> BTreeMap<ConfigKey, BTreeSet<Slug>> {
+        let mut placements: BTreeMap<ConfigKey, BTreeSet<Slug>> = BTreeMap::new();
+        let Some(profile) = self.profiles.get(profile) else {
+            return placements;
+        };
+        let modes = (self.mode_setups.values())
+            .filter(|mode| !mode.screens.is_empty())
+            .map(Some);
+        for mode in [None].into_iter().chain(modes) {
+            let (screens, _) = seen(&self.screens, &self.behaviours, profile, mode);
+            for (key, screen) in screens {
+                (placements.entry(key).or_default()).extend(
+                    screen
+                        .placements()
+                        .iter()
+                        .map(|placement| placement.key.clone()),
+                );
+            }
+        }
+        placements
+    }
+
     /// The household's profile (F-SES-9, ADR 0014): the owner of what plays when nobody names a profile for it. It is
     /// the one the household names, or the one the core makes ([`Profile::household`]).
     pub fn household_profile(&self) -> &Profile {
