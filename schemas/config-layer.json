@@ -1,0 +1,5259 @@
+{
+  "$defs": {
+    "ActionDocument": {
+      "description": "The action of a placement or of a step, as written.",
+      "oneOf": [
+        {
+          "enum": [
+            "nav.back",
+            "nav.home",
+            "volume.step",
+            "playback.play-pause",
+            "playback.next",
+            "playback.previous",
+            "play",
+            "timer.start",
+            "timer.cancel",
+            "http.request",
+            "scene.run"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "volume.set",
+          "description": "Sets the volume of the station's output, within its ceiling (F-ACT-15).",
+          "type": "string"
+        },
+        {
+          "const": "tile.default",
+          "description": "What the key does without the gesture's binding: a step of a gesture, not a placement's own action.",
+          "type": "string"
+        },
+        {
+          "const": "profile.switch",
+          "description": "Makes the profile of its `with` the station's active one (F-PRF-2).",
+          "type": "string"
+        },
+        {
+          "const": "profile.switcher",
+          "description": "Opens the screen of the station's selectable profiles.",
+          "type": "string"
+        },
+        {
+          "const": "favourite.toggle",
+          "description": "Marks what the station's output plays as a favourite of the active profile, or takes the mark away (F-ACT-14).",
+          "type": "string"
+        },
+        {
+          "const": "playback.oops",
+          "description": "Undoes what the last press that started something on the station changed (F-ACT-3).",
+          "type": "string"
+        },
+        {
+          "const": "say.now-playing",
+          "description": "Says what the station's output plays (F-ACT-8).",
+          "type": "string"
+        },
+        {
+          "const": "say.tile-name",
+          "description": "Says the name of the key, as it is drawn (F-ACT-9).",
+          "type": "string"
+        },
+        {
+          "const": "say.time",
+          "description": "Says the household's time (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "say.profile",
+          "description": "Says who is listening: the station's active profile (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "say.left",
+          "description": "Says how many are left of a limit's count today, in the household's words (F-ACT-10).",
+          "type": "string"
+        },
+        {
+          "const": "playback.stop",
+          "description": "Stops what the station's output plays, as a rule's `playback.stop` does.",
+          "type": "string"
+        }
+      ]
+    },
+    "AttachedScreenDocument": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        {
+          "$ref": "#/$defs/OverriddenScreenDocument"
+        }
+      ],
+      "description": "A screen of the profile: the screen's key, or `{ screen, hidden-placements }` with the keys of the screen's placements the profile does without."
+    },
+    "ConditionDocument": {
+      "additionalProperties": false,
+      "description": "A condition as written: exactly one of its fields.",
+      "properties": {
+        "all": {
+          "items": {
+            "$ref": "#/$defs/ConditionDocument"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "any": {
+          "items": {
+            "$ref": "#/$defs/ConditionDocument"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "at-least": {
+          "description": "With `counter`: how many items.",
+          "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "at-least-minutes": {
+          "description": "For a counter of time: the profile that acts has heard at least this many minutes of it today.",
+          "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "counter": {
+          "description": "A counter's name: the profile that acts has played at least `at-least` items of it today.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode is active on the station of the command."
+        },
+        "not": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time-between": {
+          "description": "The household's time of day from the first, up to the second, as `HH:MM`; over midnight when the second is\nearlier.",
+          "items": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConfigKey": {
+      "description": "The key of an entity of the configuration: one lower-case word of letters a to z, digits and hyphens, as `stories`; an entity of a pack is written with the pack's namespace in front, as `classic-tales/stories`. A key never changes; the name people see is written beside it.",
+      "pattern": "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$",
+      "type": "string"
+    },
+    "CorrectionDocument": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HideDocument"
+        },
+        {
+          "$ref": "#/$defs/RenameDocument"
+        },
+        {
+          "$ref": "#/$defs/MoveDocument"
+        }
+      ],
+      "description": "A correction of a series' list as written: `{ hide: … }`, `{ rename: …, name: … }` or `{ move: …, after: … }`,\neach naming entries by identifier or at their source."
+    },
+    "EffectDocument": {
+      "additionalProperties": false,
+      "description": "An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a\nrule with a trigger a one-off action (`do`) and what it is done with (`with`); F-RULE-7 in data.",
+      "properties": {
+        "do": {
+          "description": "The action, as `volume.set`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feedback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedbackDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Without it, a lock for `play: deny` and \"max\" for `volume.max`."
+        },
+        "restrict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RestrictDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FeedbackDocument": {
+      "additionalProperties": false,
+      "description": "What a restriction shows and says when it bites (F-RULE-5).",
+      "properties": {
+        "badge": {
+          "description": "`limit`, `lock` or `max`.",
+          "type": "string"
+        },
+        "say": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What is said, by language tag: the household's own words.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "badge"
+      ],
+      "type": "object"
+    },
+    "FormsDocument": {
+      "additionalProperties": false,
+      "description": "The household's words for a number, as written: a form for each plural category of the language, with `{left}` for\nthe number.",
+      "properties": {
+        "few": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "many": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "one": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "other": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zero": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GestureWithDocument": {
+      "additionalProperties": false,
+      "description": "The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the\nactions a rule does too.",
+      "properties": {
+        "after": {
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fade": {
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "percent": {
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule of a limit whose count `say.left` says."
+        },
+        "say": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FormsDocument"
+          },
+          "description": "The household's words of `say.left`, by language tag, a form for each plural category.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HideDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "hide": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "hide"
+      ],
+      "type": "object"
+    },
+    "ItemId": {
+      "description": "The identifier of an item: `itm_` and 26 characters. Every node derives the same identifier from where a source has the item.",
+      "pattern": "^itm_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+      "type": "string"
+    },
+    "ItemReference": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ItemId"
+        },
+        {
+          "$ref": "#/$defs/SourceReference"
+        }
+      ],
+      "description": "An item, by its Jukelet identifier or by where a source has it."
+    },
+    "LayoutMode": {
+      "enum": [
+        "automatic",
+        "fixed"
+      ],
+      "type": "string"
+    },
+    "MoveDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry it moves after; to the front without it."
+        },
+        "move": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "move"
+      ],
+      "type": "object"
+    },
+    "NewPlacement": {
+      "description": "Where a new tile goes on a screen (F-SCR-4).",
+      "oneOf": [
+        {
+          "const": "end",
+          "description": "After the last placement of the screen.",
+          "type": "string"
+        }
+      ]
+    },
+    "OrderDocument": {
+      "enum": [
+        "source",
+        "number",
+        "released",
+        "title-pattern"
+      ],
+      "type": "string"
+    },
+    "OverriddenScreenDocument": {
+      "additionalProperties": false,
+      "description": "A screen attached to a profile with the placements the profile does without on it.",
+      "properties": {
+        "hidden-placements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Slug"
+          },
+          "type": "array"
+        },
+        "screen": {
+          "$ref": "#/$defs/ConfigKey"
+        }
+      },
+      "required": [
+        "screen"
+      ],
+      "type": "object"
+    },
+    "ParameterType": {
+      "description": "What the parameter takes: `number`, a whole number; `duration`, a time as `90s`, `20m` or `2h`; `time`, a time of day as `HH:MM`; an item, a list of items, item types or days; a profile's key, another key, or words by language.",
+      "enum": [
+        "number",
+        "boolean",
+        "duration",
+        "time",
+        "item",
+        "items",
+        "types",
+        "days",
+        "profile",
+        "key",
+        "words"
+      ],
+      "type": "string"
+    },
+    "PartialAccountDocument": {
+      "additionalProperties": false,
+      "description": "An account at a source's service, as written: what people call it. Its sign-in is not configuration: the plugin\nkeeps it, and says whether the account is signed in.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The account's name for people, as \"Kids\"; its key without it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialBindingDocument": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartialOneActionDocument"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/StepDocument"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "What a key does: one action, as `{ action: volume.step, with: { by: 5 } }`, or a list of steps, as `[{ do: volume.set, with: { percent: 20 } }, { do: tile.default }]`."
+    },
+    "PartialCollectionDocument": {
+      "additionalProperties": false,
+      "description": "A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "behaviours": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are:\n`core.on-enter`, `core.sort`, `core.next`."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "smart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialSmartDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "static": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ItemReference"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialConditionDocument": {
+      "additionalProperties": false,
+      "description": "A condition as written: exactly one of its fields.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "all": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConditionDocument"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "any": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConditionDocument"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "at-least": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "With `counter`: how many items."
+        },
+        "at-least-minutes": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "For a counter of time: the profile that acts has heard at least this many minutes of it today."
+        },
+        "counter": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A counter's name: the profile that acts has played at least `at-least` items of it today."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The mode is active on the station of the command."
+        },
+        "not": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialConditionDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "time-between": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's time of day from the first, up to the second, as `HH:MM`; over midnight when the second is\nearlier."
+        }
+      },
+      "type": "object"
+    },
+    "PartialCounterDocument": {
+      "additionalProperties": false,
+      "description": "A counter as written: its name, unique in the household, its window, and what it counts.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialCountsDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Without it, every item."
+        },
+        "counts-time": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether it counts the minutes its items are heard rather than the items."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`day`, the household date."
+        }
+      },
+      "type": "object"
+    },
+    "PartialCountsDocument": {
+      "additionalProperties": false,
+      "description": "What a counter counts: the items, with every entry listed through them, and the item types, as `play: deny`\nselects them, and whether items that start by themselves count.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "automatic-starts": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether an item a queue starts by itself counts; it does unless this says `false`."
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ItemReference"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialDimDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "after-inactivity": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[smh]$",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long without a press: a whole number and `s`, `m` or `h`, as in `90s` or `2m`."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The brightness of a dimmed surface, in per cent."
+        }
+      },
+      "type": "object"
+    },
+    "PartialExplorationDocument": {
+      "additionalProperties": false,
+      "description": "What a profile may do in exploration, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "pin-items": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the profile may pin what it finds to a screen of the library: a long press on an item's tile in\nexploration then opens the item's menu (F-EXP-6). Without it, it may not."
+        }
+      },
+      "type": "object"
+    },
+    "PartialFinishedRuleDocument": {
+      "additionalProperties": false,
+      "description": "The household's rule for a finished item, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "listened-share": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0.001,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The share of the item listened to, above 0 and at most 1, as in `0.9`."
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How much of the item may be left, as a time: `30s`, `2m`."
+        }
+      },
+      "type": "object"
+    },
+    "PartialFormsDocument": {
+      "additionalProperties": false,
+      "description": "The household's words for a number, as written: a form for each plural category of the language, with `{left}` for\nthe number.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "few": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "many": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "one": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "other": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "zero": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialGestureTimesDocument": {
+      "additionalProperties": false,
+      "description": "The household's times of the gestures, as written: `600ms`, `1s`.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "double-press-within": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(ms|s)$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": "300ms",
+          "description": "How soon after a release a second press makes a double press, from 150 to 600 ms; 300 ms without it."
+        },
+        "long-press-after": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(ms|s)$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": "600ms",
+          "description": "How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialGestureWithDocument": {
+      "additionalProperties": false,
+      "description": "The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the\nactions a rule does too.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "after": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "by": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": -100,
+              "not": {
+                "const": 0
+              },
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "fade": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialItemReference"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "percent": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "replay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The rule of a limit whose count `say.left` says."
+        },
+        "say": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PartialFormsDocument"
+                  },
+                  {
+                    "$ref": "#/$defs/Removal"
+                  }
+                ]
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's words of `say.left`, by language tag, a form for each plural category."
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "timer": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialGesturesDocument": {
+      "additionalProperties": false,
+      "description": "What a key does for a press, a long and a double press (F-ACT-7, F-ACT-15): one action, or a list of steps.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "double-press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialBindingDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "long-press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialBindingDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "press": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialBindingDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialHouseholdDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "configuration-history": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the node keeps a history of the changes of the configuration beside the household's documents, which\nlets a change be looked at and taken back (F-CFG-3): on without it. It is not the history of what was\nlistened to, which `history` switches."
+        },
+        "finished-rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialFinishedRuleDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "When an item counts as finished (F-PRG-4): exactly one of `listened-share` and `remaining`."
+        },
+        "gestures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialGestureTimesDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The times of a long and a double press (F-ACT-7)."
+        },
+        "history": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the node keeps history at all (F-STAT-1, NF-PRIV-1): off without it. Profiles keep theirs once it is on,\nunless they switch it off."
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none."
+        },
+        "layout-template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The layout template of every screen that does not choose its own, while the active profile chooses none\n(F-SCR-3)."
+        },
+        "oops-within": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": "5m",
+          "description": "How long after a press \"oops\" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it."
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's profile, by its key in `profiles`: the owner of what plays when nobody names a profile for it\n(F-SES-9). Without it the profile keyed `household` is the household's, and without that the node makes one,\nkeyed `household`, which sees no screen and is offered on no station."
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialRetentionDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long the node keeps history (F-STAT-5)."
+        },
+        "statistics": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the node also records interactions for statistics (F-STAT-2): off without it, and off without history\nwhatever it says."
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and\ntimes of day are those of this zone; without it, the zone of the system the node runs on."
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's voice, by its key in `speech.voices`: the voice of a profile that names none."
+        }
+      },
+      "type": "object"
+    },
+    "PartialIconDocument": {
+      "additionalProperties": false,
+      "description": "A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it\nwhile the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji\ninto a picture with one value, and dropping that value brings the emoji back.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "emoji": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A PNG or JPEG file, by its path relative to the folder of the configuration."
+        }
+      },
+      "type": "object"
+    },
+    "PartialItemReference": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ItemId"
+        },
+        {
+          "$ref": "#/$defs/PartialSourceReference"
+        }
+      ],
+      "description": "An item, by its Jukelet identifier or by where a source has it."
+    },
+    "PartialLayoutDocument": {
+      "additionalProperties": false,
+      "description": "A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutMode"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "new-placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewPlacement"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Where a tile that is placed on the screen by the program goes, as one pinned from exploration (F-SCR-4):\n`end`, after the screen's last placement, which is also what holds without it."
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^[a-z0-9][a-z0-9-]*$": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "format": "uint8",
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          {
+                            "$ref": "#/$defs/Removal"
+                          }
+                        ]
+                      }
+                    },
+                    "properties": {
+                      "$remove": {
+                        "const": true,
+                        "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "$ref": "#/$defs/Removal"
+                  }
+                ]
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The variants of a fixed layout, by the grid each is for, written as its columns and rows (`8x4`). A\nvariant gives placements, by their keys, a key of the first page as `[row, column]`, both counted from 1\nfrom the top left. The variants of an automatic layout are checked and not used, so that a layer above can\nturn a fixed layout to automatic with `mode` alone, and dropping that value turns it back."
+        }
+      },
+      "type": "object"
+    },
+    "PartialModeDocument": {
+      "additionalProperties": false,
+      "description": "A mode as written: its name, the screens a station shows while it is active there, the first of them its\nhome, its behaviour values, written as the household's are, and its own rules, which bind only where it is active.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "behaviours": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {}
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialWrittenRule"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The mode's own rules, written as the household's are, which bind only where the mode is active."
+        },
+        "screens": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConfigKey"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": [],
+          "description": "None for the screens of the station's active profile."
+        }
+      },
+      "type": "object"
+    },
+    "PartialNamedScopeDocument": {
+      "additionalProperties": false,
+      "description": "A scope that names a profile, a station or an output: exactly one of them.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`<output instance>/<device>`, as a station names its output."
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "station": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialOneActionDocument": {
+      "additionalProperties": false,
+      "description": "One action of a gesture, as a placement writes its own.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionDocument"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialGestureWithDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialOutputDocument": {
+      "additionalProperties": false,
+      "description": "An instance of an output plugin, as written: the plugin and its settings, and the accounts its devices play\nsources' items with where they play a service with an account of their own.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "accounts": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Slug"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "For a source with accounts, the account the output's devices play its items with where they play its service\nwith an account of their own, as a network speaker plays with the account its household added to it (F-OUT-6,\ncontract 0.15). Without it, the account the configuration gives the source for nobody in particular. A device\nthat plays the service with the account of whoever listens is not concerned."
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slug"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Settings that only the plugin understands."
+        }
+      },
+      "type": "object"
+    },
+    "PartialPackSettingsDocument": {
+      "additionalProperties": false,
+      "description": "What the household says of a content pack it has.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ConfigKey"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "The household's source that the pack's items and series of a plugin play from, by the plugin's id. A plugin\nnot named here plays from the household's only source of it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialPinLockoutDocument": {
+      "additionalProperties": false,
+      "description": "A lockout after wrong PINs, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "failures": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Wrong PINs in a row, from 1 to 20."
+        },
+        "for": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[smh]$",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long: a whole number and `s`, `m` or `h`, as in `5m`."
+        }
+      },
+      "type": "object"
+    },
+    "PartialPlacementDocument": {
+      "additionalProperties": false,
+      "description": "A placement stands for at most one thing: an `item`, a `collection`, a `series`, the `series-entries` that a press\nshows, a `screen` that a press opens, a\nnode of a source's tree to `explore`, a bare `action`, or a `widget`, which shows its `label` and `icon` while it\nhas nothing to show.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "behaviours": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Behaviour values on this placement, for everyone and by profile. They come before the item's own for the same\naudience, a screen's, a profile's and the household's; an active mode's come before them."
+        },
+        "collection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key of a collection, which the placement shows as an item (F-COL-1)."
+        },
+        "explore": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A node of a source's tree, `<source>/<node key>`, or the top of the tree, `<source>`, whose screen a press\nopens."
+        },
+        "gestures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialGesturesDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What a long and a double press on the placement do (F-ACT-7)."
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialIconDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialItemReference"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": 0
+        },
+        "screen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key of the screen a press opens."
+        },
+        "series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key of the series whose next entry a press plays (\"continue series\")."
+        },
+        "series-entries": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key of a series whose entries a press shows on a screen of their own."
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialGestureWithDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the action is done with: `by` for `volume.step`."
+        }
+      },
+      "type": "object"
+    },
+    "PartialPluginInstance": {
+      "additionalProperties": false,
+      "description": "An instance of an output or an integration plugin.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slug"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Settings that only the plugin understands."
+        }
+      },
+      "type": "object"
+    },
+    "PartialProfileDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "allow-switch-back-on-device": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether a device may switch a station away from this private profile while it is active there (F-PRF-3).\nWithout it, it may not. Only a private profile takes it: a device always may from a public one."
+        },
+        "behaviours": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Behaviour values for this profile, and by item type for it. They come before the household's; values set on a\nscreen, an item or a placement, or by an active mode, come before them."
+        },
+        "exploration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialExplorationDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the profile may do in exploration (F-EXP-6)."
+        },
+        "history": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it,\nexcept for a private profile, which keeps none unless it says `true`. A profile that keeps no history still\nkeeps its progress, its counts and its favourites."
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The screen the profile starts on."
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialIconDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the active-profile widget shows beside the name."
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The profile's language, as a language tag (`pl`); without it, the household's."
+        },
+        "layout-template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TemplateChoice"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The profile's layout template, which the screens without one of their own and the screens the node makes have\nwhile the profile is active: between the household's and a screen's own (F-SCR-3). `false` is none,\nalso not the household's."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "return": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialReturnDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "When a station goes back from this profile to its default (F-PRF-8). Without it, a public profile stays until\nsomeone switches, and a private one goes back after 30 minutes."
+        },
+        "screens": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AttachedScreenDocument"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The screens of the library attached to the profile, each by its key or with the placements the profile hides\non it (F-SCR-1). Without it, the profile has every screen of the library. A screen that is not attached is\nhidden for the profile, and so is every placement that opens it; its home is among them. Their order is kept\nfor the panel and is not used yet."
+        },
+        "statistics": {
+          "anyOf": [
+            {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the node records the profile's interactions for statistics, where the household records them and the\nprofile's history is kept: on without it."
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialSwitchDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How the profile is switched to on a device (F-PRF-4)."
+        },
+        "visibility": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Visibility"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Whether the profile is offered on stations or private (F-PRF-3). Without it, public."
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The profile's voice, by its key in `speech.voices`; without it, the household's."
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialVolumeDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100."
+        }
+      },
+      "type": "object"
+    },
+    "PartialRecipeDocument": {
+      "additionalProperties": false,
+      "description": "The container a series is made from, at its source, and how its entries are ordered.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialSourceReference"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`source` without it."
+        },
+        "title-pattern": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The pattern of `order: title-pattern`, such as `S{season}E{episode}`."
+        }
+      },
+      "type": "object"
+    },
+    "PartialRequestDocument": {
+      "additionalProperties": false,
+      "description": "A request as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialValueDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PartialValueDocument"
+                  },
+                  {
+                    "$ref": "#/$defs/Removal"
+                  }
+                ]
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialValueDocument"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialRetentionDocument": {
+      "additionalProperties": false,
+      "description": "How long the node keeps history, as written: `90d`, `3y`.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "pattern": "^(none|0*[1-9][0-9]*[dy])$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": "90d",
+          "description": "How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until\nthe totals are made of them; 90 days without it."
+        },
+        "totals": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[dy]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": "3y",
+          "description": "How long the totals made of them are kept, at least as long as `detail`; 3 years without it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialReturnDocument": {
+      "additionalProperties": false,
+      "description": "The return of a station to its default profile, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "after-inactivity": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[smh]$",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`."
+        },
+        "stay-while-own-session-plays": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": false,
+          "description": "Whether the time does not count while the profile's own session on the station's output starts or plays\n(F-PRF-12). Without it, it counts."
+        }
+      },
+      "type": "object"
+    },
+    "PartialRuleDocument": {
+      "additionalProperties": false,
+      "description": "A rule as written: whom it binds, when it holds, what it sets, and the counter it keeps, or with a trigger what it\ndoes when the trigger fires.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "catch-up": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as\n`30m`; not at all without it."
+        },
+        "counter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialCounterDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The counter the rule keeps (F-RULE-1)."
+        },
+        "grace": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(ms|s|m|h)$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long an item must be heard before it counts, as `180s`; without it, as soon as it is heard."
+        },
+        "if": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialConditionDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The condition; without it, the rule holds always."
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialScopeDocument"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`."
+        },
+        "then": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/EffectDocument"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the rule sets while it holds, or with a trigger what it does when the trigger fires: at least one effect."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialTriggerDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What sets the rule's actions off; without it, the rule sets restrictions."
+        },
+        "when-uncertain": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default."
+        }
+      },
+      "type": "object"
+    },
+    "PartialRuleTemplate": {
+      "additionalProperties": false,
+      "description": "A rule template: a rule with holes, and the parameters whose values fill them. A hole is a whole value of the rule\nthat is `$` and a parameter's name, or `$rule`, the key of the rule made from the template.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialTemplateParameter"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The parameters, by their names, which are not `rule`; none without it, or with nothing under it."
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A rule as `rules` writes one, without `scope`, whose values may be holes."
+        }
+      },
+      "type": "object"
+    },
+    "PartialSceneDocument": {
+      "additionalProperties": false,
+      "description": "A scene as written: its steps, in order (F-ACT-5).",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SceneStepDocument"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialScopeDocument": {
+      "anyOf": [
+        {
+          "const": "household",
+          "description": "`household`.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/PartialNamedScopeDocument"
+        }
+      ],
+      "description": "A rule's scope as written."
+    },
+    "PartialScreenDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "behaviours": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Behaviour values on this screen, for everyone and by profile. They come before the household's and a\nprofile's; values set on an item or a placement, or by an active mode, come before them."
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialLayoutDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Without it, the layout is automatic."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "placements": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialPlacementDocument"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "slots": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Slots of its template the screen does without, each written with `false`. `true` keeps a slot, as having\nno entry does."
+        },
+        "template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TemplateChoice"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The screen's layout template; without it, the household's."
+        }
+      },
+      "type": "object"
+    },
+    "PartialSecretDocument": {
+      "additionalProperties": false,
+      "description": "A secret named in a request.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "secret": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialSeriesDocument": {
+      "additionalProperties": false,
+      "description": "A series as written: its name, the recipe it is made by, and the corrections by hand.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "corrections": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CorrectionDocument"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "recipe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialRecipeDocument"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialShiftDocument": {
+      "additionalProperties": false,
+      "description": "A shift as it is written: `right` and `down` in device pixels, from -8 to 8, negative for left and up, each 0\nwithout it, so that a layer above may override either alone.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "down": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 8,
+              "minimum": -8,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": 0
+        },
+        "right": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 8,
+              "minimum": -8,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": 0
+        }
+      },
+      "type": "object"
+    },
+    "PartialSlotDocument": {
+      "additionalProperties": false,
+      "description": "A slot holds an `action` or a `widget`, exactly one of the two.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlotActionDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "pattern": "^[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*(top-left|top-right|bottom-left|bottom-right|row[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+(first|last|-?(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?))[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*,[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*(first|last|column[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+(first|last|-?(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?))))[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*$",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Where the slot is: a corner, as `top-left`, or a row and a column, as `row 1, last` or `row -1, column -3`,\ncounted from 1, negative from the end."
+        },
+        "gestures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialGesturesDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What a long and a double press on the slot's key do (F-ACT-7)."
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialIconDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key's own icon, as a placement's, in place of the one its action shows; refused where the key shows its\nstate, as on a placement, and on a paging slot."
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The key's own label, as a placement's: in place of the one its action gives, or what its widget shows while it\nhas nothing to show."
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialWithDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the action is done with: `by` for `volume.step`."
+        }
+      },
+      "type": "object"
+    },
+    "PartialSmartDocument": {
+      "additionalProperties": false,
+      "description": "The rule of a smart collection: one of `latest-children-of`, `random-of` and `favourites-of`, and for the first two\nhow many entries it takes.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "favourites-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A profile, or `profile` for the active profile of the station where the collection is pressed."
+        },
+        "latest-children-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialItemReference"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "format": "uint",
+              "maximum": 100,
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How many entries `latest-children-of` and `random-of` list; 10 without it. `favourites-of` lists every\nfavourite and takes none."
+        },
+        "random-of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialItemReference"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialSourceInstance": {
+      "additionalProperties": false,
+      "description": "An instance of a source plugin: its plugin and settings, and how many requests exploration may make of it a second\n(A-6).",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "accounts": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialAccountDocument"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The accounts the household has at the source's service, by their keys (F-SRC-10); none for a source that asks\nfor no sign-in. Which of them a listener hears the source with is the behaviour `core.account.<source>`."
+        },
+        "default-account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slug"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The account of those whom no value of that behaviour names one for. A source with several accounts names it;\nwith one account, it is that one."
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SourcePermission"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the household allows the source to change at its service besides reading from it; nothing unless\nwritten. The node never asks a source for a change it is not allowed."
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slug"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "requests-per-second": {
+          "anyOf": [
+            {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": 10,
+          "description": "How many requests the calls of exploration make of the source a second at most: the trees' and the lists of\nentries'. The calls of playback are not counted and never wait."
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": {},
+          "description": "Settings that only the plugin understands."
+        }
+      },
+      "type": "object"
+    },
+    "PartialSourceReference": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The item's identifier at the source, written as `path` for files and as `uri` for services. Exactly\none of the two."
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "uri": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialSpeechDocument": {
+      "additionalProperties": false,
+      "description": "The section `speech` as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "recorded": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RecordingDocument"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The recordings, each said instead of a text in a language."
+        },
+        "voices": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialVoiceDocument"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The voices, by their keys, which a profile's and the household's `voice` name."
+        }
+      },
+      "type": "object"
+    },
+    "PartialStationDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "format": "uint8",
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How bright the station's surfaces are, in per cent. Without it, and without `dim`, they are left as\nthey are."
+        },
+        "default-profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "dim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialDimDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "Dimming the station's surfaces when nobody presses them (F-CS-6)."
+        },
+        "hidden-edge": {
+          "anyOf": [
+            {
+              "format": "uint8",
+              "maximum": 20,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": 0,
+          "description": "How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the\ntiles are drawn inside it. Without it, nothing is hidden."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`<output instance>/<device>`."
+        },
+        "pin-lockout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialPinLockoutDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How many wrong PINs in a row lock the station's switching to profiles with a PIN, and for how long\n(F-PRF-10). Without it, three lock it for five minutes."
+        },
+        "selectable-profiles": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConfigKey"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The profiles that can be chosen on the station (F-PRF-9), in the order they are offered; the default profile is\namong them. Without it, only the default profile can."
+        },
+        "shift": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialShiftDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How many device pixels the images the devices of the station's surfaces are sent are moved, for a device whose\nimage is off-centre against its key windows. Without it, nothing is moved."
+        },
+        "surfaces": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PluginInstance"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The control surfaces of the station: an instance of a surface plugin each, with every device it reports."
+        }
+      },
+      "type": "object"
+    },
+    "PartialSwitchDocument": {
+      "additionalProperties": false,
+      "description": "How a profile is switched to on a device, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PinDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`required`: a device asks for the profile's PIN, which is not configuration but set with `jukeletd pin` and\nkept as a hash in the node's state folder. A private profile takes none, as no device switches to it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialTemplateDocument": {
+      "additionalProperties": false,
+      "description": "A layout template: fixed slots, each at an anchor, that hold their keys on every page of every screen that has\nthe template.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "slots": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]*$": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PartialSlotDocument"
+                    },
+                    {
+                      "$ref": "#/$defs/Removal"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$remove": {
+                  "const": true,
+                  "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+                }
+              },
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialTemplateParameter": {
+      "additionalProperties": false,
+      "description": "A parameter of a rule template.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "default": {
+          "anyOf": [
+            {
+              "not": {
+                "type": "null"
+              }
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The value a rule that gives none fills the holes with, of the kind `type` says."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "For a number and a duration: the greatest value a rule may give, a whole number or a time as `90s`."
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "For a number and a duration: the least value a rule may give, a whole number or a time as `90s`."
+        },
+        "optional": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "default": false,
+          "description": "Whether a rule may leave the parameter out: a field or an entry of a list that is its hole is then left out of\nthe rule made. An optional parameter has no default."
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParameterType"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "What the parameter takes."
+        }
+      },
+      "type": "object"
+    },
+    "PartialTemplatedRule": {
+      "additionalProperties": false,
+      "description": "A rule made from a template of `rule-templates`: the template, the values of its parameters and the rule's own\nscope. Everything else the rule says is the template's.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartialScopeDocument"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`."
+        },
+        "template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The name of the template, a key of `rule-templates`."
+        },
+        "with": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The values of the template's parameters, by their names; none without it, or with nothing under it."
+        }
+      },
+      "type": "object"
+    },
+    "PartialTreeDocument": {
+      "additionalProperties": false,
+      "description": "A tree as written: its roots, each a node with its child nodes below it.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "roots": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TreeNodeDocument"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialTriggerDocument": {
+      "additionalProperties": false,
+      "description": "A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile`, `timer` and\n`webhook`, with the fields that go with it.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "days": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "With `time`: the days of the week it fires on, as `mon` to `sun`; every day without it."
+        },
+        "inactivity": {
+          "anyOf": [
+            {
+              "pattern": "^0*[1-9][0-9]*[smh]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "How long nobody pressed a key of a station while its output played, as `20m`."
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ItemReference"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "With `playback`: the items it fires for, with every entry listed through them, as `play: deny` selects them;\nevery item without them."
+        },
+        "playback": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`started`, `ended` or `stopped`."
+        },
+        "press": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "A placement of a screen of the configuration, as `<screen>/<placement>`."
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "`switched`."
+        },
+        "time": {
+          "anyOf": [
+            {
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The household's time of day, as `HH:MM`."
+        },
+        "timer": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The name of a timer that rules start."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "With `profile`: the profile it fires for when a station switches to it; any without it."
+        },
+        "types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "With `playback`: the item types it fires for."
+        },
+        "webhook": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The name of an incoming webhook, whose token the node's identity data keep."
+        }
+      },
+      "type": "object"
+    },
+    "PartialValueDocument": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/PartialSecretDocument"
+        }
+      ],
+      "description": "A value of a request as written: text, or `{ secret: <name> }`."
+    },
+    "PartialVoiceDocument": {
+      "additionalProperties": false,
+      "description": "A voice as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "command": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The program and its arguments, run without a shell."
+        }
+      },
+      "type": "object"
+    },
+    "PartialVolumeDocument": {
+      "additionalProperties": false,
+      "description": "The volume settings of a profile, as written.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3)."
+        }
+      },
+      "type": "object"
+    },
+    "PartialWithDocument": {
+      "additionalProperties": false,
+      "description": "The arguments of an action, as written: `{ by: 5 }` for `volume.step`, `{ replay: after-stop }` for\n`playback.play-pause`.",
+      "properties": {
+        "$remove": {
+          "const": true,
+          "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+        },
+        "by": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": -100,
+              "not": {
+                "const": 0
+              },
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        },
+        "percent": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The volume `volume.set` sets, in per cent."
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ],
+          "description": "The profile `profile.switch` makes active."
+        },
+        "replay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDocument"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Removal"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PartialWrittenRule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartialRuleDocument"
+        },
+        {
+          "$ref": "#/$defs/PartialTemplatedRule"
+        }
+      ]
+    },
+    "PinDocument": {
+      "description": "Whether a profile has a PIN, as written.",
+      "enum": [
+        "required"
+      ],
+      "type": "string"
+    },
+    "PlayDocument": {
+      "description": "The value of `play`.",
+      "enum": [
+        "deny"
+      ],
+      "type": "string"
+    },
+    "PluginInstance": {
+      "additionalProperties": false,
+      "description": "An instance of an output or an integration plugin.",
+      "properties": {
+        "plugin": {
+          "$ref": "#/$defs/Slug"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Settings that only the plugin understands.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "RecordingDocument": {
+      "additionalProperties": false,
+      "description": "A recording as written.",
+      "properties": {
+        "file": {
+          "description": "The sound file, by its path relative to the folder of the configuration.",
+          "type": "string"
+        },
+        "language": {
+          "description": "The language of the text, as a tag of a language the node's messages are written in (`pl`, `pl-PL`, `en`).",
+          "type": "string"
+        },
+        "text": {
+          "description": "The text the recording says, as the node would say it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "text",
+        "file"
+      ],
+      "type": "object"
+    },
+    "Removal": {
+      "additionalProperties": false,
+      "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place.",
+      "properties": {
+        "$remove": {
+          "const": true
+        }
+      },
+      "required": [
+        "$remove"
+      ],
+      "type": "object"
+    },
+    "RenameDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rename": {
+          "$ref": "#/$defs/ItemReference"
+        }
+      },
+      "required": [
+        "rename",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ReplayDocument": {
+      "description": "What the key of play and pause plays again, as written.",
+      "enum": [
+        "always",
+        "after-stop",
+        "never"
+      ],
+      "type": "string"
+    },
+    "RestrictDocument": {
+      "additionalProperties": false,
+      "description": "A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items and types it\nselects, for `explore` the nodes, and for `unlock` the keys of series.",
+      "properties": {
+        "except": {
+          "description": "The nodes `explore` lets be explored, with everything inside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "explore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`deny`: the nodes of trees that `nodes` and `except` select are not explored."
+        },
+        "fade": {
+          "description": "With `overrun`: over how long it fades out, as `30s`.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The items `play` selects, with every entry the node lists through them.",
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "nodes": {
+          "description": "The nodes `explore` denies, as a placement's `explore` writes them; every node without them.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "overrun": {
+          "description": "With `play: deny`: how long what plays when the restriction starts to hold goes on, as `5m`, before it fades out\nand stops; it is not stopped without it.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "play": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "types": {
+          "description": "The item types `play` selects, as `episode`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "unlock": {
+          "description": "The series whose entries after the first one the profile has not finished are not played.",
+          "items": {
+            "$ref": "#/$defs/ConfigKey"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "volume.max": {
+          "description": "The ceiling in per cent.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RuleWithDocument": {
+      "additionalProperties": false,
+      "description": "What a rule's action is done with, as written.",
+      "properties": {
+        "after": {
+          "description": "How long after `timer.start` the timer runs out, as `20m`.",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "description": "How far `volume.step` goes.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fade": {
+          "description": "Over how long `playback.stop` fades out what plays, as `30s`.",
+          "pattern": "^[0-9]+[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "for": {
+          "description": "How long after it starts a mode that `mode.start` starts ends by itself, as `2h`.",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "From when `playback.stop` with `after` counts: `start`, the default, or `last-press`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item `play` plays."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode `mode.start` starts, or the only one `mode.stop` stops."
+        },
+        "percent": {
+          "description": "The volume `volume.set` sets, in per cent.",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9): a\npublic profile, `active` for the station's active profile or `household` for the household's profile, whatever\nset the rule off. Without it, what a rule written for a profile plays is that profile's; what a rule set off by\na person's press plays, directly or through what the press switched, played or stopped, or through a rule such\na press set off, is the station's active profile's; and what any other rule plays is the household's\nprofile's."
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The HTTP request `http.request` sends."
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The scene `scene.run` runs."
+        },
+        "timer": {
+          "description": "The timer `timer.start` and `timer.cancel` act on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "description": "The household's time of day, as `HH:MM`, at which a mode that `mode.start` starts ends by itself.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SceneStepDocument": {
+      "additionalProperties": false,
+      "description": "A step of a scene as written: an action that a rule does, as `{ do: volume.set, with: { percent: 20 } }`, or\n`scene.run` with the scene it runs.",
+      "properties": {
+        "do": {
+          "type": "string"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "do"
+      ],
+      "type": "object"
+    },
+    "SlotActionDocument": {
+      "description": "What a slot of a layout template does, as written.",
+      "oneOf": [
+        {
+          "enum": [
+            "nav.back",
+            "nav.home",
+            "volume.step",
+            "playback.play-pause",
+            "profile.switcher",
+            "playback.next",
+            "playback.previous",
+            "favourite.toggle",
+            "playback.oops",
+            "say.now-playing",
+            "say.time",
+            "say.profile"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "nav.previous-page",
+          "description": "The paging key to the previous page goes here when the content needs paging keys.",
+          "type": "string"
+        },
+        {
+          "const": "nav.next-page",
+          "description": "The paging key to the next page goes here when the content needs paging keys.",
+          "type": "string"
+        }
+      ]
+    },
+    "Slug": {
+      "description": "One lower-case word: letters a to z, digits and hyphens, starting with a letter or a digit, as `spotify` or `classic-tales`.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "type": "string"
+    },
+    "SourcePermission": {
+      "description": "A change at its service that the household allows a source.",
+      "oneOf": [
+        {
+          "const": "favourites",
+          "description": "To mark an item as a favourite of an account and to take the mark away (`set-favourite`), where a profile\nwants its favourites at its account too (`core.favourite.to-account`).",
+          "type": "string"
+        }
+      ]
+    },
+    "SourceReference": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The item's identifier at the source, written as `path` for files and as `uri` for services. Exactly\none of the two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        "uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "StepDocument": {
+      "additionalProperties": false,
+      "description": "A step of a list, as rules and scenes write their steps: `{ do: volume.set, with: { percent: 20 } }`.",
+      "properties": {
+        "do": {
+          "$ref": "#/$defs/ActionDocument"
+        },
+        "with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GestureWithDocument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "do"
+      ],
+      "type": "object"
+    },
+    "TemplateChoice": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfigKey"
+        },
+        {
+          "const": false
+        }
+      ],
+      "description": "The key of a layout template, or `false` for none at all."
+    },
+    "TreeNodeDocument": {
+      "additionalProperties": false,
+      "description": "A node of a tree as written: a key unique in its tree, a name, and at least one of its child nodes, the items it\nlists and the nodes of sources' trees whose entries it lists with them, in `order`.",
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/TreeNodeDocument"
+          },
+          "type": "array"
+        },
+        "from": {
+          "default": [],
+          "description": "Nodes of sources' trees, each written as a placement's `explore` is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemReference"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "order": {
+          "description": "`listed`, the default, or `newest`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Visibility": {
+      "description": "Whether a profile is offered on stations, as written (F-PRF-3).",
+      "oneOf": [
+        {
+          "const": "public",
+          "description": "Offered on the stations that list it.",
+          "type": "string"
+        },
+        {
+          "const": "private",
+          "description": "Offered on no station, made active only through the API, and named on no device.",
+          "type": "string"
+        }
+      ]
+    },
+    "WidgetDocument": {
+      "description": "A widget, as written (F-ACT-6): a tile that shows something that changes by itself.",
+      "oneOf": [
+        {
+          "const": "now-playing",
+          "description": "What the station's output plays of Jukelet's.",
+          "type": "string"
+        },
+        {
+          "const": "active-profile",
+          "description": "The station's active profile (F-PRF-7).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One document of a layer of a Jukelet node's configuration, as a person writes it in the folder of the configuration: it is merged with the layers below it before the node reads it, so it may say only part of an entity, and it may remove an entity or a field with `{ $remove: true }`. A map is merged by key, and a list is replaced whole, so what is inside a list is written whole. A misspelt key and a value of the wrong type are refused here as they are by the node; that an entity has what it needs once the layers are merged, the node checks. The rest of what the node checks beyond this schema is what the schema of the whole configuration says it does not check.\n\nThe schema describes the document as YAML 1.2 reads it, as the node does: write times of day in quotes, as `\"20:00\"`.",
+  "properties": {
+    "behaviours": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "default": {},
+      "description": "Behaviour values for the whole household, and by item type (F-BEH-1). Values set for a profile, on a screen,\nan item or a placement, or by an active mode come before them."
+    },
+    "collections": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialCollectionDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Lists of items the household makes, static or by a rule (F-COL-1)."
+    },
+    "household": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartialHouseholdDocument"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "What holds for the whole household: its layout template, time zone, language, voice and profile, when an item\ncounts as finished, the times of gestures and of \"oops\", and whether and how long history is kept."
+    },
+    "http-requests": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialRequestDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "The HTTP requests that rules send (F-ACT-4)."
+    },
+    "integrations": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialPluginInstance"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "The integrations: an instance of an integration plugin each, which follows the node and asks it to act through\nthe application API (F-ACT-12, contract 0.17)."
+    },
+    "items": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^itm_[0-7][0-9a-hjkmnp-tv-z]{25}$": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "default": {},
+      "description": "Behaviour values for single items, wherever they appear, for everyone and by profile. A placement's values for\nthe same audience, and an active mode's, come before them."
+    },
+    "modes": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialModeDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Modes (F-PRF-13): overlays that rules and the API start on a station."
+    },
+    "outputs": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialOutputDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ]
+    },
+    "packs": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialPackSettingsDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "What the household says of the content packs it has, by their ids (F-COL-3)."
+    },
+    "profiles": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialProfileDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "propertyNames": {
+            "not": {
+              "const": "private"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "The profiles, by their keys; none is keyed `private`, the word that answers and devices say in place of a\nprivate profile they do not name."
+    },
+    "rule-templates": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialRuleTemplate"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "default": {},
+      "description": "Rule templates: rules with holes, each with its `parameters` and its `rule`, which a rule of `rules` names with\n`template` and fills with `with`."
+    },
+    "rules": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialWrittenRule"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "The household's rules: standing restrictions, counters and rules with a trigger. A rule may be made from a\ntemplate of `rule-templates`, with `template` and `with`."
+    },
+    "scenes": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialSceneDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Named lists of steps that a press and a rule run (F-ACT-5)."
+    },
+    "schema": {
+      "const": 1,
+      "description": "The version of the schema the document is written in.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "screens": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialScreenDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ]
+    },
+    "series": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialSeriesDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Series made from a source's structure (F-PRG-2, F-PRG-8)."
+    },
+    "sources": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialSourceInstance"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ]
+    },
+    "speech": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartialSpeechDocument"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "The voices the node speaks in, and recordings said in place of a text (F-ACT-11)."
+    },
+    "stations": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialStationDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ]
+    },
+    "templates": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialTemplateDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Layout templates, whose slots screens inherit."
+    },
+    "trees": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartialTreeDocument"
+                },
+                {
+                  "$ref": "#/$defs/Removal"
+                }
+              ]
+            }
+          },
+          "properties": {
+            "$remove": {
+              "const": true,
+              "description": "Removes what the layers below have in this place: `{ $remove: true }` alone removes it, and beside other keys of a map, they are all there is in its place."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Removal"
+        }
+      ],
+      "description": "Trees the household arranges itself, which placements explore (F-EXP-3)."
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "title": "Jukelet configuration document of one layer",
+  "type": "object"
+}
