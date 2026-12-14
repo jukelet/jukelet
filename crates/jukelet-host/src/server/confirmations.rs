@@ -30,6 +30,7 @@ use jukelet_api::confirmation::{
     PENDING_MINUTES, PENDING_MOST_A_TOKEN, State,
 };
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::history::{Delete, Deleted};
 use jukelet_api::surface::Press;
 use serde_json::Value;
 use std::sync::{Mutex, PoisonError};
@@ -555,16 +556,7 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
                 put(api, &call);
                 return Some(call);
             }
-            let body = axum::body::Body::from(call.arguments.to_string());
-            // Boxed: the route of a command is the route of an approval too, though no token reaches it.
-            let made = Box::pin(super::run_command(
-                api,
-                &token,
-                &replay,
-                &call.operation,
-                body,
-            ));
-            Some(made.await)
+            Some(make(api, &token, &replay, &call.operation, &call.arguments).await)
         }
         Err(error) => {
             call.state = State::Failed;
@@ -572,15 +564,7 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
             None
         }
     };
-    if let Some(response) = response {
-        let status = response.status();
-        let answer = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap_or_default();
-        let answer: Value = match answer.is_empty() {
-            true => Value::Null,
-            false => serde_json::from_slice(&answer).unwrap_or(Value::Null),
-        };
+    if let Some((status, answer)) = response {
         match status == StatusCode::OK {
             true => {
                 call.state = State::Done;
@@ -598,6 +582,70 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
     }
     put(api, &call);
     Some(call)
+}
+
+/// Makes the command `operation` with `arguments` as `token`, the way `replay` says, and answers its status and its
+/// answer.
+///
+/// A deletion of a history is made whole: one call deletes a bounded part and says where to go on, and the deletion
+/// goes on from there, part after part, until nothing is left, and answers what all its parts deleted. So the person
+/// confirms one deletion, of the profile and the period they were shown, and no part of it waits for them again. A part
+/// that deleted nothing ends it where it is, and its answer says where to go on. A part that fails ends it too, and
+/// says how much the parts before it deleted.
+async fn make(
+    api: &Api,
+    token: &Caller,
+    replay: &Asked,
+    operation: &str,
+    arguments: &Value,
+) -> (StatusCode, Value) {
+    let mut arguments = arguments.clone();
+    let mut whole: Option<Deleted> = None;
+    loop {
+        let body = axum::body::Body::from(arguments.to_string());
+        // Boxed: the route of a command is the route of an approval too, though no token reaches it.
+        let made = Box::pin(super::run_command(api, token, replay, operation, body)).await;
+        let status = made.status();
+        let answer = axum::body::to_bytes(made.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        let mut answer: Value = match answer.is_empty() {
+            true => Value::Null,
+            false => serde_json::from_slice(&answer).unwrap_or(Value::Null),
+        };
+        if operation != Delete::NAME {
+            return (status, answer);
+        }
+        if status != StatusCode::OK {
+            if let (Some(whole), Some(message)) = (&whole, answer.get_mut("message")) {
+                *message = Value::from(format!(
+                    "{}; the parts before deleted {} entries",
+                    message.as_str().unwrap_or_default(),
+                    whole.entries
+                ));
+            }
+            return (status, answer);
+        }
+        let Ok(part) = serde_json::from_value::<Deleted>(answer.clone()) else {
+            return (status, answer);
+        };
+        let sum = whole.get_or_insert(Deleted {
+            entries: 0,
+            days: None,
+            more_after: None,
+        });
+        sum.entries += part.entries;
+        sum.days = match (sum.days, part.days) {
+            (None, None) => None,
+            (before, now) => Some(before.unwrap_or(0) + now.unwrap_or(0)),
+        };
+        sum.more_after = part.more_after;
+        let deleted = part.entries > 0 || part.days.is_some_and(|days| days > 0);
+        match part.more_after {
+            Some(after) if deleted => arguments["after"] = Value::from(after),
+            _ => return (status, serde_json::to_value(sum).unwrap_or(Value::Null)),
+        }
+    }
 }
 
 /// `confirmation.deny`: says no to the call `id`, which is then never made.

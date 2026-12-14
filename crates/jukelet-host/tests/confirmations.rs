@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use jukelet_core::storage::{MemoryStore, Store, Write};
 use jukelet_host::caller::Role;
 use jukelet_host::node::Node;
 use jukelet_host::server::{AccessClock, Listen, Local, Server, Tick};
@@ -731,4 +732,104 @@ fn an_assistant_s_call_is_not_made_for_a_private_profile_that_listens_by_its_app
         String::from_utf8_lossy(&approved.body)
     );
     assert_eq!(active_mode(at, &ada)["key"], "evening");
+}
+
+/// The household of [`WITH_A_MODE`] that keeps a history, whose profile `family` has listened to `plays` plays.
+fn serve_with_a_history(plays: u64) -> Server {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let listen = Listen {
+        local: Local::SignsIn,
+        clock: AccessClock::system(),
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let document = WITH_A_MODE.replacen(
+        "schema: 1\n",
+        "schema: 1\nhousehold: { history: true }\n",
+        1,
+    );
+    Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::parse(&document, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut store = MemoryStore::default();
+        let entry = |number: u64, entry: Value| Write::Append {
+            journal: "history/family".into(),
+            entry: serde_json::to_vec(&entry).unwrap_or_else(|_| unreachable!("{number}")),
+        };
+        let at = 1_796_299_200_000_u64;
+        let batch = (1..=plays)
+            .flat_map(|number| {
+                let session = format!("ses_{number:0>26}");
+                [
+                    entry(
+                        number,
+                        json!({
+                            "version": 1, "session": session, "at": at + number, "confidence": "trusted",
+                            "entry": "started", "item": "itm_00000000000000000000000002",
+                            "title": format!("Song {number}"), "owner": "family", "output": "tab",
+                            "station": "demo", "origin": "device", "date": "2026-12-01",
+                        }),
+                    ),
+                    entry(
+                        number,
+                        json!({
+                            "version": 1, "session": session, "at": at + number + 1, "confidence": "trusted",
+                            "entry": "ended", "heard-ms": 1_000, "finished": false,
+                        }),
+                    ),
+                ]
+            })
+            .collect();
+        store.apply(batch).map_err(|error| vec![error.to_string()])?;
+        let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("confirmations")
+            .join("with-a-history");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).map_err(|error| vec![error.to_string()])?;
+        let mut node =
+            Node::start_keeping(&folder, Box::new(store), &config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// A token's deletion of a history waits for a person once, and the approval makes it whole: a history longer than one
+/// part of a deletion is deleted to its end, with no part waiting for the person again.
+#[test]
+fn an_approved_deletion_of_a_history_is_made_whole() {
+    let server = serve_with_a_history(1_250);
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(
+        at,
+        &ada,
+        "assistant",
+        json!(["read", "control", "administration"]),
+    ));
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "history.delete",
+        json!({ "profile": "family" }),
+    ));
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    let told = confirmation(at, &assistant, &id).unwrap();
+    assert_eq!(told["result"]["entries"], 2_500, "{told}");
+    assert!(told["result"].get("more-after").is_none(), "{told}");
+    let left = query(at, &ada, "history.list?profile=family").json();
+    assert_eq!(left["plays"], json!([]), "{left}");
+    // Nothing else waits for the person.
+    let listed = query(at, &ada, "confirmation.list").json();
+    assert_eq!(
+        listed["confirmations"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
 }
