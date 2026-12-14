@@ -735,3 +735,67 @@ fn what_the_api_lists_is_not_kept_with_what_surfaces_list() {
     assert_eq!(listed.items[0].path, "many/1");
     assert_eq!(node.entries_known(), known);
 }
+
+/// While a tree answers, a page holds what it listed and not what the cache kept beyond it, so that the positions the
+/// cursors count do not move when the tree's later pages come: the cache stands in only for a tree that does not
+/// answer.
+#[test]
+fn a_page_holds_what_the_tree_listed_while_it_answers() {
+    use jukelet_plugin_simulators::Node as Entry;
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("tree-list")
+        .join("stable");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let document = HOUSEHOLD.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1 }\n",
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
+    let store = Box::new(jukelet_core::storage::MemoryStore::default());
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(|| catalogue_with_many(150)));
+    let mut node = Node::start_cached(&folder, store, cache, &config, &plugins, None)
+        .expect("the node starts");
+    let page = ListTree {
+        limit: Some(40),
+        ..list("catalogue", Some("many"))
+    };
+    let _ = node.list_tree(&Caller::local(), &page);
+    node.advance(Duration::from_secs(1));
+    assert_eq!(listed(&mut node, &page).items[0].path, "many/1");
+    // The first entry is gone from the tree; the cache still has it.
+    node.advance(Duration::from_secs(6 * 60));
+    plugins.changed.set(Some(|| {
+        let track = |n: u64| {
+            let id = format!("many/{n}");
+            Entry::track(&id, &id, stream(&format!("https://service.example/{id}")))
+        };
+        jukelet_plugin_simulators::SimulatedSource::new(vec![Entry::folder(
+            "many",
+            "Many",
+            (2..=150).map(track).collect(),
+        )])
+    }));
+    let first = node.list_tree(&Caller::local(), &page).unwrap();
+    assert_eq!((first.state, first.items.len()), (TreeState::Pending, 0));
+    node.advance(Duration::from_secs(1));
+    let first = listed(&mut node, &page);
+    assert_eq!(
+        (first.items[0].path.as_str(), first.kept),
+        ("many/2", false)
+    );
+    assert_eq!(
+        listed(
+            &mut node,
+            &ListTree {
+                cursor: Some("40".into()),
+                ..page
+            }
+        )
+        .items[0]
+            .path,
+        "many/42"
+    );
+}

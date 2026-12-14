@@ -3,7 +3,7 @@
 //! profile that explores.
 
 use super::api::said_of;
-use super::{LISTING_WAIT, Listing, Node, PendingNode, Progress, page};
+use super::{Below, LISTING_WAIT, Listing, Node, PendingNode, Progress, page};
 use crate::caller::Caller;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::search::FoundItem;
@@ -271,8 +271,8 @@ impl Node {
             shown = self.shown(&station, &profile, &node, &routes, &browse.pending);
         }
         browse.waiting = None;
-        let parts = browse.pending.shown_parts();
-        if !from.is_empty() && parts.iter().all(Option::is_none) && shown.1 == 0 {
+        let parts = shown_parts(&browse.pending);
+        if !from.is_empty() && parts.iter().all(|(part, _)| part.is_none()) && shown.1 == 0 {
             // Nothing listed, and nothing of its own to show: the listing is not kept, and the next query asks again.
             let unsigned = browse
                 .pending
@@ -316,10 +316,7 @@ impl Node {
                 ),
             });
         }
-        let from_cache =
-            (browse.pending.progress.iter().zip(&browse.pending.kept)).any(|(progress, kept)| {
-                kept.is_some() && !progress.unsigned && (!progress.answered || !progress.whole())
-            });
+        let from_cache = parts.iter().any(|(_, kept)| *kept);
         let complete = !browse.pending.progress.iter().any(Progress::more);
         // A listing a tree failed or was given up in is not kept, so that the next query asks the tree again; one still
         // waiting for a tree is kept above, so that its wait is counted.
@@ -495,7 +492,7 @@ impl Node {
         let (mut released, mut about) = (BTreeMap::new(), BTreeMap::new());
         let mut taken = BTreeSet::new();
         // Each entry once, at the first node that listed it, as the core shows it.
-        for (asked, part) in pending.from.iter().zip(pending.shown_parts()) {
+        for (asked, (part, _)) in pending.from.iter().zip(shown_parts(pending)) {
             let Some((below, listed)) = part else {
                 continue;
             };
@@ -534,6 +531,44 @@ impl Node {
             self.browsing.remove(0);
         }
     }
+}
+
+/// What is shown of each node `pending` lists `from`, and whether it is what the cache kept: what its tree listed,
+/// while it answers; for a tree that failed or was given up, what it listed followed by what the cache kept beyond
+/// it, or what the cache kept when it listed nothing. While a tree answers, the cache does not stand in for its pages
+/// to come: the positions that a page's cursor counts would move when they come. What the cache kept of an account
+/// that needs a sign-in is not shown.
+fn shown_parts(pending: &PendingNode) -> Vec<(Option<Below>, bool)> {
+    (pending.progress.iter().zip(&pending.kept))
+        .map(|(progress, kept)| {
+            let listed = (progress.nodes.clone(), progress.entries.clone());
+            if progress.failed.is_none() {
+                return (progress.answered.then_some(listed), false);
+            }
+            let Some((kept_nodes, kept_entries)) = kept.as_ref().filter(|_| !progress.unsigned)
+            else {
+                let empty = listed.0.is_empty() && listed.1.is_empty();
+                return ((!empty).then_some(listed), false);
+            };
+            let (mut nodes, mut entries) = listed;
+            let known: BTreeSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
+            let before = (nodes.len(), entries.len());
+            nodes.extend(
+                (kept_nodes.iter())
+                    .filter(|node| !known.contains(&node.key))
+                    .cloned(),
+            );
+            let known: BTreeSet<ItemId> = entries.iter().map(|entry| entry.item.id).collect();
+            entries.extend(
+                (kept_entries.iter())
+                    .filter(|entry| !known.contains(&entry.item.id))
+                    .cloned(),
+            );
+            let from_cache = (nodes.len(), entries.len()) != before;
+            let empty = nodes.is_empty() && entries.is_empty();
+            ((!empty).then_some((nodes, entries)), from_cache)
+        })
+        .collect()
 }
 
 /// The accounts each source was asked for, by the sources' keys as text.
