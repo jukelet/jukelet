@@ -1030,6 +1030,20 @@ pub fn behaviour_path(behaviour: &str, place: &BehaviourPlace) -> Result<Vec<Str
         item,
     } = place;
     let with = |what: &str| refused("malformed", format!("a behaviour's value {what}"));
+    // A behaviour's key is namespaced, as `core.next`; one without a dot would name a rung's own key, as
+    // `profiles`, and write where the place does not say.
+    let word = |text: &str| !text.is_empty() && !text.contains('.') && text != "profiles";
+    if !behaviour.contains('.') || behaviour.starts_with('.') || behaviour.ends_with('.') {
+        return Err(with(&format!(
+            "is of a behaviour named with its namespace, as `core.next`, not '{behaviour}'"
+        )));
+    }
+    if item_type
+        .as_deref()
+        .is_some_and(|item_type| !word(item_type))
+    {
+        return Err(with("by item type names the type alone, as `album`"));
+    }
     if tile.is_some() && screen.is_none() {
         return Err(with("on a tile names the tile's screen too"));
     }
@@ -1288,6 +1302,23 @@ mod tests {
             Ok("screens.music.placements.tune.behaviours.profiles.leo.core.next".into())
         );
         let malformed = |place| at(place).unwrap_err().reason;
+        let named =
+            |behaviour: &str| behaviour_path(behaviour, &place(None, None, Some("music"), None));
+        assert_eq!(
+            named("profiles").unwrap_err().reason.as_deref(),
+            Some("malformed")
+        );
+        assert_eq!(
+            named("next").unwrap_err().reason.as_deref(),
+            Some("malformed")
+        );
+        assert_eq!(
+            at(place(Some("leo"), Some("profiles"), None, None))
+                .unwrap_err()
+                .reason
+                .as_deref(),
+            Some("malformed")
+        );
         assert_eq!(
             malformed(place(None, None, None, Some("tune"))).as_deref(),
             Some("malformed")
