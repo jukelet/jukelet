@@ -10595,6 +10595,13 @@ impl Core {
             .map(|station| &station.key)
     }
 
+    /// Whether a call of the API's next or previous on `output` waits for the node to describe the entry it goes on
+    /// to: not a press's, nor the queue's going on by itself.
+    pub fn call_skip_awaited(&self, output: &ConfigKey) -> bool {
+        (self.awaiting_next.get(output))
+            .is_some_and(|awaited| matches!(awaited.going, GoingOn::Skip { at: None, .. }))
+    }
+
     /// Whether a station on `output` waits for the output to say what came of a pause or a going on it asked for,
     /// which refuses any other press of play and pause or call meanwhile.
     pub fn answer_owed(&self, output: &ConfigKey) -> bool {
