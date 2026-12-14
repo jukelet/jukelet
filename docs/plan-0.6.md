@@ -549,7 +549,7 @@ flowchart LR
 | C3 | The adapter in `jukeletd`: Streamable HTTP at `/mcp` on the LAN, a bearer token on every request, `Origin` checked. C1's protocol moves to a crate both use, or the bridge relays (D430). **Serves** F-MCP-6, NF-SEC-8. **Needs** the users and tokens rows of `plan-0.4.md` | no | not started |
 | C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller, ending D431's interim state. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** row B5 of `plan-0.4.md` on `main` (every command and query checked against a role) and a token a program can carry | no | not started |
 | C5 | Confirmation outside the conversation: a privileged tool answers "confirmation pending", and a person confirms in the WebUI. Destructive tools are marked in their descriptions and with `destructiveHint`. **Serves** F-MCP-7, F-MCP-5, S-24. **Needs** C4 | no | not started |
-| C6 | Proposals with a preview: the assistant proposes a change of the configuration as a change set, which a person sees and applies, with undo and an entry in the audit log. **Serves** F-MCP-3, F-MCP-5, S-05. **Needs** C5 and change sets in the API | no | not started |
+| C6 | Commands that change the device one thing at a time, in place of a change of the configuration that an assistant writes (D550): add a key to a screen, take it away or move it; bind an action to a key's gesture; change a behaviour; and the like, each named in the household's terms and checked as `config.change` is. Each is one step of the configuration's history, so `config.undo` takes it back, and each is offered to the assistant as its own tool; `config.change` stays refused to it (D432). The WebUI's panel uses the same commands. **Serves** F-MCP-3, F-MCP-5, S-05. **Needs** C5 for the commands that wait for a confirmation; the list of commands is to be put to the owner | no | not started |
 | C7 | The resources of F-MCP-4 that no query gives yet (the configuration, its schema, profiles, statistics), and subscriptions to what plays, from the event stream. **Serves** F-MCP-4. **Needs** C3 | no | not started |
 | C8 | F-MCP-1's parity test: every operation is a tool under the scope that allows it, and every action of the panel is an operation. **Serves** F-MCP-1. **Needs** C4, C5 | no | not started |
 | C9 | S-05 and S-24 by hand, with a real assistant on the LAN and the published tool descriptions; recorded here | a real assistant | not started |
@@ -584,7 +584,8 @@ flowchart LR
   - `config.overrides` answers with values of the configuration as they are written, which can hold an address with
     a password;
   - a mode changes which rules bind, and `counters.reset` lifts a limit;
-  - `config.change` waits for C6, and sign-ins are a person's;
+  - `config.change` is not for an assistant: C6 gives it commands of one change each (D550), and sign-ins are a
+    person's;
   - setting the node up and managing users are privileged (ADR 0023), and the list of users is identity data
     (F-CFG-10), so `setup.*` and `user.*` are refused, their queries too;
   - `audit.log` is for an administrator to read, as its documentation says;
@@ -616,6 +617,70 @@ flowchart LR
 - **D437**, **Resources:** a query that needs no field is a resource, `jukelet://queries/<name>`. One that takes
   fields is a template, `jukelet://queries/<name>{?fields}`. Reading one asks the query. Reason: F-MCP-4 names the
   state an assistant reads before it acts, and the resources are made as the tools are.
+- **D550**, **How an assistant changes the configuration:** with commands that each do one thing the household would
+  name, such as adding a key to a screen, binding an action to a key, or changing a behaviour, and not by writing the
+  configuration's documents (YAML, or `config.change`'s paths and values) and proposing them as a change set. Decided by
+  the owner on 2026-12-14. Reasons:
+  - a model that writes documents must know the whole schema and the layers, and a mistake shows only when the whole
+    is validated; a command takes only what it needs, and its refusal names what is wrong;
+  - a command is checked, confirmed and taken back on its own, and its tool says what it does;
+  - the panel needs the same commands (F-MCP-1: every action of the panel is an operation).
+
+  Open: the list of commands; whether a command can be asked for a preview without applying it (F-MCP-3 asks for
+  one); which of them wait for a confirmation (C5). Proposed below.
+
+**C6's commands, proposed (2026-12-14), to be put to the owner.** Each command names its entity by key, as the
+configuration does, and makes its change in the household's documents as `config.change` would, as one step of the
+history. A screen's tile is a placement of the configuration; an action is `{ do, with }` or a list of such steps, as
+a gesture, a rule or a scene takes it, and only the actions the core knows.
+
+What every command shares:
+- `dry-run: true` answers what would change, the history's diff and the tiles of each surface that shows the screen
+  as images, and changes nothing. This is F-MCP-3's preview and S-05's. Without it the change is made.
+- `session` and `description`, as `config.change` takes them, so that `config.undo` takes back the assistant's steps.
+- A command answers the key it made (`tile.add` answers the tile's key) and the history step.
+- What the change would make invalid is refused with the path and the reason, and nothing is changed.
+
+| Group | Commands | What they do |
+|---|---|---|
+| Screens | `screen.create`, `screen.update`, `screen.remove` | a screen's name, icon, template, layout (`automatic` or `fixed`, `sort`, `new-placement`) |
+| Tiles | `tile.add`, `tile.update`, `tile.move`, `tile.remove` | a tile with an item, a collection, a series, its entries, a jump to a screen, a node of a tree or a bare action; its label and icon; a position by F-SCR-4 (end, alphabetical, first free, after or before a tile, a cell of a fixed variant) |
+| Tiles | `tile.bind`, `tile.unbind` | an action or steps on a gesture (`press`, `long-press`, `double-press`, `turn`, `turn-press`); unbinding gives back the tile's default |
+| Tiles | `tile.hide-for`, `tile.show-for` | a tile a profile does not see (`hidden-placements`) |
+| Templates | `template.set-slot`, `template.remove-slot` | a fixed key of a layout template, its anchor and action |
+| Profiles | `profile.create`, `profile.update`, `profile.remove` | name, icon, language, voice, the volume's ceiling, explicit content, history, statistics, progress, return after inactivity |
+| Profiles | `profile.attach-screen`, `profile.detach-screen`, `profile.set-home` | a profile's screens in home-screen order |
+| Behaviours | `behaviour.set`, `behaviour.clear` | a behaviour's value at one rung of ADR 0010: the household, an item type, a profile, a screen, a tile, an item, each optionally for one profile; `behaviour.explain` says where a value comes from |
+| Items | `item.update` | an item's label, icon, hidden (rung 8) |
+| Collections | `collection.create`, `collection.add`, `collection.remove-item`, `collection.move-item`, `collection.remove` | a static collection |
+| Series | `series.create`, `series.correct`, `series.remove` | a series from a source's artist or show, its order and mode; corrections (hide, rename, move an entry) |
+| Rules | `rule.add`, `rule.update`, `rule.remove` | a rule made from a template (`daily-count-limit`, `daily-time-limit`, `quiet-hours`, `volume-ceiling-by-time`, `schedule`, `return-to-default-profile`, `sleep-timer`), its scope and the template's values |
+| Modes | `mode.create`, `mode.update`, `mode.remove` | a mode's name, screens and behaviours; its rules with `rule.add` and a `mode` |
+| Scenes | `scene.create`, `scene.update`, `scene.remove` | a scene's steps |
+
+That is 39 commands. What they leave to the panel and to a person, refused to an assistant with a reason:
+- sources, outputs, stations and their surfaces, integrations, plugins, packs, HTTP requests and the voices of
+  `speech`: an administrator's, and some hold addresses and secrets;
+- a profile's PIN and anything that refers to a secret;
+- cards, whose identifier is read from a card held to the reader;
+- a rule written by hand, not from a template, and a rule template.
+
+What a command would need to read before it acts, beyond today's queries: a screen with its tiles and their keys, a
+profile's settings, the rules and their templates' values. These are C7's resources of the configuration, by entity
+rather than as documents.
+
+Proposed for C5, a confirmation in the WebUI before the change is made: every `*.remove`; `profile.update` of the
+volume's ceiling, explicit content, history or return; `rule.add`, `rule.update`, `rule.remove` and `mode.*`, as
+they change what a child may hear; `tile.bind` of `profile.switch`, `mode.start`, `mode.stop` or `http.request`. The
+rest is made at once and can be undone.
+
+Proposed order: first the screens and tiles and `behaviour.*` with `dry-run`, which S-05 needs; then profiles,
+collections, items and rules; then series, modes, scenes and templates. S-05 says "a change-set identifier"; with
+D550 it is `dry-run` and then the same command, and S-05's wording is the owner's to change.
+
+Decided by the owner on 2026-12-14: the commands are named `tile.*`, and "tile" is to be the one word for it
+everywhere (the configuration, the API, the documents), a row of its own; one tool per command. Open: whether
+`dry-run`'s images are needed before a surface can be shown in the WebUI.
 
 **Not built in this stage's first row:** subscriptions, prompts, completions and logging; cancelling a call, since
 each call is answered before the next is read; `outputSchema`.
