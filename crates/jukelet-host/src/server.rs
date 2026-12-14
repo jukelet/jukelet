@@ -146,8 +146,12 @@ enum Ask {
 /// An operation of the API, with the place for its answer.
 enum Call {
     Press(Press, oneshot::Sender<Result<(), Error>>),
-    /// What a press would reach now, kept with a press that waits for a person.
-    PressTarget(Press, oneshot::Sender<Result<Option<String>, Error>>),
+    /// What a command, by its name and with its arguments, would do now, kept with a call that waits for a person.
+    Target(
+        String,
+        serde_json::Value,
+        oneshot::Sender<Result<Option<String>, Error>>,
+    ),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     SetVolume(SetVolume, oneshot::Sender<Result<VolumeSet, Error>>),
     Play(Play, oneshot::Sender<Result<(), Error>>),
@@ -723,7 +727,9 @@ fn run(
 fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
     match call {
         Call::Press(press, answer) => drop(answer.send(node.press(caller, &press))),
-        Call::PressTarget(press, answer) => drop(answer.send(Ok(node.press_target(&press)))),
+        Call::Target(operation, arguments, answer) => {
+            drop(answer.send(Ok(node.target(caller, &operation, &arguments))))
+        }
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
         Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
         Call::Play(play, answer) => drop(answer.send(node.play_item(caller, &play))),

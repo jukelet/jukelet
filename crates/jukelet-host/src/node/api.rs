@@ -16,6 +16,7 @@ use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
 use crate::history::trim as history_trim;
+use jukelet_api::Operation;
 use jukelet_api::account::{
     BeginSignIn, BringBack, CompleteSignIn, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun,
     SignInCompleted, SignInFinished, SignInState, SignOut,
@@ -127,21 +128,105 @@ fn acting(caller: &Caller) -> jukelet_core::User {
     }
 }
 
+/// The core's gesture of a press the API was asked for.
+fn gesture(gesture: Gesture) -> jukelet_core::Gesture {
+    match gesture {
+        Gesture::Press => jukelet_core::Gesture::Press,
+        Gesture::LongPress => jukelet_core::Gesture::LongPress,
+        Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
+    }
+}
+
 impl Node {
-    /// What `press` would reach now, as the core gives it ([`jukelet_core::Core::press_target`]): kept with a press
-    /// that waits for a person, which is made later only while it reaches the same. None for a surface or a key the
-    /// node does not have.
-    pub fn press_target(&self, press: &Press) -> Option<String> {
-        let (surface, keys) = self.surface(&press.surface).ok()?;
-        if press.key >= u32::from(keys.rows) * u32::from(keys.columns) {
-            return None;
+    /// What the command `operation` with `arguments` would do now, as `caller` calls it, where it hangs on what can
+    /// change while the call waits for a person: kept with a call that waits, which is made later only while it would
+    /// do the same ([`Node::unchanged`]), so that the person confirmed what it does. None for a command whose effect its
+    /// arguments say whole, and where the arguments name nothing the node has.
+    ///
+    /// A press: what its key reaches ([`jukelet_core::Core::press_target`]). A scene: its steps, what they and the
+    /// scenes they run reach, and the household's requests among it as they are written. A start of a mode: the mode and
+    /// the rules, which say what a mode does; an end of one: the mode active on the station, and the rules. An undo: the
+    /// step it takes back.
+    pub fn target(
+        &mut self,
+        caller: &Caller,
+        operation: &str,
+        arguments: &serde_json::Value,
+    ) -> Option<String> {
+        fn read<T: serde::de::DeserializeOwned>(arguments: &serde_json::Value) -> Option<T> {
+            serde_json::from_value(arguments.clone()).ok()
         }
-        let gesture = match press.gesture {
-            Gesture::Press => jukelet_core::Gesture::Press,
-            Gesture::LongPress => jukelet_core::Gesture::LongPress,
-            Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
-        };
-        self.core.press_target(surface, press.key as usize, gesture)
+        match operation {
+            Press::NAME => {
+                let press: Press = read(arguments)?;
+                let (surface, keys) = self.surface(&press.surface).ok()?;
+                if press.key >= u32::from(keys.rows) * u32::from(keys.columns) {
+                    return None;
+                }
+                self.core
+                    .press_target(surface, press.key as usize, gesture(press.gesture))
+            }
+            RunScene::NAME => {
+                let run: RunScene = read(arguments)?;
+                let steps = self.core.scene(&run.scene)?;
+                let reach = Reach::of(steps);
+                let requests: Vec<_> = (reach.requests.iter())
+                    .map(|key| (key, self.config.requests.get(key)))
+                    .collect();
+                Some(format!("{steps:?} {reach:?} {requests:?}"))
+            }
+            StartMode::NAME => {
+                let start: StartMode = read(arguments)?;
+                let mode = (self.config.modes.iter()).find(|mode| mode.key == start.mode)?;
+                Some(format!("{mode:?} {:?}", self.config.rules))
+            }
+            StopMode::NAME => {
+                let stop: StopMode = read(arguments)?;
+                let active = self
+                    .core
+                    .mode(&stop.station)
+                    .map(|(mode, _)| mode.key.clone());
+                Some(format!("{active:?} {:?}", self.config.rules))
+            }
+            Undo::NAME => {
+                let undo: Undo = read(arguments)?;
+                let who = audit::who(caller);
+                let step = self.with_configuration(|configuration, _| {
+                    configuration.last_step(&who, undo.session.as_deref())
+                });
+                step.ok().map(|(step, paths)| format!("{step} {paths:?}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a call of `operation` with `arguments` that a person confirmed would do what it would have done when it
+    /// was kept for the person ([`Node::target`]): a call that was not confirmed passes; one that would do something
+    /// else by now, after a change of the configuration, of a page or of the active mode, is refused (`changed`), for
+    /// the person confirmed what it did then. Its other checks are skipped for a confirmed call, which they would only
+    /// have wait for the person again.
+    fn unchanged(
+        &mut self,
+        caller: &Caller,
+        operation: &str,
+        arguments: impl serde::Serialize,
+    ) -> Result<(), Error> {
+        if !caller.confirmed() {
+            return Ok(());
+        }
+        let arguments = serde_json::to_value(arguments).unwrap_or_default();
+        let now = self.target(caller, operation, &arguments);
+        match now.as_deref() == caller.confirmed_target() {
+            true => Ok(()),
+            false => Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "'{operation}' would no longer do what it did when it was kept for a person, as the configuration, \
+                     the page a surface shows or the active mode changed since, so it was not made"
+                ),
+                reason: Some("changed".into()),
+            }),
+        }
     }
 
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
@@ -169,29 +254,11 @@ impl Node {
                 return Err(crate::permissions::token_cannot_press(&station));
             }
         }
-        let gesture = match press.gesture {
-            Gesture::Press => jukelet_core::Gesture::Press,
-            Gesture::LongPress => jukelet_core::Gesture::LongPress,
-            Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
-        };
+        let gesture = gesture(press.gesture);
         // A token's press that a person confirmed skips the checks below, which would only have it wait for the
-        // person again: it is made only while the key reaches what it reached when it was kept for the person, so that
-        // the person confirmed what it does. A key that shows something else by now, after a turn of the page or a
-        // change of the configuration, is not pressed.
-        if caller.confirmed() {
-            let now = self.core.press_target(surface, press.key as usize, gesture);
-            if now.is_none() || now.as_deref() != caller.confirmed_press() {
-                return Err(Error {
-                    kind: ErrorKind::Conflict,
-                    message: format!(
-                        "the key {} of the surface '{}' no longer shows what it showed when the press was kept for a \
-                         person, so it was not pressed",
-                        press.key, press.surface
-                    ),
-                    reason: Some("press-changed".into()),
-                });
-            }
-        }
+        // person again: it is made only while the key reaches what it reached when it was kept for the person. A key
+        // that shows something else by now, after a turn of the page or a change of the configuration, is not pressed.
+        self.unchanged(caller, Press::NAME, press)?;
         // Nor does a token's press start or stop a mode, or make active a profile it may not act as, by its key or by
         // the rules a press on it sets off: refused before any of it runs.
         let reach = self
@@ -350,6 +417,9 @@ impl Node {
     pub fn run_scene(&mut self, caller: &Caller, run: &RunScene) -> Result<(), Error> {
         crate::permissions::check::<RunScene>(caller, None)?;
         self.station(&run.station)?;
+        // A scene a person confirmed runs only while it does what it did when it was kept for the person: its checks
+        // of modes and requests are skipped for it.
+        self.unchanged(caller, RunScene::NAME, run)?;
         let Some(steps) = self.core.scene(&run.scene) else {
             return Err(Error {
                 kind: ErrorKind::Validation,
@@ -1176,6 +1246,7 @@ impl Node {
     /// step it took back.
     pub fn config_undo(&mut self, caller: &Caller, undo: &Undo) -> Result<String, Error> {
         crate::permissions::check::<Undo>(caller, None)?;
+        self.unchanged(caller, Undo::NAME, undo)?;
         let who = audit::who(caller);
         let (step, paths) = self.with_configuration(|configuration, _| {
             configuration.last_step(&who, undo.session.as_deref())
@@ -1492,6 +1563,7 @@ impl Node {
     pub fn start_mode(&mut self, caller: &Caller, start: &StartMode) -> Result<(), Error> {
         crate::permissions::check::<StartMode>(caller, None)?;
         self.station(&start.station)?;
+        self.unchanged(caller, StartMode::NAME, start)?;
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -1522,6 +1594,7 @@ impl Node {
     pub fn stop_mode(&mut self, caller: &Caller, stop: &StopMode) -> Result<(), Error> {
         crate::permissions::check::<StopMode>(caller, None)?;
         self.station(&stop.station)?;
+        self.unchanged(caller, StopMode::NAME, stop)?;
         self.step(Input::StopMode {
             station: stop.station.clone(),
         });
