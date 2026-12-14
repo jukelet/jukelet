@@ -514,3 +514,35 @@ fn a_token_cannot_have_a_person_grant_it_more_than_it_has() {
     let tokens = query(at, &ada, "token.list").json()["tokens"].clone();
     assert_eq!(tokens.as_array().unwrap().len(), 2, "{tokens}");
 }
+
+/// A token made under the name of a revoked one is another token: it is not shown what the revoked one asked for, nor
+/// given the secret of a token made for it, and its calls are counted apart.
+#[test]
+fn a_new_token_of_a_revoked_one_s_name_is_not_given_what_it_asked_for() {
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let scopes = json!(["read", "control", "administration"]);
+    let first = bearer(&token(at, &ada, "assistant", scopes.clone()));
+    let id = waiting(&command(
+        at,
+        &first,
+        "token.make",
+        json!({ "name": "more", "scopes": ["read"] }),
+    ));
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert!(confirmation(at, &first, &id).unwrap()["result"]["secret"].is_string());
+
+    let revoked = command(at, &ada, "token.revoke", json!({ "name": "assistant" }));
+    assert_eq!(revoked.status, 200);
+    let again = bearer(&token(at, &ada, "assistant", scopes));
+    assert_eq!(confirmation(at, &again, &id), None);
+    let listed = query(at, &again, "confirmation.list").json();
+    assert_eq!(listed["confirmations"], json!([]), "{listed}");
+}
