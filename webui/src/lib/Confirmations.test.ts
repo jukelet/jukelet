@@ -83,6 +83,48 @@ describe("what waits for a person to confirm it", () => {
     expect(sent(fetch, "confirmation.approve")).toEqual([]);
   });
 
+  it("says what a new token may do, as which profiles and for how long, and what period a deletion takes", async () => {
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("3333333333333333", "token.make", {
+                name: "helper",
+                scopes: ["read", "administration"],
+                profiles: ["mia"],
+                days: 7,
+              }),
+              confirmation("4444444444444444", "token.make", { name: "plain", scopes: ["control"] }),
+              confirmation("5555555555555555", "history.delete", {
+                profile: "mia",
+                from: "2026-12-01",
+                to: "2026-12-07",
+              }),
+              confirmation("6666666666666666", "history.delete", { profile: "leo" }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    expect(
+      within(waiting).getByText(
+        "Make a new token “helper” for ada, which may see what was played, change screens, cards and the " +
+          "jukebox's setup, only as mia, for 7 days",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(waiting).getByText(
+        "Make a new token “plain” for ada, which may control playback, as every profile ada may, for 90 days",
+      ),
+    ).toBeTruthy();
+    expect(within(waiting).getByText("Delete what mia listened to from 2026-12-01 to 2026-12-07")).toBeTruthy();
+    expect(within(waiting).getByText("Delete what leo listened to, all of it")).toBeTruthy();
+  });
+
   it("says when nothing waits, and what became of those that ended", async () => {
     node({
       "confirmation.list": [

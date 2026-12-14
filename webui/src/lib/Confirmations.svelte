@@ -40,6 +40,16 @@
   const text = (value: unknown): string | undefined =>
     typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 
+  const list = (value: unknown): string[] =>
+    Array.isArray(value) ? value.map(text).filter((each): each is string => each !== undefined) : [];
+
+  /** What a token's scope lets it do, in the household's words. */
+  const SCOPES: Record<string, string> = {
+    read: "see what was played",
+    control: "control playback",
+    administration: "change screens, cards and the jukebox's setup",
+  };
+
   /** What a call would do, in the household's words. */
   function described(confirmation: api.Confirmation): string {
     const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
@@ -59,10 +69,22 @@
         return `Press key ${field("key")} of ${field("surface")}, which starts or ends a mode`;
       case "scene.run":
         return `Run the scene “${field("scene")}” on ${field("station")}`;
-      case "history.delete":
-        return `Delete what ${field("profile")} listened to`;
-      case "token.make":
-        return `Make a new token “${field("name")}” for ${confirmation.user}`;
+      case "history.delete": {
+        const from = text(given.from);
+        const to = text(given.to);
+        const period =
+          from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : ", all of it";
+        return `Delete what ${field("profile")} listened to${period}`;
+      }
+      case "token.make": {
+        const scopes = list(given.scopes).map((scope) => SCOPES[scope] ?? scope);
+        const profiles = list(given.profiles);
+        const may = scopes.length > 0 ? scopes.join(", ") : "?";
+        const as = profiles.length > 0 ? `only as ${profiles.join(", ")}` : `as every profile ${confirmation.user} may`;
+        const days = text(given.days) ?? "90";
+        const lasting = `for ${days} days`;
+        return `Make a new token “${field("name")}” for ${confirmation.user}, which may ${may}, ${as}, ${lasting}`;
+      }
       case "token.revoke":
         return `Revoke the token “${field("name")}”`;
       case "user.remove":
