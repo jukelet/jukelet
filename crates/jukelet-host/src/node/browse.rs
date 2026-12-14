@@ -300,7 +300,11 @@ impl Node {
                 kept.is_some() && !progress.unsigned && (!progress.answered || !progress.whole())
             });
         let complete = !browse.pending.progress.iter().any(Progress::more);
-        self.keep_browsing(browse);
+        // A listing a tree failed or was given up in is not kept, so that the next query asks the tree again; one still
+        // waiting for a tree is kept above, so that its wait is counted.
+        if !(browse.pending.progress.iter()).any(|progress| progress.failed.is_some()) {
+            self.keep_browsing(browse);
+        }
         let ((nodes, entries), total) = shown;
 
         // Each child node shown is reached through this node, by each way this node is reached.

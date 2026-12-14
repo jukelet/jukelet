@@ -518,3 +518,26 @@ fn a_later_page_that_waits_is_pending_however_old_the_listing() {
         ("many/201", Some("240"))
     );
 }
+
+/// A listing whose tree failed is not kept: the next query of the node asks the tree again, and what it did not list
+/// before is listed.
+#[test]
+fn a_tree_that_failed_is_asked_again() {
+    let (mut node, plugins) = start(HOUSEHOLD);
+    plugins.changed.set(Some(|| catalogue_with_many(250)));
+    let page = |cursor: &str| ListTree {
+        cursor: Some(cursor.into()),
+        limit: Some(40),
+        ..list("catalogue", Some("many"))
+    };
+    assert_eq!(listed(&mut node, &page("0")).items[0].path, "many/1");
+    plugins.entries_away.set(true);
+    let failed = listed(&mut node, &page("120"));
+    assert_eq!((failed.items.len(), failed.next), (0, None));
+    plugins.entries_away.set(false);
+    let again = listed(&mut node, &page("120"));
+    assert_eq!(
+        (again.items[0].path.as_str(), again.next.as_deref()),
+        ("many/121", Some("160"))
+    );
+}
