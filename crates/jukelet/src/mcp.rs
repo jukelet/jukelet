@@ -3,10 +3,17 @@
 //!
 //! The assistant starts the program and writes one JSON-RPC message a line to its standard input; the program
 //! answers each request with one line on its standard output, and writes nothing else there. It asks the node over
-//! HTTP at an address of this machine, as every command of this program does, so the node takes it for its local
-//! caller, who may do everything until users can sign in (ADR 0023, `Caller::local` of `jukelet-host`). What the
-//! assistant may ask is therefore decided here, in [`catalogue`], and what it is not told of private profiles, in
-//! [`private`].
+//! HTTP, as every command of this program does, in one of two ways:
+//!
+//! - **With a token** ([`token`]), as ADR 0023 says the stdio bridge does: the node takes it for the token's user
+//!   within the token's scopes, and refuses what they do not give. The tools offered are those of [`catalogue`] that
+//!   the node says the token may call (`session.status`), asked anew for each request, as the token, its user's role
+//!   and the node's configuration may change between two; a tool the token may not call is neither listed nor asked.
+//! - **Without one**, at an address of this machine: the node takes it for its local caller, who may do everything
+//!   (`Caller::local` of `jukelet-host`), and the tools offered are all of [`catalogue`].
+//!
+//! Either way [`catalogue`] holds what an assistant may be offered at all, and [`private`] what it is not told of
+//! private profiles.
 //!
 //! Two eras of the protocol are spoken, as its revision 2026-07-28 allows a server to:
 //!
@@ -20,9 +27,10 @@
 
 mod catalogue;
 mod private;
+mod token;
 
 use crate::Said;
-use crate::status::{Problem, command_or_reason, query_or_reason};
+use crate::status::{Problem, command_as, query_as};
 use catalogue::Tool;
 use jukelet_api::Kind;
 use serde_json::{Map, Value, json};
@@ -49,7 +57,8 @@ const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 
-/// How long a list of tools or resources may be kept by a client: they change only with this program.
+/// How long a list of tools or resources may be kept by a client where it changes only with this program, without a
+/// token. With one it is not kept: it changes with what the node lets the token call.
 const LISTS_KEPT_MS: u64 = 3_600_000;
 
 /// A source that asks its service answers `pending` first, and the API asks a client to send the same query again
@@ -101,14 +110,22 @@ pub enum Asked {
 /// Asks the node; [`node`] asks a node at an address of this machine.
 pub type Ask = Box<dyn FnMut(&Asked) -> Result<Value, Problem>>;
 
-/// What asks the node at `address`, over HTTP as every command of this program does.
-pub fn node(address: &str) -> Ask {
+/// What asks the node at `address`, over HTTP as every command of this program does, with the token's secret where
+/// one is given.
+pub fn node(address: &str, secret: Option<token::Secret>) -> Ask {
     let address = address.to_owned();
-    Box::new(move |asked| match asked {
-        Asked::Query(name, argument) => query_or_reason(&address, name, argument),
-        Asked::Command(name, body) => command_or_reason(&address, name, body),
+    Box::new(move |asked| {
+        let bearer = secret.as_ref().map(token::Secret::bearer);
+        match asked {
+            Asked::Query(name, argument) => query_as(&address, bearer, name, argument),
+            Asked::Command(name, body) => command_as(&address, bearer, name, body),
+        }
     })
 }
+
+/// Why a tool is not offered with a token that the node does not let call its operation.
+const NOT_BY_TOKEN: &str = "the token this program calls the node with may not call it: its scopes, or its user's \
+                            role, leave it out";
 
 /// The revision a request is served by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,19 +134,55 @@ enum Era {
     Legacy(&'static str),
 }
 
-/// The server of one process: what it offers, the revision `initialize` agreed to, if one did, and the node.
+/// The server of one process: what it may offer, the revision `initialize` agreed to, if one did, the node, and
+/// whether it calls the node with a token.
 pub struct Server {
     tools: Vec<Tool>,
     legacy: Option<&'static str>,
     ask: Ask,
+    scoped: bool,
 }
 
 impl Server {
+    /// A server that asks the node as its local caller, and offers every tool of [`catalogue`].
     pub fn new(ask: Ask) -> Self {
         Self {
             tools: catalogue::tools(),
             legacy: None,
             ask,
+            scoped: false,
+        }
+    }
+
+    /// A server whose `ask` carries a token, and which offers the tools of [`catalogue`] that the token may call.
+    pub fn with_token(ask: Ask) -> Self {
+        Self {
+            scoped: true,
+            ..Self::new(ask)
+        }
+    }
+
+    /// The tools offered now: with a token, those whose operations the node says it may call, asked of the node
+    /// each time; without one, all of [`catalogue`]'s.
+    fn offered(&mut self) -> Result<Vec<Tool>, Problem> {
+        if !self.scoped {
+            return Ok(self.tools.clone());
+        }
+        let status = (self.ask)(&Asked::Query("session.status".into(), String::new()))?;
+        let operations: Vec<&str> = (status["operations"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        Ok((self.tools.iter())
+            .filter(|tool| operations.contains(&tool.operation))
+            .cloned()
+            .collect())
+    }
+
+    /// How long a client may keep a list of tools or resources, and with whom it may share it.
+    fn lists_kept(&self, result: &mut Map<String, Value>) {
+        match self.scoped {
+            false => cacheable(result, "public", LISTS_KEPT_MS),
+            true => cacheable(result, "private", 0),
         }
     }
 
@@ -275,34 +328,24 @@ impl Server {
                 cacheable(&mut result, "public", LISTS_KEPT_MS);
                 answered(id, era, result)
             }
-            "tools/list" => {
+            "tools/list" | "resources/list" | "resources/templates/list" => {
+                let tools = match self.offered() {
+                    Ok(tools) => tools,
+                    Err(problem) => return unlisted(id, &problem),
+                };
                 let mut result = Map::new();
-                let tools: Vec<Value> = self.tools.iter().map(Tool::listed).collect();
-                result.insert("tools".into(), Value::Array(tools));
+                let (key, list) = match method {
+                    "tools/list" => ("tools", tools.iter().map(Tool::listed).collect()),
+                    "resources/list" => ("resources", catalogue::resources(&tools)),
+                    _ => ("resourceTemplates", catalogue::resource_templates(&tools)),
+                };
+                result.insert(key.into(), Value::Array(list));
                 if era == Era::Modern {
-                    cacheable(&mut result, "public", LISTS_KEPT_MS);
+                    self.lists_kept(&mut result);
                 }
                 answered(id, era, result)
             }
             "tools/call" => self.call(id, era, params),
-            "resources/list" => {
-                let mut result = Map::new();
-                let resources = catalogue::resources(&self.tools);
-                result.insert("resources".into(), Value::Array(resources));
-                if era == Era::Modern {
-                    cacheable(&mut result, "public", LISTS_KEPT_MS);
-                }
-                answered(id, era, result)
-            }
-            "resources/templates/list" => {
-                let mut result = Map::new();
-                let templates = catalogue::resource_templates(&self.tools);
-                result.insert("resourceTemplates".into(), Value::Array(templates));
-                if era == Era::Modern {
-                    cacheable(&mut result, "public", LISTS_KEPT_MS);
-                }
-                answered(id, era, result)
-            }
             "resources/read" => self.read(id, era, params),
             _ => failure(
                 id,
@@ -372,6 +415,16 @@ impl Server {
             };
             return failure(id, INVALID_PARAMS, &message, None);
         };
+        let tool = tool.clone();
+        // With a token, a tool it may not call is refused as one that is not offered, and its operation not asked.
+        match self.offered() {
+            Ok(offered) if offered.contains(&tool) => {}
+            Ok(_) => {
+                let message = format!("Tool not offered: {name}: {NOT_BY_TOKEN}");
+                return failure(id, INVALID_PARAMS, &message, None);
+            }
+            Err(problem) => return answered(id, era, refused(&problem)),
+        }
         let operation = tool.operation;
         let asked = match tool.kind {
             Kind::Command => Asked::Command(operation.into(), Value::Object(arguments.clone())),
@@ -449,8 +502,12 @@ impl Server {
             return not_found();
         };
         let (name, fields) = address.split_once('?').unwrap_or((address, ""));
+        let offered = match self.offered() {
+            Ok(offered) => offered,
+            Err(problem) => return unlisted(id, &problem),
+        };
         let Some(tool) =
-            (self.tools.iter()).find(|tool| tool.kind == Kind::Query && tool.operation == name)
+            (offered.iter()).find(|tool| tool.kind == Kind::Query && tool.operation == name)
         else {
             return not_found();
         };
@@ -625,6 +682,15 @@ fn answered(id: &Value, era: Era, mut result: Map<String, Value>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+/// The error of a request for what is offered, where the node did not say what the token may call.
+fn unlisted(id: &Value, problem: &Problem) -> Value {
+    let message = format!(
+        "The node did not say what this program's token may call, so nothing is offered: {}",
+        problem_text(problem)
+    );
+    failure(id, INTERNAL_ERROR, &message, None)
+}
+
 fn failure(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {
     let mut error = json!({ "code": code, "message": message });
     if let Some(data) = data {
@@ -761,9 +827,25 @@ fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
     }
 }
 
-/// Serves the node at `node` to the client on `input` and `output` until the client closes `input`.
-pub fn serve(node_address: &str, input: &mut impl BufRead, output: &mut impl Write) -> Said {
-    let mut server = Server::new(node(node_address));
+/// Serves the node at `node` to the client on `input` and `output` until the client closes `input`: with the token
+/// in the file `token`, if one is named, and as the machine's local caller otherwise. A token's file that cannot be
+/// read, or holds no token, ends the program before it reads a request.
+pub fn serve(
+    node_address: &str,
+    token: Option<&std::path::Path>,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Said {
+    let mut server = match token.map(token::read) {
+        None => Server::new(node(node_address, None)),
+        Some(Ok(secret)) => Server::with_token(node(node_address, Some(secret))),
+        Some(Err(problem)) => {
+            return Said {
+                problems: format!("jukelet: {problem}\n"),
+                ..Said::default()
+            };
+        }
+    };
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -1336,6 +1418,134 @@ mod tests {
         assert!(asked.borrow().is_empty());
     }
 
+    /// A server that calls with a token, whose node says that the token may call `operations` and answers every
+    /// other question with nothing; and what it was asked.
+    fn serving_a_token(operations: &'static [&'static str]) -> (Server, Rc<RefCell<Vec<Asked>>>) {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let kept = asked.clone();
+        let ask: Ask = Box::new(move |question: &Asked| {
+            kept.borrow_mut().push(question.clone());
+            match question {
+                Asked::Query(query, _) if query == "session.status" => Ok(json!({
+                    "caller": "user", "user": "ada", "role": "member", "setup-needed": false,
+                    "operations": operations,
+                })),
+                _ => Ok(Value::Null),
+            }
+        });
+        (Server::with_token(ask), asked)
+    }
+
+    fn status_asked() -> Asked {
+        Asked::Query("session.status".into(), String::new())
+    }
+
+    /// F-MCP-5, ADR 0023: with a token, the tools and resources are those of the catalogue that the node says the
+    /// token may call, asked for each list, which is not kept.
+    #[test]
+    fn with_a_token_only_what_it_may_call_is_listed() {
+        let (mut server, asked) = serving_a_token(&[
+            "node.overview",
+            "station.mode",
+            "config.change",
+            "session.status",
+        ]);
+        let listed = server.answer(&modern(1, "tools/list", json!({}))).unwrap();
+        let names: Vec<&str> = (listed["result"]["tools"].as_array().unwrap().iter())
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        // A tool the catalogue does not offer stays unoffered, whatever the token may call.
+        assert_eq!(names, ["node_overview", "station_mode"]);
+        assert_eq!(
+            (&listed["result"]["cacheScope"], &listed["result"]["ttlMs"]),
+            (&json!("private"), &json!(0))
+        );
+        let resources = server
+            .answer(&modern(2, "resources/list", json!({})))
+            .unwrap();
+        assert_eq!(
+            resources["result"]["resources"],
+            json!([{
+                "uri": "jukelet://queries/node.overview",
+                "name": "node.overview",
+                "description": catalogue::tools().iter().find(|tool| tool.operation == "node.overview")
+                    .unwrap().description,
+                "mimeType": "application/json",
+            }])
+        );
+        let templates = server
+            .answer(&modern(3, "resources/templates/list", json!({})))
+            .unwrap();
+        let templates = templates["result"]["resourceTemplates"].as_array().unwrap();
+        assert_eq!(templates.len(), 1, "{templates:?}");
+        assert_eq!(
+            *asked.borrow(),
+            [status_asked(), status_asked(), status_asked()]
+        );
+    }
+
+    /// A tool of the catalogue that the token may not call is refused as one that is not offered, and only what the
+    /// token may call is asked of the node.
+    #[test]
+    fn with_a_token_a_tool_it_may_not_call_is_refused_without_asking_it() {
+        let (mut server, asked) = serving_a_token(&["node.overview", "playback.now-playing"]);
+        let press =
+            json!({ "name": "surface_press", "arguments": { "surface": "deck", "key": 0 } });
+        let refused = server.answer(&modern(1, "tools/call", press)).unwrap();
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+        assert_eq!(
+            refused["error"]["message"],
+            format!("Tool not offered: surface_press: {NOT_BY_TOKEN}")
+        );
+        let read = json!({ "uri": "jukelet://queries/station.mode?station=hall" });
+        let missing = server.answer(&modern(2, "resources/read", read)).unwrap();
+        assert_eq!(missing["error"]["message"], "Resource not found");
+        assert_eq!(*asked.borrow(), [status_asked(), status_asked()]);
+
+        let overview = server
+            .answer(&modern(3, "tools/call", json!({ "name": "node_overview" })))
+            .unwrap();
+        assert_eq!(overview["result"]["isError"], false, "{overview}");
+        assert_eq!(
+            asked.borrow().last(),
+            Some(&Asked::Query("node.overview".into(), String::new()))
+        );
+    }
+
+    /// A token the node does not take, or a node that does not answer, offers nothing, and says why in the node's
+    /// words; a tool's call is the tool's error, as for any refusal.
+    #[test]
+    fn with_a_token_the_node_refuses_nothing_is_offered() {
+        let (mut server, asked) = serving(|_| {
+            Err(refused(
+                "authentication",
+                "token-not-valid",
+                "the token is not valid",
+            ))
+        });
+        server.scoped = true;
+        let listed = server.answer(&modern(1, "tools/list", json!({}))).unwrap();
+        assert_eq!(listed["error"]["code"], INTERNAL_ERROR);
+        let said = listed["error"]["message"].as_str().unwrap();
+        assert!(
+            said.starts_with("The node did not say what this program's token may call")
+                && said.contains("token-not-valid"),
+            "{said}"
+        );
+        let call = server
+            .answer(&modern(2, "tools/call", json!({ "name": "node_overview" })))
+            .unwrap();
+        assert_eq!(call["result"]["isError"], true);
+        assert!(call.to_string().contains("token-not-valid"), "{call}");
+        let read = json!({ "uri": "jukelet://queries/node.overview" });
+        let read = server.answer(&modern(3, "resources/read", read)).unwrap();
+        assert_eq!(read["error"]["code"], INTERNAL_ERROR);
+        assert_eq!(
+            *asked.borrow(),
+            [status_asked(), status_asked(), status_asked()]
+        );
+    }
+
     #[test]
     fn what_the_node_refuses_is_the_tools_error_in_the_apis_words() {
         let (mut server, _) = serving(|_| {
@@ -1548,7 +1758,7 @@ mod tests {
         .join("\n");
         let mut output = Vec::new();
         // Nothing listens at port 1 of this machine; a ping does not ask the node.
-        let said = serve("127.0.0.1:1", &mut input.as_bytes(), &mut output);
+        let said = serve("127.0.0.1:1", None, &mut input.as_bytes(), &mut output);
         assert_eq!(said, Said::default());
         let output = String::from_utf8(output).unwrap();
         let lines: Vec<&str> = output.lines().collect();
@@ -1568,7 +1778,7 @@ mod tests {
             modern(2, "ping", json!({}))
         );
         let mut output = Vec::new();
-        let said = serve("127.0.0.1:1", &mut input.as_bytes(), &mut output);
+        let said = serve("127.0.0.1:1", None, &mut input.as_bytes(), &mut output);
         assert_eq!(said, Said::default());
         let output = String::from_utf8(output).unwrap();
         let lines: Vec<Value> = (output.lines())

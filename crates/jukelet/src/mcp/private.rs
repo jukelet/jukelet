@@ -1,10 +1,11 @@
 //! What an assistant is not told of private profiles (F-PRF-3, C-04, threat model 4.8).
 //!
-//! The program asks the node as the machine's local caller, which may see every profile, so the node names a private
-//! profile in its answers. An assistant is given only the profiles that a station offers, which no private profile
-//! is: whatever else an answer names reads `private`, or is not given. A profile that no station offers is treated as
-//! private whatever it is, the household's own profile among them, so that what cannot be told apart is withheld
-//! rather than named: no answer an assistant is offered says whether a profile is private.
+//! The program asks the node as the machine's local caller, which may see every profile, or with a token, whose user
+//! may see private profiles too, so the node can name a private profile in its answers. An assistant is given only
+//! the profiles that a station offers, which no private profile is: whatever else an answer names reads `private`, or
+//! is not given. A profile that no station offers is treated as private whatever it is, the household's own profile
+//! among them, so that what cannot be told apart is withheld rather than named: no answer an assistant is offered
+//! says whether a profile is private.
 //!
 //! An assistant is not in the room. What a private profile plays is not given to it, not even as a device shows it,
 //! and neither is what the surfaces of a station show while a private profile listens there.

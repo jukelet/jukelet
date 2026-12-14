@@ -51,7 +51,7 @@ Usage: jukelet config check <configuration> [--packs <folder>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
        jukelet accounts sign-out <source> <account> [--node <host:port>]
        jukelet accounts spotify-app [--source <source>] [--node <host:port>]
-       jukelet mcp [--node <host:port>]
+       jukelet mcp [--token-file <file>] [--node <host:port>]
        jukelet --version
 
   config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
@@ -107,7 +107,9 @@ Usage: jukelet config check <configuration> [--packs <folder>]
   mcp            Serve a running node to an AI assistant on this machine over the Model Context Protocol,
                  on standard input and output: the assistant starts this command and reads what the node
                  has and does, presses keys, stops playback and marks favourites. It may change nothing
-                 else.
+                 else. With --token-file, it calls the node with the token whose secret is in that file,
+                 the owner's alone, and offers only what the token may call; without it, it calls the
+                 node as a program of the node's own machine.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   <folder>          A pack's folder: pack.yaml at the top, and every other *.yaml and *.yml file in and below it.
@@ -183,6 +185,8 @@ enum Command {
     },
     Mcp {
         node: String,
+        /// The file of the token to call the node with; none: as the machine's local caller.
+        token: Option<PathBuf>,
     },
     Version,
     Help,
@@ -291,14 +295,17 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::Status { node })
         }
         Some("mcp") => {
-            let mut node = "127.0.0.1:7878".to_string();
+            let (mut node, mut token) = ("127.0.0.1:7878".to_string(), None);
             while let Some(argument) = arguments.next() {
                 match argument {
                     "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    "--token-file" => {
+                        token = Some(arguments.next().ok_or("--token-file needs a value")?.into());
+                    }
                     other => return Err(format!("mcp has no argument '{other}'")),
                 }
             }
-            Ok(Command::Mcp { node })
+            Ok(Command::Mcp { node, token })
         }
         Some("matrix") => {
             let mut node = "127.0.0.1:7878".to_string();
@@ -652,8 +659,9 @@ fn main() -> ExitCode {
             &mut std::io::stdout(),
         ),
         // Nothing but the protocol's messages goes to standard output; what is wrong goes to standard error below.
-        Ok(Command::Mcp { node }) => mcp::serve(
+        Ok(Command::Mcp { node, token }) => mcp::serve(
             &node,
+            token.as_deref(),
             &mut std::io::stdin().lock(),
             &mut std::io::stdout().lock(),
         ),
@@ -956,14 +964,27 @@ mod tests {
         assert_eq!(
             command("mcp"),
             Ok(Command::Mcp {
-                node: "127.0.0.1:7878".into()
+                node: "127.0.0.1:7878".into(),
+                token: None
             })
         );
         assert_eq!(
             command("mcp --node 127.0.0.1:9000"),
             Ok(Command::Mcp {
-                node: "127.0.0.1:9000".into()
+                node: "127.0.0.1:9000".into(),
+                token: None
             })
+        );
+        assert_eq!(
+            command("mcp --token-file /home/made-up/.config/jukelet/token"),
+            Ok(Command::Mcp {
+                node: "127.0.0.1:7878".into(),
+                token: Some("/home/made-up/.config/jukelet/token".into())
+            })
+        );
+        assert_eq!(
+            command("mcp --token-file"),
+            Err("--token-file needs a value".into())
         );
         assert_eq!(
             command("mcp stdio"),
