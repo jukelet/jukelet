@@ -222,3 +222,25 @@ describe("the API as the page calls it", () => {
     expect(api.tileUrl("0123abcd")).toBe("/api/v1/tiles/0123abcd");
   });
 });
+
+describe("asynchronous node reads", () => {
+  afterEach(() => vi.useRealTimers());
+  it("keeps the query and cursor until the service returns results", async () => {
+    vi.useFakeTimers();
+    const fetch = answering(200,{state:"found",items:[{title:"Jazz"}]});
+    fetch.mockResolvedValueOnce(Response.json({state:"pending",items:[]}));
+    const request = api.search("music","jazz","second");
+    await vi.advanceTimersByTimeAsync(800);
+    expect((await request).items[0]?.title).toBe("Jazz");
+    expect(fetch.mock.calls[0]).toEqual(fetch.mock.calls[1]);
+  });
+  it("waits for all device plugins",async () => {
+    vi.useFakeTimers();
+    const fetch = answering(200,{plugins:[{searching:false}]});
+    fetch.mockResolvedValueOnce(Response.json({plugins:[{searching:false},{searching:true}]}));
+    const request = api.devices();
+    await vi.advanceTimersByTimeAsync(800);
+    expect((await request).plugins).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});

@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { diagnostic, lifetime } from "./panel";
+  const signal = lifetime();
   import * as api from "./api";
   import { t } from "./i18n.svelte";
 
+  let {canUndo}:{canUndo:boolean} = $props();
   let step = $state(0);
   let profile = $state("");
   let title = $state("");
@@ -23,18 +26,27 @@
   const decks = $derived(devices?.plugins.find(p => p.plugin === "streamdeck"));
   const chosen = $derived(outputs.find(o => o.device.output === output));
 
+  async function undoStation() {
+    if (busy || !confirm(t("undo-station")+"?")) return;
+    busy = true;
+    error = "";
+    try { await api.undo(id); step = 0; }
+    catch (cause) { error = diagnostic(cause); }
+    finally { busy = false; }
+  }
+
   async function begin() {
     busy = true;
     error = "";
     try {
-      const [current,found,schema] = await Promise.all([api.current(),api.devices(),api.schema()]);
+      const [current,found,schema] = await Promise.all([api.current(),api.devices(signal),api.schema()]);
       deck = false;
       config = current;
       devices = found;
       definitions = schema && typeof schema === "object" && "$defs" in schema ? Object.keys(schema.$defs ?? {}) : [];
       output = outputs.length === 1 ? outputs[0]!.device.output ?? "" : "";
       step = 1;
-    } catch { error = "failed"; }
+    } catch (cause) { error = diagnostic(cause); }
     finally {busy = false;}
   }
 
@@ -47,7 +59,7 @@
       if (!local) {
         const url = new URL(location);
         if (!["https:","http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-          error = "public-url";
+          error = t("public-url");
           return;
         }
       }
@@ -69,21 +81,23 @@
       add("profiles",id,{name:profile,home:id});
       add("stations",id,{surfaces,output,"default-profile":id});
       if ((await api.current()).revision !== config.revision) {
-        error = "stale";
+        error = t("stale");
         step = 0;
         return;
       }
       await api.editScreen(edits,id);
       step = 4;
-    } catch {error = "failed";}
+    } catch (cause) {error = diagnostic(cause);}
     finally {busy = false;}
   }
 </script>
 
 <section class="studio">
+  {#if busy}<p role="status">{t("loading")}</p>{/if}
   {#if step === 0}
     <button disabled={busy} onclick={begin}>{t("start")}</button>
   {:else if step === 4}
+    {#if canUndo}<button disabled={busy} onclick={undoStation}>{t("undo-station")}</button>{/if}
     <a href="#jukebox">{t("jukebox")}</a>
   {:else}
     <form onsubmit={e => {e.preventDefault(); if(step < 3) step++; else void create();}}>
@@ -125,7 +139,7 @@
       <button disabled={busy || (step === 3 && !output)}>{t(step === 3 ? "create" : "next")}</button>
     </form>
   {/if}
-  {#if error}<p role="alert">{t(error)}</p>{/if}
+  {#if error}<p role="alert">{error}</p>{/if}
 </section>
 
 <style>

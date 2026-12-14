@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { diagnostic } from "./panel";
   import * as api from "./api";
   import { t } from "./i18n.svelte";
   let config = $state<Awaited<ReturnType<typeof api.current>>>();
@@ -33,14 +34,15 @@
     try {
       const current = await api.current();
       if (edit && config?.revision !== current.revision) {
-        error = "stale";
+        error = t("stale");
         choose();
       } else if (edit) {
         await api.editScreen([edit],session);
+        if ("drop" in edit) choose();
         if (!key && "set" in edit) key = edit.set.path[1]!;
       }
       config = edit ? await api.current() : current;
-    } catch {error = "failed";}
+    } catch (cause) {error = diagnostic(cause);}
     finally {busy = false;}
   }
   function create() {
@@ -61,28 +63,35 @@
     <button disabled={busy} onclick={() => load()}>{t("library")}</button>
   {:else}
     <select disabled={busy} aria-label={t("library")} bind:value={section} onchange={choose}>
-      {#each ["profiles","screens","series"] as group}<option value={group}>{t(group)}</option>{/each}
+      {#each ["profiles","screens","series","stations"] as group}<option value={group}>{t(group)}</option>{/each}
     </select>
     <select disabled={busy} aria-label={t(section)} bind:value={key}>
-      <option value="">{t("new")}</option>
+      <option value="">{section === "stations" ? t("stations") : t("new")}</option>
       {#each publicKeys(section) as id}
         <option value={id}>{fields(fields(config.configuration[section])[id]).name ?? id} · {id}</option>
       {/each}
     </select>
     {#if key && publicKeys(section).includes(key)}
       <p>{t("live")}</p>
+      {#if section !== "stations"}
       <label>{t("name")} <input disabled={busy} value={String(item.name ?? "")}
         onchange={e => e.currentTarget.value.trim() && set("name",e.currentTarget.value.trim())}/></label>
+      {/if}
       {#if section === "profiles"}
         <label>{t("home")}
           <select disabled={busy} value={String(item.home)} onchange={e => set("home",e.currentTarget.value)}>
-            {#each publicKeys("screens") as screen}<option>{screen}</option>{/each}
+            {#each publicKeys("screens") as screen}<option value={screen}>{fields(fields(config.configuration.screens)[screen]).name ?? screen}</option>{/each}
           </select>
         </label>
         <label>{t("limit")} <input type="number" min="0" max="100" required disabled={busy}
           value={Number(fields(item.volume).max ?? 100)}
           onchange={e => e.currentTarget.reportValidity() && set("volume",{max:e.currentTarget.valueAsNumber})}/></label>
       {/if}
+      <button disabled={busy} onclick={() => {
+        if (confirm(t("delete-confirm")+" "+(item.name ?? key))) void load({drop:{path:[section,key]}});
+      }}>{t("delete")}</button>
+    {:else if section === "stations"}
+      <p>{t("start")}</p>
     {:else}
       <form class="studio" onsubmit={e => {e.preventDefault(); create();}}>
         <label>{t("name")} <input required disabled={busy} bind:value={name}/></label>
@@ -90,7 +99,7 @@
           <label>{t("home")}
             <select required disabled={busy} bind:value={home}>
               <option value="">{t("screens")}</option>
-              {#each publicKeys("screens") as screen}<option>{screen}</option>{/each}
+              {#each publicKeys("screens") as screen}<option value={screen}>{fields(fields(config.configuration.screens)[screen]).name ?? screen}</option>{/each}
             </select>
           </label>
         {:else if section === "series"}
@@ -104,5 +113,5 @@
       </form>
     {/if}
   {/if}
-  {#if error}<p role="alert">{t(error)}</p>{/if}
+  {#if error}<p role="alert">{error}</p>{/if}
 </section>

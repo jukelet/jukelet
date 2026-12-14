@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { diagnostic, lifetime } from "./panel";
   import Start from "./Start.svelte";
   import Library from "./Library.svelte";
+  const signal = lifetime();
   import * as api from "./api";
   import { t } from "./i18n.svelte";
   let { operations }: { operations:string[] } = $props();
@@ -15,12 +17,12 @@
   let from = $state("");
   let to = $state("");
   let busy = $state(false);
-  let failed = $state(false);
+  let failed = $state("");
   async function run(task:()=>Promise<void>) {
     if (busy) return;
     busy = true;
-    failed = false;
-    try { await task(); } catch { failed = true; }
+    failed = "";
+    try { await task(); } catch (cause) { failed = diagnostic(cause); }
     finally { busy = false; }
   }
   async function list() { tokens = await api.tokens(); }
@@ -34,13 +36,13 @@
 <h2>{t("tools")}</h2>
 {#if operations.includes("config.get") && operations.includes("config.change")}<Library />{/if}
 {#if ["config.get","config.schema","config.change","node.devices"].every(op => operations.includes(op))}
-  <Start />
+  <Start canUndo={operations.includes("config.undo")} />
 {/if}
 {#if busy}<p role="status">{t("loading")}</p>{/if}
-{#if failed}<p role="alert">{t("failed")}</p>{/if}
+{#if failed}<p role="alert">{failed}</p>{/if}
 {#if operations.includes("node.devices")}
   <section class="studio">
-    <button disabled={busy} onclick={() => run(async () => {devices = await api.devices();})}>{t("devices")}</button>
+    <button disabled={busy} onclick={() => run(async () => {devices = await api.devices(signal);})}>{t("devices")}</button>
     {#each devices?.plugins ?? [] as plugin}
       <article><strong>{plugin.plugin}</strong>
         {#each plugin.devices as device}

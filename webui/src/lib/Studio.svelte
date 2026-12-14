@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { diagnostic, lifetime } from "./panel";
   import { onMount } from "svelte";
+  const signal = lifetime();
   import * as api from "./api";
   import { t } from "./i18n.svelte";
 
@@ -28,8 +30,8 @@
     busy = true;
     results = undefined;
     error = "";
-    try { results = await api.search(source,term.trim(),cursor); }
-    catch { error = "failed"; }
+    try { results = await api.search(source,term.trim(),cursor,signal); }
+    catch (cause) { error = diagnostic(cause); }
     finally { busy = false; }
   }
   let dragged = "";
@@ -105,8 +107,8 @@
     if (/^https?:/i.test(id)) {
       try {
         const url = new URL(id);
-        if (url.username || url.password || url.search || url.hash) {error = "public-url"; return;}
-      } catch {error = "public-url"; return;}
+        if (url.username || url.password || url.search || url.hash) {error = t("public-url"); return;}
+      } catch {error = t("public-url"); return;}
     }
     const item = spotify ? {source,uri:id} : {source,path:id};
     const key = selected || "tile-" + crypto.getRandomValues(new Uint32Array(2)).join("-");
@@ -114,7 +116,7 @@
     const edits:api.Edit[] = selected
       ? [{set:{path:[...base,key,"item"],value:item}}]
       : [{set:{path:[...base,key],value:{order,item}}}, ...position(key,empty)];
-    if (!edits.every(e => "set" in e && allowed(e.set.path))) { error = "failed"; return; }
+    if (!edits.every(e => "set" in e && allowed(e.set.path))) { error = t("failed"); return; }
     void refresh(() => api.editScreen(edits,session)).then(() => {
       if (!error) choose(key);
     });
@@ -135,7 +137,7 @@
     error = "";
     try {
       if (action) {
-        if (config && (await api.current()).revision !== config.revision) {choose(); error = "stale";}
+        if (config && (await api.current()).revision !== config.revision) {choose(); error = t("stale");}
         else await action();
       }
       if (history) log = await api.steps();
@@ -144,7 +146,7 @@
         const names = Object.keys(map(config.configuration.screens));
         if (!names.includes(screen)) screen = names.includes("home") ? "home" : names[0] ?? "";
       }
-    } catch { error = "failed"; }
+    } catch (cause) { error = diagnostic(cause); }
     finally { busy = false; }
   }
   function move(key:string, index:number) {
@@ -153,10 +155,10 @@
     if (layout.reserved.has(index) || target === key || busy || !keys.includes(key) || index < 0) return;
     if (layout.fixed.size || !target) {
       const from = layout.cells.indexOf(key);
-      if (index >= width*rows || (target && from >= width*rows)) {error = "failed"; return;}
+      if (index >= width*rows || (target && from >= width*rows)) {error = t("failed"); return;}
       const edits = position(key,index);
       if (target) edits.push(...position(target,from));
-      if (!edits.every(e => "set" in e && allowed(e.set.path))) {error = "failed"; return;}
+      if (!edits.every(e => "set" in e && allowed(e.set.path))) {error = t("failed"); return;}
       choose(key);
       void refresh(() => api.editScreen(edits,session)).then(() => right = index%8 >= 4);
       return;
@@ -167,13 +169,26 @@
     ordered.splice(index,0,key);
     const edits = ordered.map((k,i) => ({set:{path:[...base,k,"order"],value:i+1}}));
     if (!edits.every(e => allowed(e.set.path))) {
-      error = "failed";
+      error = t("failed");
       return;
     }
     choose(key);
     void refresh(() => api.editScreen(edits,session)).then(() => {
       right = layout.cells.indexOf(key) % 8 >= 4;
     });
+  }
+  function removeButton() {
+    if (!keys.includes(selected) || busy || !confirm(t("delete-confirm")+" "+caption(selected))) return;
+    const edits:api.Edit[] = [];
+    // A pin in any variant would otherwise refer to a missing placement.
+    for (const [grid, pins] of Object.entries(map(layout.layout.variants))) {
+      if (Object.hasOwn(map(pins),selected)) {
+        edits.push({drop:{path:["screens",screen,"layout","variants",grid,selected]}});
+      }
+    }
+    edits.push({drop:{path:[...base,selected]}});
+    if (edits.some(edit => "drop" in edit && !allowed(edit.drop.path))) {error = t("error-permission"); return;}
+    void refresh(() => api.editScreen(edits,session)).then(() => { if (!error) choose(); });
   }
   function rename(value:string) {
     const path = [...base,selected,"label"];
@@ -210,7 +225,7 @@
 
 <h2>{t(history ? "history" : "editor")}</h2>
 {#if busy}<p role="status">{t("loading")}</p>{/if}
-{#if error}<p role="alert">{t(error)} <button onclick={() => refresh()}>{t("retry")}</button></p>{/if}
+{#if error}<p role="alert">{error} <button onclick={() => refresh()}>{t("retry")}</button></p>{/if}
 {#if history}
   {#each log?.steps ?? [] as step}
     <article>
@@ -309,6 +324,7 @@
       {#if allowed([...base,selected,"label"]) && typeof (map(tiles[selected]).label ?? "") === "string"}
         <label>{t("label")} <input disabled={busy} value={label(selected)} onchange={e => rename(e.currentTarget.value)} /></label>
       {/if}
+      <button disabled={busy} onclick={removeButton}>{t("delete")}</button>
     {:else if empty >= 0}
       <h3>{t("empty-button")} {empty+1}</h3>
     {:else}

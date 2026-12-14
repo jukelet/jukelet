@@ -44,3 +44,10 @@ closing the message. Revoke it when the program no longer needs it.
 Open **Manage** and choose **Profiles, screens and series**. Select the kind of entry, then an existing name
 or **Create**. A new profile needs a start screen. A series needs the path of a folder or playlist at its source.
 For a profile, you can change the start screen and the highest volume its volume buttons request.
+
+## Correct a mistake
+
+Select a button and choose **Delete** to remove it from the screen and all its saved grid sizes.
+In **Manage**, open the library to delete a screen, profile, series or station. Deleting a station leaves its
+other entries in place. To undo the entire setup together, use **Undo station setup** in the wizard after creation.
+The node checks that remaining entries still work together. If it refuses the change, read the reason in the alert.

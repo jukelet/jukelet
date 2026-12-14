@@ -132,3 +132,23 @@ it("retains a sparse XL layout on a direct visit without a remote preview", asyn
   await fireEvent.click(await screen.findByText("Song"));
   expect(screen.getByText("18").getAttribute("aria-pressed")).toBe("true");
 });
+
+it("removes all pins with a button and shows a refusal from the node",async () => {
+  vi.spyOn(window,"confirm").mockReturnValue(true);
+  vi.spyOn(api,"current").mockResolvedValue({
+    configuration:{screens:{home:{
+      layout:{mode:"fixed",variants:{"3x2":{song:[1,2]},"8x4":{song:[3,2]}}},
+      placements:{song:{label:"Song"}}
+    }}},revision:"a",origins:[],
+  });
+  const edit = vi.spyOn(api,"editScreen").mockRejectedValue(new api.ApiError("validation","screen.yaml 3:7","in-use"));
+  render(Studio,{history:false,operations:["config.change"]});
+  await fireEvent.click(await screen.findByText("Song"));
+  await fireEvent.click(screen.getByText("Delete"));
+  expect((await screen.findByRole("alert")).textContent).toContain("screen.yaml 3:7 · in-use");
+  expect(edit.mock.calls[0]?.[0]).toEqual([
+    {drop:{path:["screens","home","layout","variants","3x2","song"]}},
+    {drop:{path:["screens","home","layout","variants","8x4","song"]}},
+    {drop:{path:["screens","home","placements","song"]}},
+  ]);
+});
