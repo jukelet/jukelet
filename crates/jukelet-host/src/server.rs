@@ -10,6 +10,7 @@
 //!   proxy, `proxy.rs`).
 //! - `GET /api/v1/stream`: a WebSocket. The client sends a subscription, gets the current state of what it
 //!   follows, and then every change.
+//! - `POST /mcp`: the Model Context Protocol over Streamable HTTP, for an AI assistant with a token ([`mcp`]).
 //!
 //! The node runs on a thread of its own, because it is single-threaded by design, and takes requests through
 //! a channel; the server is a thin layer in front of it. A request that the node does not answer in time is
@@ -33,6 +34,7 @@
 //! stream's name makes the node fetch from the internet, so the names are as much a secret as the files'.
 
 mod access;
+mod mcp;
 mod sessions;
 
 pub use access::{AccessClock, Local};
@@ -894,6 +896,12 @@ fn router(api: Api, pages: Pages) -> Router {
         .route(&format!("{base}/tiles/{{hash}}"), get(tile))
         .route(&format!("{base}/stream"), get(stream))
         .route("/media/{name}", get(api_media))
+        .route(
+            mcp::PATH,
+            post(mcp::post)
+                .get(mcp::not_allowed)
+                .delete(mcp::not_allowed),
+        )
         .fallback(move |uri: Uri, headers: HeaderMap| page(pages.clone(), uri, headers))
         .layer(middleware::from_fn_with_state(api.clone(), access::guard))
         .with_state(api)

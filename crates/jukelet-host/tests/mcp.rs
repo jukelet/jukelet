@@ -1,0 +1,522 @@
+//! MCP over Streamable HTTP at `/mcp` (F-MCP-6, NF-SEC-8; ADR 0007, ADR 0023), as an assistant on the local network
+//! meets it: a node over the simulators, a real token made with `token.make`, and requests on the wire.
+
+mod common;
+
+use common::*;
+use jukelet_host::node::Node;
+use jukelet_host::server::{Listen, Server, Tick};
+use jukelet_host::users::Users;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+
+const MODERN: &str = "2026-07-28";
+
+/// The household's node, whose users are ada, an administrator, and bob, a guest; programs of this machine that do not
+/// sign in are its local caller, as `jukeletd run` takes them.
+fn serve() -> Server {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", jukelet_host::caller::Role::Guest, "made-up password")
+        .unwrap();
+    Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// The headers of a command of the session that `name` signs in to.
+fn signed_in(at: SocketAddr, name: &str) -> Vec<String> {
+    let body = json!({ "name": name, "password": "made-up password" }).to_string();
+    let reply = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json"],
+        &body,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let cookie = (reply.head.lines())
+        .find_map(|line| line.strip_prefix("set-cookie: jukelet-session="))
+        .and_then(|line| line.split(';').next())
+        .unwrap()
+        .to_owned();
+    let anti_forgery = reply.json()["anti-forgery"].as_str().unwrap().to_owned();
+    vec![
+        format!("Cookie: jukelet-session={cookie}"),
+        format!("jukelet-anti-forgery: {anti_forgery}"),
+        format!("Origin: http://{at}"),
+        "Content-Type: application/json".into(),
+    ]
+}
+
+/// The secret of a token that `person` makes signed in, with `scopes`.
+fn token(at: SocketAddr, person: &str, scopes: Value) -> String {
+    let session = signed_in(at, person);
+    let headers: Vec<&str> = session.iter().map(String::as_str).collect();
+    let body = json!({ "name": "assistant", "scopes": scopes }).to_string();
+    let made = request(at, "POST", "/api/v1/commands/token.make", &headers, &body);
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    made.json()["secret"].as_str().unwrap().to_owned()
+}
+
+/// A request of 2026-07-28, with its revision and the client's capabilities in `_meta`.
+fn modern(id: u64, method: &str, mut params: Value) -> Value {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "made-up-client", "version": "1.0.0" },
+    });
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+/// The headers a client of 2026-07-28 sends with `message`, with the token's secret.
+fn mirrored(secret: &str, message: &Value) -> Vec<String> {
+    let mut headers = vec![
+        format!("Authorization: Bearer {secret}"),
+        format!("MCP-Protocol-Version: {MODERN}"),
+        format!("Mcp-Method: {}", message["method"].as_str().unwrap()),
+    ];
+    let name = (message["params"]["name"].as_str()).or(message["params"]["uri"].as_str());
+    if let Some(name) = name {
+        headers.push(format!("Mcp-Name: {name}"));
+    }
+    headers
+}
+
+/// `POST /mcp` with `body` and `headers`, as JSON that takes JSON or an event stream back.
+fn post_raw(at: SocketAddr, headers: &[String], body: &str) -> Reply {
+    let mut all: Vec<&str> = vec![
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+    ];
+    all.extend(headers.iter().map(String::as_str));
+    request(at, "POST", "/mcp", &all, body)
+}
+
+fn send(at: SocketAddr, headers: &[String], message: &Value) -> Reply {
+    post_raw(at, headers, &message.to_string())
+}
+
+/// A request of 2026-07-28 with the headers that mirror it.
+fn call(at: SocketAddr, secret: &str, message: Value) -> Reply {
+    send(at, &mirrored(secret, &message), &message)
+}
+
+fn tool_names(listed: &Value) -> Vec<String> {
+    (listed["result"]["tools"].as_array().unwrap().iter())
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A token of `read` and `control` is offered what it may call, reads, presses a key and stops what plays, each call
+/// asked of the node as the API's route asks it, and counted for the token in the audit trail.
+#[test]
+fn a_token_lists_and_calls_the_tools_it_may_over_http() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control"]));
+
+    let discovered = call(at, &secret, modern(1, "server/discover", json!({})));
+    assert_eq!(discovered.status, 200);
+    assert!(discovered.head.contains("content-type: application/json"));
+    assert!(!discovered.head.contains("mcp-session-id"));
+    assert_eq!(
+        discovered.json()["result"]["supportedVersions"],
+        json!([MODERN])
+    );
+
+    let listed = call(at, &secret, modern(2, "tools/list", json!({}))).json();
+    let names = tool_names(&listed);
+    for offered in [
+        "node_overview",
+        "surface_screen",
+        "surface_press",
+        "playback_stop",
+    ] {
+        assert!(names.contains(&offered.to_owned()), "{offered}: {names:?}");
+    }
+    // What the catalogue refuses, and what a token of these scopes may not call, is not listed.
+    for unoffered in ["config_change", "audit_log", "account_notices"] {
+        assert!(
+            !names.contains(&unoffered.to_owned()),
+            "{unoffered}: {names:?}"
+        );
+    }
+    assert_eq!(listed["result"]["cacheScope"], "private");
+
+    let overview = call(
+        at,
+        &secret,
+        modern(3, "tools/call", json!({ "name": "node_overview" })),
+    )
+    .json();
+    assert_eq!(overview["result"]["isError"], false, "{overview}");
+    let given: Value =
+        serde_json::from_str(overview["result"]["content"][1]["text"].as_str().unwrap()).unwrap();
+    let surface = given["surfaces"][0].as_str().unwrap().to_owned();
+
+    let press = json!({ "name": "surface_press", "arguments": { "surface": surface, "key": 0 } });
+    let pressed = call(at, &secret, modern(4, "tools/call", press)).json();
+    assert_eq!(pressed["result"]["isError"], false, "{pressed}");
+    assert_eq!(pressed["result"]["content"][0]["text"], "done");
+    let playing =
+        json!({ "name": "playback_now-playing", "arguments": { "output": "browser/tab" } });
+    let playing = call(at, &secret, modern(5, "tools/call", playing)).json();
+    assert_eq!(playing["result"]["isError"], false, "{playing}");
+    let stop = json!({ "name": "playback_stop", "arguments": { "output": "browser/tab" } });
+    let stopped = call(at, &secret, modern(6, "tools/call", stop)).json();
+    assert_eq!(stopped["result"]["isError"], false, "{stopped}");
+
+    let read = call(
+        at,
+        &secret,
+        modern(
+            7,
+            "resources/read",
+            json!({ "uri": "jukelet://queries/node.overview" }),
+        ),
+    )
+    .json();
+    let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(text.contains(&surface), "{text}");
+
+    // The node's refusal of a call is the tool's error, in the API's words.
+    let unknown = json!({ "name": "playback_stop", "arguments": { "output": "nowhere/none" } });
+    let refused = call(at, &secret, modern(8, "tools/call", unknown)).json();
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+
+    // The trail has the press and the stops, by the token.
+    let session = signed_in(at, "ada");
+    let headers: Vec<&str> = session.iter().map(String::as_str).collect();
+    let trail = request(at, "GET", "/api/v1/queries/audit.log", &headers, "").json();
+    let used: Vec<(String, String)> = (trail["entries"].as_array().unwrap().iter())
+        .filter(|entry| entry["what"]["kind"] == json!("token-used"))
+        .map(|entry| {
+            (
+                entry["what"]["operation"].as_str().unwrap().to_owned(),
+                entry["who"]["token"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert!(
+        used.contains(&("surface.press".into(), "assistant".into()))
+            && used.contains(&("playback.stop".into(), "assistant".into())),
+        "{used:?}"
+    );
+}
+
+/// A token of `read` alone is offered no command; a call of one is refused before the node is asked.
+#[test]
+fn a_token_of_read_alone_is_offered_no_command() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let listed = call(at, &secret, modern(1, "tools/list", json!({}))).json();
+    let names = tool_names(&listed);
+    assert!(names.contains(&"node_overview".to_owned()), "{names:?}");
+    assert!(!names.contains(&"surface_press".to_owned()), "{names:?}");
+    let press = json!({ "name": "surface_press", "arguments": { "surface": "made-up", "key": 0 } });
+    let refused = call(at, &secret, modern(2, "tools/call", press));
+    assert_eq!(refused.status, 200);
+    let refused = refused.json();
+    assert_eq!(refused["error"]["code"], -32602);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Tool not offered: surface_press: the token"),
+        "{refused}"
+    );
+    // A guest's token of every scope gives no more than the guest may.
+    let guest = token(at, "bob", json!(["read", "control", "administration"]));
+    let listed = call(at, &guest, modern(3, "tools/list", json!({}))).json();
+    let names = tool_names(&listed);
+    assert!(
+        names.contains(&"node_overview".to_owned()) && !names.contains(&"surface_press".to_owned())
+    );
+}
+
+/// The node serves MCP to a token alone: not to a program of its own machine, which it takes for its local caller,
+/// not to a signed-in browser, and not to a secret that is no token's.
+#[test]
+fn a_request_without_a_valid_token_is_refused() {
+    let server = serve();
+    let at = server.address();
+    let message = modern(1, "tools/list", json!({}));
+    let mut headers = mirrored("unused", &message);
+    headers.remove(0);
+    // The API takes this machine for its local caller; MCP does not.
+    assert_eq!(
+        request(at, "GET", "/api/v1/queries/node.overview", &[], "").status,
+        200
+    );
+    let local = send(at, &headers, &message);
+    assert_eq!(
+        local.status,
+        401,
+        "{}",
+        String::from_utf8_lossy(&local.body)
+    );
+    assert!(
+        local.head.contains("www-authenticate: bearer"),
+        "{}",
+        local.head
+    );
+    assert_eq!(local.json()["reason"], "token-needed");
+
+    let unknown = "jukelet-0000000000000000000000000000000000000000000000000000000000000000";
+    let refused = send(at, &mirrored(unknown, &message), &message);
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.json()["reason"], "token-not-valid");
+
+    let mut session = signed_in(at, "ada");
+    session.retain(|header| !header.starts_with("Content-Type"));
+    session.extend(headers);
+    let browser = send(at, &session, &message);
+    assert_eq!(
+        browser.status,
+        401,
+        "{}",
+        String::from_utf8_lossy(&browser.body)
+    );
+
+    // A revoked token is refused at once.
+    let secret = token(at, "ada", json!(["read"]));
+    assert_eq!(call(at, &secret, message.clone()).status, 200);
+    let ada = signed_in(at, "ada");
+    let headers: Vec<&str> = ada.iter().map(String::as_str).collect();
+    let body = json!({ "name": "assistant" }).to_string();
+    let revoked = request(at, "POST", "/api/v1/commands/token.revoke", &headers, &body);
+    assert_eq!(revoked.status, 200);
+    assert_eq!(call(at, &secret, message).status, 401);
+}
+
+/// DNS rebinding and pages of other sites: an `Origin` that is not the node's own page, and a `Host` that is not a
+/// name of the local network at the node's port, are refused with 403, the token notwithstanding.
+#[test]
+fn a_foreign_origin_or_host_is_refused() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let message = modern(1, "tools/list", json!({}));
+    let with = |extra: &str| {
+        let mut headers = mirrored(&secret, &message);
+        headers.push(extra.to_owned());
+        send(at, &headers, &message)
+    };
+    let foreign = with("Origin: http://made-up.example");
+    assert_eq!(foreign.status, 403);
+    assert_eq!(foreign.json()["reason"], "foreign-origin");
+    let rebound = with(&format!("Host: made-up.example:{}", at.port()));
+    assert_eq!(rebound.status, 403);
+    assert_eq!(rebound.json()["reason"], "foreign-origin");
+    let other_port = with("Host: 192.168.0.10:1");
+    assert_eq!(other_port.status, 403);
+    // The node's own page is its own origin.
+    assert_eq!(with(&format!("Origin: http://{at}")).status, 200);
+}
+
+/// The headers of a request of 2026-07-28 mirror its body; one that is missing or says otherwise is refused with 400
+/// and `HeaderMismatch`, and the node is not asked.
+#[test]
+fn the_headers_of_a_modern_request_mirror_its_body() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let message = modern(1, "tools/call", json!({ "name": "node_overview" }));
+    let mismatch = |headers: Vec<String>| {
+        let reply = send(at, &headers, &message);
+        assert_eq!(reply.status, 400, "{headers:?}");
+        let error = reply.json();
+        assert_eq!(error["id"], 1);
+        assert_eq!(error["error"]["code"], -32020, "{error}");
+    };
+    let headers = mirrored(&secret, &message);
+    for left_out in 1..headers.len() {
+        let mut fewer = headers.clone();
+        fewer.remove(left_out);
+        mismatch(fewer);
+    }
+    let other = |at: usize, value: &str| {
+        let mut changed = headers.clone();
+        changed[at] = value.to_owned();
+        changed
+    };
+    mismatch(other(1, "MCP-Protocol-Version: 2025-11-25"));
+    mismatch(other(2, "Mcp-Method: tools/list"));
+    mismatch(other(3, "Mcp-Name: surface_press"));
+    // A name may come in Base64, as a client writes one that is not plain ASCII.
+    let encoded = send(
+        at,
+        &other(3, "Mcp-Name: =?base64?bm9kZV9vdmVydmlldw==?="),
+        &message,
+    );
+    assert_eq!(
+        encoded.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&encoded.body)
+    );
+    assert_eq!(encoded.json()["result"]["isError"], false);
+
+    // A revision the node does not speak, named in both, is refused with those it does.
+    let mut old = modern(2, "tools/list", json!({}));
+    old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("1900-01-01");
+    let mut headers = mirrored(&secret, &old);
+    headers[1] = "MCP-Protocol-Version: 1900-01-01".into();
+    let unsupported = send(at, &headers, &old);
+    assert_eq!(unsupported.status, 400);
+    assert_eq!(unsupported.json()["error"]["code"], -32022);
+    assert_eq!(
+        unsupported.json()["error"]["data"]["supported"],
+        json!([MODERN, "2025-11-25", "2025-06-18"])
+    );
+    // A method the node does not have is 404 with JSON-RPC's own error, so a client knows it reached MCP.
+    let missing = call(at, &secret, modern(3, "prompts/list", json!({})));
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.json()["error"]["code"], -32601);
+}
+
+/// A client of the revisions with `initialize` opens without a session, and names the revision it agreed to in its
+/// header with every request after it; one that does not is refused.
+#[test]
+fn a_legacy_client_initialises_and_names_its_revision_in_each_request() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control"]));
+    let bearer = vec![format!("Authorization: Bearer {secret}")];
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "made-up-client", "version": "1.0.0" },
+        },
+    });
+    let opened = send(at, &bearer, &initialize);
+    assert_eq!(opened.status, 200);
+    assert!(!opened.head.contains("mcp-session-id"), "{}", opened.head);
+    assert_eq!(opened.json()["result"]["protocolVersion"], "2025-06-18");
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let mut agreed = bearer.clone();
+    agreed.push("MCP-Protocol-Version: 2025-06-18".into());
+    let taken = send(at, &agreed, &initialized);
+    assert_eq!(taken.status, 202);
+    assert!(taken.body.is_empty());
+
+    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+    let listed = send(at, &agreed, &list).json();
+    assert!(tool_names(&listed).contains(&"surface_press".to_owned()));
+    assert!(listed["result"].get("resultType").is_none());
+    let overview = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "node_overview" },
+    });
+    let called = send(at, &agreed, &overview).json();
+    assert_eq!(called["result"]["isError"], false, "{called}");
+    // A session that a client sends is ignored: none is made or kept.
+    let mut with_session = agreed.clone();
+    with_session.push("Mcp-Session-Id: made-up-session".into());
+    let answered = send(at, &with_session, &list);
+    assert_eq!(answered.status, 200);
+    assert!(!answered.head.contains("mcp-session-id"));
+
+    // Without the header the request is taken for 2025-03-26, which is not spoken.
+    let headerless = send(at, &bearer, &list);
+    assert_eq!(headerless.status, 400);
+    let error = headerless.json();
+    assert_eq!(error["error"]["code"], -32022);
+    assert_eq!(error["error"]["data"]["requested"], "2025-03-26");
+    // The header of 2026-07-28 with a body of the earlier revisions says two things.
+    let mut modern_header = bearer.clone();
+    modern_header.push(format!("MCP-Protocol-Version: {MODERN}"));
+    let mixed = send(at, &modern_header, &list);
+    assert_eq!(mixed.status, 400);
+    assert_eq!(mixed.json()["error"]["code"], -32020);
+    // A ping may come before `initialize`, without the header.
+    let ping = json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" });
+    assert_eq!(send(at, &bearer, &ping).json()["result"], json!({}));
+}
+
+/// No stream is opened and no session ended: `GET` and `DELETE` are 405.
+#[test]
+fn no_stream_is_opened_and_no_session_is_ended() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let bearer = format!("Authorization: Bearer {secret}");
+    for method in ["GET", "DELETE"] {
+        let reply = request(
+            at,
+            method,
+            "/mcp",
+            &[
+                &bearer,
+                "Accept: text/event-stream",
+                "Mcp-Session-Id: made-up-session",
+            ],
+            "",
+        );
+        assert_eq!(reply.status, 405, "{method}");
+        assert!(reply.head.contains("allow: post"), "{}", reply.head);
+    }
+}
+
+/// What is not one JSON-RPC message of at most a mebibyte, in JSON, for a client that takes JSON, is refused.
+#[test]
+fn a_malformed_or_oversized_message_is_refused() {
+    let server = serve();
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let bearer = vec![
+        format!("Authorization: Bearer {secret}"),
+        format!("MCP-Protocol-Version: {MODERN}"),
+        "Mcp-Method: tools/list".to_owned(),
+    ];
+    let padding = "x".repeat((1 << 20) + 1);
+    let mut large = modern(1, "tools/list", json!({}));
+    large["params"]["padding"] = json!(padding);
+    let oversized = send(at, &bearer, &large);
+    assert_eq!(oversized.status, 413);
+    assert_eq!(oversized.json()["error"]["code"], -32600);
+
+    let unreadable = post_raw(at, &bearer, "{not json");
+    assert_eq!(unreadable.status, 400);
+    assert_eq!(unreadable.json()["error"]["code"], -32700);
+    assert_eq!(unreadable.json()["id"], Value::Null);
+    let batch = post_raw(at, &bearer, "[]");
+    assert_eq!(batch.status, 400);
+    assert_eq!(batch.json()["error"]["code"], -32600);
+
+    let headers: Vec<&str> = vec![&bearer[0], "Content-Type: text/plain"];
+    let plain = request(
+        at,
+        "POST",
+        "/mcp",
+        &headers,
+        &modern(2, "ping", json!({})).to_string(),
+    );
+    assert_eq!(plain.status, 415);
+    let headers: Vec<&str> = vec![
+        &bearer[0],
+        "Content-Type: application/json",
+        "Accept: text/event-stream",
+    ];
+    let streams = request(
+        at,
+        "POST",
+        "/mcp",
+        &headers,
+        &modern(3, "ping", json!({})).to_string(),
+    );
+    assert_eq!(streams.status, 406);
+}

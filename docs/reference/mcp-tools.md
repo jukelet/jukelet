@@ -2,14 +2,15 @@
 
 # MCP tools
 
-What `jukelet mcp` offers an AI assistant; [An AI assistant](../run/assistant.md) says how to connect one. Each tool
-is an operation of the node's API, named as the operation with its dots as underscores, and takes the operation's
-fields. A tool that reads asks a query of the node; one that changes something sends a command.
+What an AI assistant is offered, by the node at `/mcp` on the local network and by `jukelet mcp` on an assistant's
+machine; [An AI assistant](../run/assistant.md) says how to connect one. Each tool is an operation of the node's API,
+named as the operation with its dots as underscores, and takes the operation's fields. A tool that reads asks a
+query of the node; one that changes something sends a command.
 
 With a token, a tool is offered only where the token may call it: its column Scope names the scopes that let a token
 call it, as far as the token's user may (`any` for every scope), for a user without private profiles of its
 own, whom `control` also lets act as those. Where a tool names a profile, the node answers it only for one the
-token may view or act as. Without a token, every tool below is offered.
+token may view or act as. The node's `/mcp` always needs a token; `jukelet mcp` without one is offered every tool below.
 
 ## Tools
 
