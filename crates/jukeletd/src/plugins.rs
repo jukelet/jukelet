@@ -609,8 +609,8 @@ impl Configuration for Changes {
         Ok(stepped)
     }
 
-    fn preview(&mut self, _: &Node, edits: &[Edit]) -> Result<String, Refused> {
-        self.editor.borrow().preview(edits)
+    fn preview(&mut self, node: &Node, edits: &[Edit]) -> Result<String, Refused> {
+        self.editor.borrow().preview(node, edits)
     }
 
     fn written(&mut self, _: &Node) -> Result<jukelet_host::config::commands::Layered, Refused> {

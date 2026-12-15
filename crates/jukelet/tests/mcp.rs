@@ -1814,10 +1814,10 @@ impl jukelet_host::node::Configuration for Kept {
     }
     fn preview(
         &mut self,
-        _: &jukelet_host::node::Node,
+        node: &jukelet_host::node::Node,
         edits: &[jukelet_api::config::Edit],
     ) -> Result<String, jukelet_api::error::Error> {
-        self.0.preview(edits)
+        self.0.preview(node, edits)
     }
     fn written(
         &mut self,

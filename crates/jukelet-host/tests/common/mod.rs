@@ -978,10 +978,10 @@ impl jukelet_host::node::Configuration for Kept {
     }
     fn preview(
         &mut self,
-        _: &Node,
+        node: &Node,
         edits: &[jukelet_api::config::Edit],
     ) -> Result<String, jukelet_api::error::Error> {
-        self.editor.preview(edits)
+        self.editor.preview(node, edits)
     }
     fn written(
         &mut self,
