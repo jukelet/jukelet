@@ -2054,7 +2054,20 @@ fn a_label_beside_a_hidden_profile_s_behaviours_tells_nothing() {
 /// as one under a key no profile has that holds another such key: neither key is told by what the refusal says.
 #[test]
 fn a_new_entry_naming_another_hidden_profile_is_answered_as_an_unknown_one() {
-    let (mut node, folder) = dads_behaviours("change-behaviours-nested");
+    let action = |inner: &str| json!({ "core.next": { "do": "profile.switch", "with": { "profile": inner } } });
+    a_new_entry_is_answered_as_an_unknown_one("change-behaviours-nested", &action);
+}
+
+/// As [`a_new_entry_naming_another_hidden_profile_is_answered_as_an_unknown_one`], where the other hidden profile is
+/// named in a list within the entry.
+#[test]
+fn a_new_entry_with_a_list_naming_another_hidden_profile_is_answered_as_an_unknown_one() {
+    let list = |inner: &str| json!({ "core.on-enter": [{ "do": "say.time" }, { "do": "profile.switch", "with": { "profile": inner } }] });
+    a_new_entry_is_answered_as_an_unknown_one("change-behaviours-nested-list", &list);
+}
+
+fn a_new_entry_is_answered_as_an_unknown_one(name: &str, value: &dyn Fn(&str) -> Value) {
+    let (mut node, folder) = dads_behaviours(name);
     let before = home_yaml(&folder);
     let answers: Vec<_> = [("dad", "grandma"), ("nobody", "nobody2")]
         .into_iter()
@@ -2068,8 +2081,7 @@ fn a_new_entry_naming_another_hidden_profile_is_answered_as_an_unknown_one() {
                 "profiles",
                 entry,
             ];
-            let value =
-                json!({ "core.next": { "do": "profile.switch", "with": { "profile": inner } } });
+            let value = value(inner);
             let refused = node
                 .change_configuration(&member(), &change(&[set(&path, value)]))
                 .unwrap_err();
