@@ -627,17 +627,30 @@ fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
 }
 
 /// `refused`, a refusal of `edit`, which detaches `key` from a list of a mode or a profile ([`Compiled::detached`]),
-/// with the list named before why: `'kids' is in the screens of the mode 'night', and an edit of 'modes' needs …`. A
-/// profile hidden from the caller is named as "a profile", as nothing else tells of it.
+/// with the list named before why: `'kids' is in the screens of the mode 'night', and an edit of 'modes' needs …`. For
+/// a profile the caller may not be told of the message is made whole here, with the refusal's kind and reason and
+/// nothing of its text or of the edit's path: that the screen is in the screens of a profile the caller may not edit,
+/// or whose edit a person confirms first. That some such profile holds the screen is all it tells (D596).
 fn in_the_list(key: &str, edit: &Edit, hidden: &BTreeSet<String>, refused: Error) -> Error {
     let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+    let list = path.get(2).map_or("list", String::as_str);
     let holder = match (path.first().map(String::as_str), path.get(1)) {
         (Some("modes"), Some(mode)) => format!("the mode '{mode}'"),
-        (Some("profiles"), Some(profile)) if hidden.contains(profile) => "a profile".into(),
+        (Some("profiles"), Some(profile)) if hidden.contains(profile) => {
+            let why = match refused.reason.as_deref() {
+                Some(crate::permissions::CONFIRMATION_NEEDED) => {
+                    "whose edit is made with a token only once a signed-in person confirms it"
+                }
+                _ => "that this caller may not edit",
+            };
+            return Error {
+                message: format!("'{key}' is in the {list} of a profile {why}"),
+                ..refused
+            };
+        }
         (Some("profiles"), Some(profile)) => format!("the profile '{profile}'"),
         _ => return refused,
     };
-    let list = path.get(2).map_or("list", String::as_str);
     Error {
         message: format!(
             "'{key}' is in the {list} of {holder}, and {}",
