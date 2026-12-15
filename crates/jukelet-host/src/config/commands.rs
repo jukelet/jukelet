@@ -1298,7 +1298,13 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
         });
     }
     hidden.push(json!(key));
-    *entry = json!({ "screen": screen_key, "hidden-placements": hidden });
+    // The entry keeps what else it says, as `without_hidden` keeps it; a bare key becomes a map.
+    let mut attached = match entry.as_object() {
+        Some(attached) => attached.clone(),
+        None => Map::from_iter([("screen".to_owned(), json!(screen_key))]),
+    };
+    attached.insert("hidden-placements".into(), Value::Array(hidden));
+    *entry = Value::Object(attached);
     Ok(Compiled {
         cleanup: Vec::new(),
         detached: Vec::new(),
@@ -1593,6 +1599,43 @@ pub fn screen_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tile.hide-for` adds the tile to the entry of the screen in the profile's list and leaves the rest of the entry
+    /// as written: a bare key becomes `{ screen, hidden-placements }`, and an entry's other fields are kept.
+    #[test]
+    fn a_hidden_tile_keeps_the_rest_of_the_entry() {
+        let written: Written = serde_json::from_value(json!({
+            "profiles": { "leo": { "screens": [
+                "music",
+                { "screen": "grid", "hidden-placements": ["one"], "note": "kept" },
+            ] } },
+            "screens": {
+                "music": { "placements": { "tune": { "order": 10 } } },
+                "grid": { "placements": { "one": { "order": 10 }, "two": { "order": 20 } } },
+            },
+        }))
+        .unwrap();
+        let hide = |screen: &str, tile: &str| HideTile {
+            screen: screen.parse().unwrap(),
+            tile: tile.parse().unwrap(),
+            profile: "leo".parse().unwrap(),
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        let list = |compiled: Compiled| match &compiled.edits[..] {
+            [Edit::Set { value, .. }] => value.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            list(hide_tile(&written, &hide("grid", "two")).unwrap())[1],
+            json!({ "screen": "grid", "hidden-placements": ["one", "two"], "note": "kept" })
+        );
+        assert_eq!(
+            list(hide_tile(&written, &hide("music", "tune")).unwrap())[0],
+            json!({ "screen": "music", "hidden-placements": ["tune"] })
+        );
+    }
 
     #[test]
     fn a_key_is_made_of_base_letters_digits_and_hyphens() {
