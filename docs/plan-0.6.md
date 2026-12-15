@@ -1541,7 +1541,9 @@ flowchart LR
   changes the scope (the old one's members taken away) and puts each value of `with` in place, `unset` taking values
   away; it does not change the template. A rule written by hand or made from a template of the household's own is
   refused with `not-from-a-template`, and stays a person's, as do the templates. `rule.remove` refuses a rule whose
-  counter another rule counts with (`rule-in-use`). The commands read the rules as written, before templates make
+  counter another rule counts with (`rule-in-use`): a condition names a counter by its name, which only a household's
+  rule keeps (a mode's reads the household's, D157), so a mode's rule is in use by no condition, and a household's
+  only by one on the name of its own counter, read as the core reads the rule. The commands read the rules as written, before templates make
   them (`Layered::as_written`), since the configuration they check makes each such rule into the rule it stands for.
   A rule whose scope or values name a profile hidden from the caller is the rule it is; changing or taking away what
   names that profile is refused as C7 refuses it (`withheld`), with a dry run as without. Taken as recommended, to be
