@@ -1127,7 +1127,9 @@ fn a_key_a_pack_has_is_not_given_to_something_new() {
 
 /// A tile that has behaviours of a private profile is shown to a member who may not see the profile as `config.get`
 /// lists it: under its key, with its label and content, the profile's key read `private` among the profiles it names.
-/// A change of its label is answered with its patch, which names no profile. Whoever may see the profile is told of it.
+/// A change of its label writes within the tile whose behaviours are written for the profile, so its patch, which a
+/// tile written on one line would show the key in, is withheld from the member (D610); whoever may see the profile is
+/// given it, and is told of it.
 #[test]
 fn a_tile_of_a_private_profile_is_listed_with_the_profile_private() {
     let written = WRITTEN
@@ -1179,11 +1181,15 @@ fn a_tile_of_a_private_profile_is_listed_with_the_profile_private() {
         session: None,
         description: None,
     };
-    for caller in [&member, &Caller::local()] {
-        let answer = node.tile_update(caller, &relabel).unwrap();
-        assert!(answer.patch.contains("Daddy"), "{}", answer.patch);
-        assert!(!answer.patch_withheld && answer.profiles.is_empty());
-    }
+    let answer = node.tile_update(&member, &relabel).unwrap();
+    assert!(
+        answer.patch.is_empty() && answer.patch_withheld,
+        "{answer:?}"
+    );
+    assert!(answer.profiles.is_empty());
+    let answer = node.tile_update(&Caller::local(), &relabel).unwrap();
+    assert!(answer.patch.contains("Daddy"), "{}", answer.patch);
+    assert!(!answer.patch_withheld && answer.profiles.is_empty());
     let made = node
         .tile_update(
             &member,
@@ -1193,7 +1199,7 @@ fn a_tile_of_a_private_profile_is_listed_with_the_profile_private() {
             },
         )
         .unwrap();
-    assert!(made.patch.contains("Daddy") && !made.patch_withheld);
+    assert!(made.patch.is_empty() && made.patch_withheld);
     assert!(made.step.is_some());
     assert!(home(&folder).contains("label: Daddy"));
 }
@@ -1473,7 +1479,8 @@ fn a_private_profile_is_answered_as_one_there_is_not() {
 
 /// The edits of a change that reach a tile naming a profile the caller may not be told of, the renumbering of a move
 /// and the variants of a screen made fixed, are answered as they are, the tile under its key: only the profile's key
-/// is withheld, and no line of the patch names it.
+/// is withheld, and no line of the patch names it. The patch of the move, which writes within the tile whose
+/// behaviours are written for that profile, is withheld, as such a tile's line may show the key (D610).
 #[test]
 fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
     let written = WRITTEN
@@ -1501,11 +1508,11 @@ fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
         ["family", "leo"].map(key).into_iter().collect(),
     )
     .unwrap();
-    let told = |answer: &Edited| {
+    let told = |answer: &Edited, patch_withheld: bool| {
         let told = serde_json::to_string(answer).unwrap();
         assert!(told.contains("papa") && !names(&told, "dad"), "{told}");
         assert!(
-            answer.edits_withheld == 0 && !answer.patch_withheld,
+            answer.edits_withheld == 0 && answer.patch_withheld == patch_withheld,
             "{told}"
         );
     };
@@ -1524,7 +1531,7 @@ fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
             },
         )
         .unwrap();
-    told(&moved);
+    told(&moved, true);
     assert!(home(&folder).contains("order: 30"), "{}", home(&folder));
 
     // The music screen made fixed is given a variant with every tile in it, this one too.
@@ -1543,7 +1550,7 @@ fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
             },
         )
         .unwrap();
-    told(&fixed);
+    told(&fixed, false);
     assert!(home(&folder).contains("papa: [1,3]"), "{}", home(&folder));
 }
 
