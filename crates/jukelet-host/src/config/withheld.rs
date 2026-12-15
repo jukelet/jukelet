@@ -773,9 +773,6 @@ pub fn swapping(
             *value = Value::String(swapped(key));
         }
     }
-    let Value::Object(document) = document else {
-        return Vec::new();
-    };
     // Within an entry moved, a value is set with it.
     let moved = |path: &[String]| {
         (written.iter()).any(|other| {
@@ -784,12 +781,32 @@ pub fn swapping(
     };
     let mut lists: Vec<(Vec<String>, Value)> = Vec::new();
     let mut edits = Vec::new();
+    // An entry within an entry moved is renamed where it is, so that the one moved carries it.
+    for WrittenKey { path, key, .. } in written
+        .iter()
+        .filter(|written| written.entry && moved(&written.path))
+    {
+        let parent = &path[..path.len() - 1];
+        if let Some(Value::Object(map)) = at_mut(&mut document, parent)
+            && let Some(value) = map.remove(key)
+        {
+            map.insert(swapped(key), value);
+        }
+    }
+    let Value::Object(document) = document else {
+        return Vec::new();
+    };
     for WrittenKey { path, key, entry } in written {
         let mut other = path.clone();
         if let Some(last) = other.last_mut() {
             *last = swapped(key);
         }
-        match outermost_list(after, path) {
+        // What is within an entry moved, a list as much as a value, is set with it.
+        let list = outermost_list(after, path);
+        if moved(path) || list.as_ref().is_some_and(|(list, _)| moved(list)) {
+            continue;
+        }
+        match list {
             Some((list, _)) => {
                 let at_list = match lists.iter().position(|(known, _)| *known == list) {
                     Some(index) => index,
@@ -816,7 +833,6 @@ pub fn swapping(
                     value: at(&document, path).cloned().unwrap_or(Value::Null),
                 });
             }
-            None if moved(path) => {}
             None => edits.push(Edit::Set {
                 path: path.clone(),
                 value: Value::String(swapped(key)),
@@ -1724,5 +1740,39 @@ mod tests {
         assert_eq!(hidden, edits("nobody", "nobody2"));
         assert!(hidden.contains("<inner>-0"), "{hidden}");
         assert!(!hidden.contains("\"<inner>\""), "{hidden}");
+    }
+
+    /// A new entry under a hidden profile's key whose value holds a list naming another hidden profile is moved whole
+    /// under its stand-in key, the list within it swapped, as one under a key no profile has holding another such key:
+    /// the list is not set again under the key as written.
+    #[test]
+    fn an_entry_moved_carries_a_list_swapped_within_it() {
+        let withholding = Withholding {
+            hidden: ["dad".to_owned(), "grandma".to_owned()].into(),
+        };
+        let before = map(json!({
+            "profiles": { "dad": {}, "grandma": {}, "mia": {} },
+            "screens": { "stories": { "behaviours": { "profiles": { "mia": { "core.next": "group" } } } } },
+        }));
+        let edits = |entry: &str, inner: &str| {
+            let mut after = before.clone();
+            after["screens"]["stories"]["behaviours"]["profiles"][entry] = json!({ "core.on-enter": [
+                { "do": "say.time" },
+                { "do": "profile.switch", "with": { "profile": inner } },
+            ] });
+            let written = withholding.written(&before, &after);
+            let edits = swapping(&after, &written, &|key| format!("{key}-0"));
+            serde_json::to_string(&edits)
+                .unwrap()
+                .replace(inner, "<inner>")
+                .replace(entry, "<entry>")
+        };
+        let hidden = edits("dad", "grandma");
+        assert_eq!(hidden, edits("nobody", "nobody2"));
+        assert!(hidden.contains("<inner>-0"), "{hidden}");
+        assert!(
+            !hidden.contains("\"<entry>\",\"core.on-enter\""),
+            "{hidden}"
+        );
     }
 }
