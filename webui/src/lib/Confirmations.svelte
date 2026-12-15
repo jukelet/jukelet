@@ -103,6 +103,36 @@
     return ` on ${at.join(" of ")}${profile ? `, for ${profile}` : ""}`;
   }
 
+  /** The built-in rule templates, in the household's words. */
+  const RULE_TEMPLATES: Record<string, string> = {
+    "daily-count-limit": "so many items a day",
+    "daily-time-limit": "so many minutes a day",
+    "quiet-hours": "quiet hours",
+    "volume-ceiling-by-time": "a lower volume at some hours",
+    schedule: "play at a time",
+    "return-to-default-profile": "go back to a profile at a time",
+    "sleep-timer": "sleep timer",
+  };
+
+  /** Whom a rule binds, as a call gives it. */
+  function scope(given: Record<string, unknown>): string {
+    const bound = given.scope;
+    if (bound === undefined) {
+      return "";
+    }
+    if (bound === "household") {
+      return " for the whole household";
+    }
+    const [kind, key] = Object.entries((bound ?? {}) as Record<string, unknown>)[0] ?? ["?", "?"];
+    return ` for the ${kind} ${text(key) ?? "?"}`;
+  }
+
+  /** The mode whose own rule a call changes. */
+  const ofMode = (given: Record<string, unknown>): string => {
+    const mode = text(given.mode);
+    return mode ? ` of the mode “${mode}”` : "";
+  };
+
   /** What a call would do, in the household's words. */
   function described(confirmation: api.Confirmation): string {
     const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
@@ -194,6 +224,44 @@
         return `Set “${field("behaviour")}” to ${JSON.stringify(given.value)}${place(given)}`;
       case "behaviour.clear":
         return `Take the value of “${field("behaviour")}” away${place(given)}`;
+      case "profile.create":
+        return `Make a new profile “${field("name")}”, whose home screen is “${field("home")}”`;
+      case "profile.update": {
+        const max = text(given["volume-max"]);
+        return `Change the profile ${field("profile")}${max ? `, its loudest volume ${max}%` : ""}`;
+      }
+      case "profile.remove":
+        return `Remove the profile ${field("profile")} and its own settings; what it listened to is kept`;
+      case "profile.attach-screen":
+        return `Let ${field("profile")} see the screen “${field("screen")}”`;
+      case "profile.detach-screen":
+        return `Take the screen “${field("screen")}” away from ${field("profile")}`;
+      case "profile.set-home":
+        return `Make “${field("screen")}” the home screen of ${field("profile")}`;
+      case "item.update":
+        return `Change the name, icon or visibility of the item ${field("item")}${
+          text(given.profile) ? `, for ${field("profile")}` : ""
+        }`;
+      case "collection.create":
+        return `Make a new collection “${field("name")}”`;
+      case "collection.add":
+        return `Add an item to the collection “${field("collection")}”`;
+      case "collection.remove-item":
+        return `Take item ${field("position")} out of the collection “${field("collection")}”`;
+      case "collection.move-item":
+        return `Move item ${field("from")} of the collection “${field("collection")}” to ${field("to")}`;
+      case "collection.remove":
+        return `Remove the collection “${field("collection")}”`;
+      case "rule.add": {
+        const template = RULE_TEMPLATES[field("template")] ?? field("template");
+        return `Add a rule “${template}”${scope(given)}${ofMode(given)}`;
+      }
+      case "rule.update": {
+        const binds = given.scope === undefined ? "" : `, so it binds${scope(given)}`;
+        return `Change the rule “${field("rule")}”${ofMode(given)}${binds}`;
+      }
+      case "rule.remove":
+        return `Remove the rule “${field("rule")}”${ofMode(given)}`;
       default:
         return `Make “${confirmation.operation}”`;
     }

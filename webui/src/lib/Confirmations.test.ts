@@ -227,6 +227,52 @@ describe("what waits for a person to confirm it", () => {
     }
   });
 
+  it("says which profile, collection and rule a change of them acts on", async () => {
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("c000000000000011", "profile.create", { name: "Ola", home: "stories" }),
+              confirmation("c000000000000012", "profile.update", { profile: "leo", "volume-max": 40 }),
+              confirmation("c000000000000013", "profile.remove", { profile: "leo" }),
+              confirmation("c000000000000014", "profile.attach-screen", { profile: "leo", screen: "calm" }),
+              confirmation("c000000000000015", "profile.detach-screen", { profile: "leo", screen: "calm" }),
+              confirmation("c000000000000016", "profile.set-home", { profile: "leo", screen: "calm" }),
+              confirmation("c000000000000017", "collection.remove", { collection: "tales" }),
+              confirmation("c000000000000018", "rule.add", {
+                template: "daily-count-limit",
+                scope: { profile: "leo" },
+                with: { limit: 3 },
+              }),
+              confirmation("c000000000000019", "rule.update", { rule: "bedtime", mode: "quiet", scope: "household" }),
+              confirmation("c00000000000001a", "rule.remove", { rule: "bedtime" }),
+              confirmation("c00000000000001b", "item.update", { item: "itm_1", profile: "leo", label: "Rain" }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    for (const said of [
+      "Make a new profile “Ola”, whose home screen is “stories”",
+      "Change the profile leo, its loudest volume 40%",
+      "Remove the profile leo and its own settings; what it listened to is kept",
+      "Let leo see the screen “calm”",
+      "Take the screen “calm” away from leo",
+      "Make “calm” the home screen of leo",
+      "Remove the collection “tales”",
+      "Add a rule “so many items a day” for the profile leo",
+      "Change the rule “bedtime” of the mode “quiet”, so it binds for the whole household",
+      "Remove the rule “bedtime”",
+      "Change the name, icon or visibility of the item itm_1, for leo",
+    ]) {
+      expect(within(waiting).getByText(said)).toBeTruthy();
+    }
+  });
+
   it("says when nothing waits, and what became of those that ended", async () => {
     node({
       "confirmation.list": [
