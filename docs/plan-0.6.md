@@ -1355,27 +1355,28 @@ flowchart LR
   (the fifth review). The node says which profiles a change names (`profiles`: in its edits' values and paths, and in
   what each edit replaces or takes away as written, read where the configuration takes a profile's key and never from
   the words of a text the household chose, as a label: the thirteenth review found that a label equal to a hidden key
-  withheld the patch where another label did not, which told of the profile) and withholds the patch (`patch-withheld`)
-  from any caller who may not be told of one of them, as `config.get` leaves them out; an edit that names one is left
-  out of `edits` and counted in `edits-withheld`. `screen.get` lists each tile under its key with the profiles it names,
-  one the caller may not be told of read `private` there and wherever the tile names it, as `config.get` lists the
-  screen; MCP does the same for a profile no station offers, so the API and MCP agree, and withholds every edit,
-  counted, where the patch is withheld for one. The second to sixth reviews had shown a tile that names such a profile
-  as `private` with its order alone, withheld the edits and the patch of a change that reached it and answered it as a
-  tile there is not; the tenth review found that the other tile commands took it as it was, so the difference told of
-  it, and after the owner's model of 2026-12-14 for C7 (D610: an entry of a hidden profile is listed under its key, only
-  the profile's key reads `private`, and a key the household chose that names someone shows) every command takes it as
-  the tile it is, under C7's rule that no step for a caller changes what is withheld from it. A profile a command names
-  that the caller may not be told of is refused before anything else of the command is asked, with `no-such-profile` and
-  the text of one there is not (the fourth review). What names a profile is read by one rule,
-  `withheld::names_a_profile`, for the profiles a command names and for what is withheld: a parameter of a rule's
-  template (`$profile`) and the words the configuration takes in place of a key, `active` and `household` in what a step
-  `play` is given and `profile` for `favourites-of`, name none, so a command that writes one is answered by what the
-  configuration says of it rather than as naming a profile there is not; the words are C7's `reserved()`, which
-  `withhold` and `profiles_named` both ask through `names_a_profile` (the ninth review, and the rebase on C7). Taken as
-  recommended, to be put to the owner. Reasons: S-05's "undo that" needs it; a private profile is not named to an
-  assistant (F-MCP-7); one model of what is withheld for `config.get`, `screen.get` and the commands, the owner's of
-  2026-12-14.
+  withheld the patch where another label did not, which told of the profile); a document the patch changes whose name
+  names such a profile, as `dad.yaml`, is written `[withheld]` in its headers, judged by `withheld::names_untold` as
+  `config.get`'s origins are (the thirteenth review) and withholds the patch (`patch-withheld`) from any caller who may
+  not be told of one of them, as `config.get` leaves them out; an edit that names one is left out of `edits` and counted
+  in `edits-withheld`. `screen.get` lists each tile under its key with the profiles it names, one the caller may not be
+  told of read `private` there and wherever the tile names it, as `config.get` lists the screen; MCP does the same for a
+  profile no station offers, so the API and MCP agree, and withholds every edit, counted, where the patch is withheld
+  for one. The second to sixth reviews had shown a tile that names such a profile as `private` with its order alone,
+  withheld the edits and the patch of a change that reached it and answered it as a tile there is not; the tenth review
+  found that the other tile commands took it as it was, so the difference told of it, and after the owner's model of
+  2026-12-14 for C7 (D610: an entry of a hidden profile is listed under its key, only the profile's key reads `private`,
+  and a key the household chose that names someone shows) every command takes it as the tile it is, under C7's rule that
+  no step for a caller changes what is withheld from it. A profile a command names that the caller may not be told of is
+  refused before anything else of the command is asked, with `no-such-profile` and the text of one there is not (the
+  fourth review). What names a profile is read by one rule, `withheld::names_a_profile`, for the profiles a command
+  names and for what is withheld: a parameter of a rule's template (`$profile`) and the words the configuration takes in
+  place of a key, `active` and `household` in what a step `play` is given and `profile` for `favourites-of`, name none,
+  so a command that writes one is answered by what the configuration says of it rather than as naming a profile there is
+  not; the words are C7's `reserved()`, which `withhold` and `profiles_named` both ask through `names_a_profile` (the
+  ninth review, and the rebase on C7). Taken as recommended, to be put to the owner. Reasons: S-05's "undo that" needs
+  it; a private profile is not named to an assistant (F-MCP-7); one model of what is withheld for `config.get`,
+  `screen.get` and the commands, the owner's of 2026-12-14.
 - **D599**, **Served by name:** the API serves the commands and the two queries by their names through `Node::operate`,
   with the body as JSON, instead of a variant of the server's calls for each. C5's confirmation of every `*.remove` and
   of a key bound to `profile.switch`, `mode.start`, `mode.stop` or `http.request` by `tile.bind`, or by `tile.add` and

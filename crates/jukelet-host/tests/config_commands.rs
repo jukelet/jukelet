@@ -2323,3 +2323,57 @@ fn a_token_s_call_that_lets_a_gesture_reach_a_guarded_action_waits() {
         .unwrap();
     assert!(made.step.is_some(), "{made:?}");
 }
+
+/// A change in a document whose name names a profile the caller may not be told of shows the document as
+/// `[withheld]` in its patch's headers, as `config.get`'s origins show it; to the owner it shows `dad.yaml`.
+#[test]
+fn a_document_named_after_a_hidden_profile_is_withheld_in_the_patch() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+    );
+    let folder = folder("document-of-a-profile");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let dads = "schema: 1\nscreens:\n  den:\n    name: Den\n    placements:\n      y: { order: 10, label: Y, action: say.time }\n";
+    std::fs::write(folder.join("dad.yaml"), dads).unwrap();
+    let mut node = start_in(&folder);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let relabel = UpdateTile {
+        screen: key("den"),
+        tile: key("y"),
+        content: None,
+        label: Some("Z".into()),
+        icon: None,
+        unset: Vec::new(),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    let shown = node.tile_update(&member, &relabel).unwrap();
+    assert!(
+        shown
+            .patch
+            .starts_with("--- a/[withheld]\n+++ b/[withheld]\n"),
+        "{}",
+        shown.patch
+    );
+    assert!(
+        !shown.patch.contains("dad") && shown.patch.contains("label: Z"),
+        "{}",
+        shown.patch
+    );
+    let seen = node.tile_update(&Caller::local(), &relabel).unwrap();
+    assert!(
+        seen.patch.starts_with("--- a/dad.yaml\n+++ b/dad.yaml\n"),
+        "{}",
+        seen.patch
+    );
+    assert_eq!(shown.patch.replace("[withheld]", "dad.yaml"), seen.patch);
+}

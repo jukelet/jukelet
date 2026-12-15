@@ -2264,7 +2264,7 @@
             "type": "boolean"
           },
           "patch": {
-            "description": "The lines of the household's documents that the change makes and takes away, as a unified diff without the\nlines around them, with their paths relative to the configuration's folder; empty where nothing changes, and\nwhere it is withheld.",
+            "description": "The lines of the household's documents that the change makes and takes away, as a unified diff without the\nlines around them, with their paths relative to the configuration's folder, a path that names a profile the\ncaller may not be told of read `[withheld]`, as in `config.get`'s origins; empty where nothing changes, and\nwhere it is withheld.",
             "type": "string"
           },
           "patch-withheld": {

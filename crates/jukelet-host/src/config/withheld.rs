@@ -169,14 +169,24 @@ pub fn withhold_documents(
     origins.retain(|origin| !gone(&origin.path));
     for origin in origins.iter_mut() {
         let masked = (withheld.iter()).any(|path| path.len() > 1 && origin.path.starts_with(path));
-        let name = document_name(&origin.document, folder);
-        let named = untold.iter().any(|key| names(&name, key));
-        if masked || named {
+        if masked || names_untold(&origin.document, untold, folder) {
             origin.document = WITHHELD_DOCUMENT.to_owned();
             origin.line = None;
             origin.column = None;
         }
     }
+}
+
+/// Whether the name of `document` names one of `untold`, as [`withhold_documents`] judges it: its path within
+/// `folder`, or else the whole path, without the extension, holding a key's words ([`names`]). A document so named
+/// reads [`WITHHELD_DOCUMENT`] wherever a caller is told of it, in `config.get`'s origins and in a change's patch.
+pub fn names_untold(
+    document: &str,
+    untold: &BTreeSet<String>,
+    folder: Option<&std::path::Path>,
+) -> bool {
+    let name = document_name(document, folder);
+    untold.iter().any(|key| names(&name, key))
 }
 
 /// What of a document's path is judged for whether it names a profile ([`withhold_documents`]): its path within
