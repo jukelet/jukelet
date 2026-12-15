@@ -253,10 +253,16 @@ impl Node {
         input: &str,
         assistant: bool,
     ) -> Result<Value, Error> {
+        self.as_assistant(assistant, |node| node.operate(caller, kind, name, input))
+    }
+
+    /// `make` asked for an assistant over MCP where `assistant` says so (`jukelet-via: mcp`), as
+    /// [`Self::operate_as`] asks an operation: a step it makes keeps what `config.get` withholds from an assistant.
+    pub fn as_assistant<T>(&mut self, assistant: bool, make: impl FnOnce(&mut Self) -> T) -> T {
         let before = std::mem::replace(&mut self.for_assistant, assistant);
-        let answered = self.operate(caller, kind, name, input);
+        let made = make(self);
         self.for_assistant = before;
-        answered
+        made
     }
 
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;

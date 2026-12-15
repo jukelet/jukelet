@@ -1946,3 +1946,78 @@ fn a_token_of_each_scope_is_listed_exactly_what_the_permission_code_allows() {
         }
     }
 }
+
+/// An assistant (`jukelet-via: mcp`) reads the behaviours of a screen keyed by Dad, private, and Grandma, whom no
+/// station offers, as `private` and `private-2`, and writes them back as shown with Mia's changed: the change is made,
+/// as the node numbers the stand-ins from the same hidden profiles for the step as for the read, and keeps both.
+#[test]
+fn an_assistant_writes_back_behaviours_keyed_by_profiles_it_is_not_told_of() {
+    let household = household_with_dad()
+        .replacen(
+            "    default-profile: family\n",
+            "    default-profile: family\n    selectable-profiles: [family, mia]\n",
+            1,
+        )
+        .replacen(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories }\n  mia: { name: Mia, home: stories }\n  \
+             grandma: { name: Grandma, home: stories }\n",
+            1,
+        )
+        .replacen(
+            "    name: Stories\n    placements:\n",
+            "    name: Stories\n    behaviours:\n      profiles:\n        dad: { core.next: group }\n        \
+             grandma: { core.next: artist }\n        mia: { core.next: artist }\n    placements:\n",
+            1,
+        );
+    let server = serve_files("assistant-behaviours-written-back", household);
+    let at = server.address();
+    let via = format!("{}: mcp", jukelet_host::mcp::VIA_HEADER);
+    let read = request(
+        at,
+        "GET",
+        "/api/v1/queries/config.get?section=screens",
+        &[via.as_str()],
+        "",
+    );
+    let given: Value = serde_json::from_slice(&read.body).unwrap();
+    let mut behaviours = given["configuration"]["screens"]["stories"]["behaviours"].clone();
+    assert_eq!(
+        behaviours["profiles"],
+        json!({
+            "mia": { "core.next": "artist" },
+            "private": { "core.next": "group" },
+            "private-2": { "core.next": "artist" },
+        }),
+        "{given}"
+    );
+    behaviours["profiles"]["mia"]["core.next"] = json!("group");
+    let change = json!({ "edits": [{ "set": {
+        "path": ["screens", "stories", "behaviours"],
+        "value": behaviours,
+    } }] });
+    let made = request(
+        at,
+        "POST",
+        "/api/v1/commands/config.change",
+        &["Content-Type: application/json", via.as_str()],
+        &change.to_string(),
+    );
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    let all = request(
+        at,
+        "GET",
+        "/api/v1/queries/config.get?section=screens",
+        &[],
+        "",
+    );
+    let all: Value = serde_json::from_slice(&all.body).unwrap();
+    assert_eq!(
+        all["configuration"]["screens"]["stories"]["behaviours"]["profiles"],
+        json!({
+            "dad": { "core.next": "group" },
+            "grandma": { "core.next": "artist" },
+            "mia": { "core.next": "group" },
+        })
+    );
+}

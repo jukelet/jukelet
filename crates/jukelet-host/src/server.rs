@@ -214,7 +214,8 @@ enum Call {
     ),
     SignOut(SignOut, oneshot::Sender<Result<serde_json::Value, Error>>),
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
-    ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
+    /// `config.change`, and whether it is asked for an assistant, as the steps below are.
+    ConfigChange(Change, bool, oneshot::Sender<Result<(), Error>>),
     /// `config.get`, and whether it is asked for an assistant.
     ConfigGet(
         ConfigGet,
@@ -228,14 +229,17 @@ enum Call {
     ),
     ConfigUndo(
         ConfigUndo,
+        bool,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     ConfigRevert(
         ConfigRevert,
+        bool,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     ConfigRestore(
         ConfigRestore,
+        bool,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     ConfigHistoryDelete(
@@ -836,8 +840,10 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.complete_sign_in(caller, &complete).map(json)))
         }
         Call::AccountNotices(answer) => drop(answer.send(node.account_notices(caller).map(json))),
-        Call::ConfigChange(change, answer) => {
-            drop(answer.send(node.change_configuration(caller, &change)))
+        Call::ConfigChange(change, assistant, answer) => {
+            drop(answer.send(
+                node.as_assistant(assistant, |node| node.change_configuration(caller, &change)),
+            ))
         }
         Call::ConfigGet(query, assistant, answer) => {
             drop(answer.send(node.config_get_as(caller, &query, assistant).map(json)))
@@ -846,15 +852,24 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::ConfigHistory(query, answer) => {
             drop(answer.send(node.config_history(caller, &query).map(json)))
         }
-        Call::ConfigUndo(undo, answer) => {
-            drop(answer.send(node.config_undo(caller, &undo).map(json)))
-        }
-        Call::ConfigRevert(revert, answer) => {
-            drop(answer.send(node.config_revert(caller, &revert).map(json)))
-        }
-        Call::ConfigRestore(restore, answer) => {
-            drop(answer.send(node.config_restore(caller, &restore).map(json)))
-        }
+        Call::ConfigUndo(undo, assistant, answer) => drop(
+            answer.send(
+                node.as_assistant(assistant, |node| node.config_undo(caller, &undo))
+                    .map(json),
+            ),
+        ),
+        Call::ConfigRevert(revert, assistant, answer) => drop(
+            answer.send(
+                node.as_assistant(assistant, |node| node.config_revert(caller, &revert))
+                    .map(json),
+            ),
+        ),
+        Call::ConfigRestore(restore, assistant, answer) => drop(
+            answer.send(
+                node.as_assistant(assistant, |node| node.config_restore(caller, &restore))
+                    .map(json),
+            ),
+        ),
         Call::ConfigHistoryDelete(delete, answer) => {
             drop(answer.send(node.config_history_delete(caller, &delete).map(json)))
         }
@@ -1296,28 +1311,36 @@ async fn perform_command(
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Change::NAME => match serde_json::from_slice::<Change>(body) {
-            Ok(change) => answer(api, caller, |reply| Call::ConfigChange(change, reply))
-                .await
-                .map(json)
-                .into_response_or_error(),
+            Ok(change) => answer(api, caller, |reply| {
+                Call::ConfigChange(change, asked.assistant, reply)
+            })
+            .await
+            .map(json)
+            .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         ConfigUndo::NAME => match serde_json::from_slice::<ConfigUndo>(body) {
-            Ok(command) => answer(api, caller, |reply| Call::ConfigUndo(command, reply))
-                .await
-                .into_response_or_error(),
+            Ok(command) => answer(api, caller, |reply| {
+                Call::ConfigUndo(command, asked.assistant, reply)
+            })
+            .await
+            .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         ConfigRevert::NAME => match serde_json::from_slice::<ConfigRevert>(body) {
-            Ok(command) => answer(api, caller, |reply| Call::ConfigRevert(command, reply))
-                .await
-                .into_response_or_error(),
+            Ok(command) => answer(api, caller, |reply| {
+                Call::ConfigRevert(command, asked.assistant, reply)
+            })
+            .await
+            .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         ConfigRestore::NAME => match serde_json::from_slice::<ConfigRestore>(body) {
-            Ok(command) => answer(api, caller, |reply| Call::ConfigRestore(command, reply))
-                .await
-                .into_response_or_error(),
+            Ok(command) => answer(api, caller, |reply| {
+                Call::ConfigRestore(command, asked.assistant, reply)
+            })
+            .await
+            .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         ConfigHistoryDelete::NAME => match serde_json::from_slice::<ConfigHistoryDelete>(body) {
