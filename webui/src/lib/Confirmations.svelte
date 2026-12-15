@@ -5,6 +5,7 @@
   // page is open, and below it are those answered or ended lately.
   import { onMount } from "svelte";
   import * as api from "./api";
+  import { details } from "./arguments";
 
   /** How often the list is read again, in milliseconds. */
   const EVERY = 5000;
@@ -137,6 +138,8 @@
   function described(confirmation: api.Confirmation): string {
     const given = (confirmation.arguments ?? {}) as Record<string, unknown>;
     const field = (name: string): string => text(given[name]) ?? "?";
+    // The fields a call sets that its sentence does not say, and those it takes away.
+    const more = (...said: string[]): string => details(given, said);
     switch (confirmation.operation) {
       case "station.start-mode": {
         const until = text(given.until);
@@ -224,44 +227,54 @@
         return `Set “${field("behaviour")}” to ${JSON.stringify(given.value)}${place(given)}`;
       case "behaviour.clear":
         return `Take the value of “${field("behaviour")}” away${place(given)}`;
+      // Each command of the profiles, items, collections and rules says, after what it acts on, every other field it
+      // sets with its value and every field it takes away (`details`), so that a person confirms all it changes.
       case "profile.create":
-        return `Make a new profile “${field("name")}”, whose home screen is “${field("home")}”`;
-      case "profile.update": {
-        const max = text(given["volume-max"]);
-        return `Change the profile ${field("profile")}${max ? `, its loudest volume ${max}%` : ""}`;
-      }
+        return `Make a new profile “${field("name")}”, whose home screen is “${field("home")}”${more(
+          "name",
+          "home",
+        )}`;
+      case "profile.update":
+        return `Change the profile ${field("profile")}${more("profile")}`;
       case "profile.remove":
-        return `Remove the profile ${field("profile")} and its own settings; what it listened to is kept`;
+        return `Remove the profile ${field("profile")} and its own settings${more("profile")}; what it listened to is kept`;
       case "profile.attach-screen":
-        return `Let ${field("profile")} see the screen “${field("screen")}”`;
+        return `Let ${field("profile")} see the screen “${field("screen")}”${more("profile", "screen")}`;
       case "profile.detach-screen":
-        return `Take the screen “${field("screen")}” away from ${field("profile")}`;
+        return `Take the screen “${field("screen")}” away from ${field("profile")}${more("profile", "screen")}`;
       case "profile.set-home":
-        return `Make “${field("screen")}” the home screen of ${field("profile")}`;
-      case "item.update":
-        return `Change the name, icon or visibility of the item ${field("item")}${
-          text(given.profile) ? `, for ${field("profile")}` : ""
-        }`;
+        return `Make “${field("screen")}” the home screen of ${field("profile")}${more("profile", "screen")}`;
+      case "item.update": {
+        const forProfile = text(given.profile) ? `, for ${field("profile")}` : "";
+        return `Change the item ${field("item")}${forProfile}${more("item", "profile")}`;
+      }
       case "collection.create":
-        return `Make a new collection “${field("name")}”`;
+        return `Make a new collection “${field("name")}”${more("name")}`;
       case "collection.add":
-        return `Add an item to the collection “${field("collection")}”`;
+        return `Add to the collection “${field("collection")}”${more("collection")}`;
       case "collection.remove-item":
-        return `Take item ${field("position")} out of the collection “${field("collection")}”`;
+        return `Take item ${field("position")} out of the collection “${field("collection")}”${more(
+          "collection",
+          "position",
+        )}`;
       case "collection.move-item":
-        return `Move item ${field("from")} of the collection “${field("collection")}” to ${field("to")}`;
+        return `Move item ${field("from")} of the collection “${field("collection")}” to ${field("to")}${more(
+          "collection",
+          "from",
+          "to",
+        )}`;
       case "collection.remove":
-        return `Remove the collection “${field("collection")}”`;
+        return `Remove the collection “${field("collection")}”${more("collection")}`;
       case "rule.add": {
         const template = RULE_TEMPLATES[field("template")] ?? field("template");
-        return `Add a rule “${template}”${scope(given)}${ofMode(given)}`;
+        return `Add a rule “${template}”${scope(given)}${ofMode(given)}${more("template", "scope", "mode")}`;
       }
       case "rule.update": {
         const binds = given.scope === undefined ? "" : `, so it binds${scope(given)}`;
-        return `Change the rule “${field("rule")}”${ofMode(given)}${binds}`;
+        return `Change the rule “${field("rule")}”${ofMode(given)}${binds}${more("rule", "mode", "scope")}`;
       }
       case "rule.remove":
-        return `Remove the rule “${field("rule")}”${ofMode(given)}`;
+        return `Remove the rule “${field("rule")}”${ofMode(given)}${more("rule", "mode")}`;
       default:
         return `Make “${confirmation.operation}”`;
     }

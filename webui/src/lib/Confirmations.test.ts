@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import Confirmations from "./Confirmations.svelte";
 
 type Answer = [number, unknown];
@@ -258,18 +260,110 @@ describe("what waits for a person to confirm it", () => {
     const waiting = await screen.findByRole("list", { name: "Waiting" });
     for (const said of [
       "Make a new profile “Ola”, whose home screen is “stories”",
-      "Change the profile leo, its loudest volume 40%",
+      "Change the profile leo: loudest volume: 40%",
       "Remove the profile leo and its own settings; what it listened to is kept",
       "Let leo see the screen “calm”",
       "Take the screen “calm” away from leo",
       "Make “calm” the home screen of leo",
       "Remove the collection “tales”",
-      "Add a rule “so many items a day” for the profile leo",
+      "Add a rule “so many items a day” for the profile leo: limit: 3",
       "Change the rule “bedtime” of the mode “quiet”, so it binds for the whole household",
       "Remove the rule “bedtime”",
-      "Change the name, icon or visibility of the item itm_1, for leo",
+      "Change the item itm_1, for leo: label: “Rain”",
     ]) {
       expect(within(waiting).getByText(said)).toBeTruthy();
+    }
+  });
+
+  it("says every field a change of a profile or a rule sets, and every one it takes away", async () => {
+    node({
+      "confirmation.list": [
+        [
+          200,
+          {
+            confirmations: [
+              confirmation("c000000000000021", "profile.update", {
+                profile: "leo",
+                name: "Leo B",
+                icon: { emoji: "🦁" },
+                language: "pl",
+                history: false,
+                statistics: true,
+                return: { "after-inactivity": "30m", "stay-while-own-session-plays": true },
+                unset: ["voice", "volume-max"],
+              }),
+              confirmation("c000000000000022", "rule.add", {
+                template: "daily-time-limit",
+                scope: { profile: "leo" },
+                with: { minutes: 45, types: ["podcast"] },
+              }),
+              confirmation("c000000000000023", "rule.update", {
+                rule: "bedtime",
+                with: { after: "30m" },
+                unset: ["fade"],
+              }),
+            ],
+          },
+        ],
+      ],
+    });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    for (const said of [
+      "Change the profile leo: name: “Leo B”; icon: (emoji: “🦁”); language: “pl”; keeps its history: no; " +
+        "keeps statistics: yes; goes back to the station's profile: (after no one pressed a key for: “30m”, " +
+        "waits while its own music plays: yes); takes away: voice, loudest volume",
+      "Add a rule “so many minutes a day” for the profile leo: minutes: 45; types: “podcast”",
+      "Change the rule “bedtime”: after: “30m”; takes away: fade",
+    ]) {
+      expect(within(waiting).getByText(said)).toBeTruthy();
+    }
+  });
+
+  it("shows every field of each command of profiles, items, collections and rules", async () => {
+    // The fields come from the API's published document, so that a field a command is given later fails here until
+    // its description shows it.
+    const document = JSON.parse(readFileSync(join(import.meta.dirname, "../../../schemas/openapi.json"), "utf8"));
+    const commands = Object.keys(document.paths)
+      .map((path) => path.replace(/^\/api\/v1\/commands\//, ""))
+      .filter((name) => /^(profile|item|collection|rule)\./.test(name) && name !== "profile.favourites");
+    expect(commands).toHaveLength(15);
+    const asked = commands.map((operation, at) => {
+      const reference: string = document.paths[`/api/v1/commands/${operation}`].post.requestBody.content[
+        "application/json"
+      ].schema.$ref;
+      const schema = document.components.schemas[reference.replace("#/components/schemas/", "")];
+      const fields = Object.keys(schema.properties).filter(
+        (name) => !["dry-run", "session", "description"].includes(name),
+      );
+      // Each value names its call and its field, so that each call's own description is checked.
+      const mark = (name: string) => `v${at}x-${name}`;
+      const args: Record<string, unknown> = {};
+      for (const name of fields) {
+        args[name] =
+          name === "unset"
+            ? [mark(name)]
+            : name === "with"
+              ? { [mark(name)]: 1 }
+              : name === "scope"
+                ? { profile: mark(name) }
+                : mark(name);
+      }
+      const id = `d${String(at).padStart(15, "0")}`;
+      return { operation, fields, mark, call: confirmation(id, operation, args) };
+    });
+    node({ "confirmation.list": [[200, { confirmations: asked.map(({ call }) => call) }]] });
+    render(Confirmations);
+    const waiting = await screen.findByRole("list", { name: "Waiting" });
+    const said = within(waiting)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent ?? "");
+    for (const { operation, fields, mark } of asked) {
+      const own = said.find((text) => text.includes(mark(fields[0] ?? "")));
+      expect(own, operation).toBeTruthy();
+      for (const name of fields) {
+        expect(own, `${operation}: ${name}`).toContain(mark(name));
+      }
     }
   });
 
