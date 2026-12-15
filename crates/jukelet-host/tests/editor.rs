@@ -1756,7 +1756,8 @@ fn dads_behaviours(name: &str) -> (Node, PathBuf) {
     let household = written()
         .replace(
             "  family: { name: Rodzina, home: stories }\n",
-            "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+            "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n  \
+             grandma: { name: Grandma, home: stories, visibility: private }\n",
         )
         .replace(
             "    name: Stories\n    placements:\n",
@@ -1979,4 +1980,41 @@ fn a_patch_beside_a_hidden_profile_s_behaviours_is_withheld() {
     assert!(!on_the_screen.patch_withheld, "{on_the_screen:?}");
     assert!(!on_the_screen.patch.is_empty(), "{on_the_screen:?}");
     assert!(!names(&on_the_screen.patch, "dad"), "{on_the_screen:?}");
+}
+
+/// A new entry under a hidden profile's key that holds a value naming another hidden profile is answered word for word
+/// as one under a key no profile has that holds another such key: neither key is told by what the refusal says.
+#[test]
+fn a_new_entry_naming_another_hidden_profile_is_answered_as_an_unknown_one() {
+    let (mut node, folder) = dads_behaviours("change-behaviours-nested");
+    let before = home_yaml(&folder);
+    let answers: Vec<_> = [("dad", "grandma"), ("nobody", "nobody2")]
+        .into_iter()
+        .map(|(entry, inner)| {
+            let path = [
+                "screens",
+                "stories",
+                "placements",
+                "album",
+                "behaviours",
+                "profiles",
+                entry,
+            ];
+            let value =
+                json!({ "core.next": { "do": "profile.switch", "with": { "profile": inner } } });
+            let refused = node
+                .change_configuration(&member(), &change(&[set(&path, value)]))
+                .unwrap_err();
+            (
+                refused.kind,
+                refused.reason,
+                (refused.message)
+                    .replace(inner, "<inner>")
+                    .replace(entry, "<entry>"),
+            )
+        })
+        .collect();
+    assert_eq!(answers[0], answers[1], "{answers:#?}");
+    assert_eq!(answers[0].1.as_deref(), Some("invalid-configuration"));
+    assert_eq!(home_yaml(&folder), before);
 }
