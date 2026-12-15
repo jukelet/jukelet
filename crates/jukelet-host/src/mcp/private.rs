@@ -409,7 +409,7 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 // read as `private` where it names one, and not given at all where the operation is no tool.
                 if let Some(arguments) = call.get_mut("arguments") {
                     match own {
-                        Some(_) => masked(arguments, false, offer),
+                        Some(_) => masked(arguments, false, offer, None),
                         None => *arguments = json!(ARGUMENTS_WITHHELD),
                     }
                 }
@@ -725,10 +725,20 @@ pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
 
 /// `value` with each profile it names that no station offers read as `private`: a string under a field `profile` or
 /// `profiles`, where `profile` says it is under one, and anywhere a profile active on a station that no station offers;
-/// the key of an entry of a map `profiles`, as a screen's behaviours for one profile are written, as `config.get`
-/// shows it ([`crate::config::withheld::withhold_keys`]); and a profile's key in an edit's `path`, after `profiles`
-/// where the configuration keys a map by profiles.
-fn masked(value: &mut Value, profile: bool, offer: &Offer) {
+/// the key of an entry of a map keyed by profiles, as a screen's behaviours for one profile are written, as `config.get`
+/// shows it ([`crate::config::withheld::withhold_keys`]); and a profile's key in an edit's `path` through such a map.
+/// Where a map is in the configuration is known by `at`, from an edit's `path` beside its `value`: a map `profiles`
+/// elsewhere, as a screen keyed `profiles`, is another thing's and is kept as written.
+fn masked(value: &mut Value, profile: bool, offer: &Offer, at: Option<&[String]>) {
+    let keyed =
+        |map: &[String]| map == ["profiles"] || crate::config::withheld::keyed_by_profiles(map);
+    let below = |key: &str| {
+        at.map(|at| {
+            let mut below = at.to_vec();
+            below.push(key.to_owned());
+            below
+        })
+    };
     match value {
         Value::String(text) => {
             if (profile && !offer.offered.contains(text.as_str()))
@@ -737,35 +747,44 @@ fn masked(value: &mut Value, profile: bool, offer: &Offer) {
                 *text = PRIVATE.to_owned();
             }
         }
-        Value::Array(each) => each
-            .iter_mut()
-            .for_each(|value| masked(value, profile, offer)),
+        Value::Array(each) => {
+            for (index, value) in each.iter_mut().enumerate() {
+                masked(value, profile, offer, below(&index.to_string()).as_deref());
+            }
+        }
         Value::Object(fields) => {
             let told = |key: &str| offer.offered.contains(key) && !offer.unnamed.contains(key);
+            if at.is_some_and(keyed) {
+                crate::config::withheld::withhold_keys(fields, &told);
+            }
+            // An edit's path, as written, says where its value is.
+            let edit_path: Option<Vec<String>> = (fields.get("path").and_then(Value::as_array))
+                .filter(|_| fields.contains_key("value"))
+                .map(|keys| {
+                    (keys.iter())
+                        .map(|key| key.as_str().unwrap_or_default().to_owned())
+                        .collect()
+                });
             for (name, value) in fields.iter_mut() {
-                match (name.as_str(), &mut *value) {
-                    ("profiles", Value::Object(entries)) => {
-                        crate::config::withheld::withhold_keys(entries, &told);
-                    }
-                    ("path", Value::Array(keys)) => {
-                        let written: Vec<String> = (keys.iter())
-                            .map(|key| key.as_str().unwrap_or_default().to_owned())
-                            .collect();
-                        for (at, key) in keys.iter_mut().enumerate().skip(1) {
-                            let map = &written[..at];
-                            let keyed = map == ["profiles"]
-                                || crate::config::withheld::keyed_by_profiles(map);
-                            if keyed && key.as_str().is_some_and(|key| !told(key)) {
-                                *key = json!(PRIVATE);
-                            }
+                if let ("path", Value::Array(keys)) = (name.as_str(), &mut *value) {
+                    let written: Vec<String> = (keys.iter())
+                        .map(|key| key.as_str().unwrap_or_default().to_owned())
+                        .collect();
+                    for (index, key) in keys.iter_mut().enumerate().skip(1) {
+                        if keyed(&written[..index]) && key.as_str().is_some_and(|key| !told(key)) {
+                            *key = json!(PRIVATE);
                         }
                     }
-                    _ => {}
                 }
+                let at = match (name.as_str(), &edit_path) {
+                    ("value", Some(path)) => Some(path.clone()),
+                    _ => below(name),
+                };
                 masked(
                     value,
                     matches!(name.as_str(), "profile" | "profiles"),
                     offer,
+                    at.as_deref(),
                 );
             }
         }
@@ -1479,7 +1498,7 @@ mod tests {
             { "drop": { "path": ["screens", "stories", "behaviours", "profiles", "grandma", "core.next"] } },
             { "drop": { "path": ["screens", "grandma", "name"] } },
         ] });
-        masked(&mut arguments, false, &offered());
+        masked(&mut arguments, false, &offered(), None);
         assert_eq!(
             arguments["edits"][0]["set"]["value"]["profiles"],
             json!({ "private": { "core.next": "group" }, "mia": { "core.next": "artist" } })
@@ -1499,6 +1518,24 @@ mod tests {
         assert_eq!(
             arguments["edits"][2]["drop"]["path"],
             json!(["screens", "grandma", "name"])
+        );
+    }
+
+    /// A map `profiles` that is not keyed by profiles, as a screen keyed `profiles`, is shown as written in a held
+    /// call's arguments; the household's section `profiles` set whole is keyed by them.
+    #[test]
+    fn a_screen_keyed_profiles_in_a_call_s_arguments_is_shown_as_written() {
+        let screen =
+            json!({ "name": "Profiles", "placements": { "grandma": { "label": "Grandma" } } });
+        let mut arguments = json!({ "edits": [
+            { "set": { "path": ["screens"], "value": { "profiles": screen.clone() } } },
+            { "set": { "path": [], "value": { "profiles": { "grandma": { "name": "G" }, "mia": { "name": "M" } } } } },
+        ] });
+        masked(&mut arguments, false, &offered(), None);
+        assert_eq!(arguments["edits"][0]["set"]["value"]["profiles"], screen);
+        assert_eq!(
+            arguments["edits"][1]["set"]["value"]["profiles"],
+            json!({ "private": { "name": "G" }, "mia": { "name": "M" } })
         );
     }
 }
