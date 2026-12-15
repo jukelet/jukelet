@@ -1473,11 +1473,12 @@ impl Node {
                 [section, profile, ..] if section == "profiles" => profile_shown(profile),
                 _ => true,
             });
-        let renamed = crate::config::withheld::withhold(
-            &mut current.configuration,
-            &hidden,
-            &mut current.withheld,
-        );
+        // The layers merged as written, as the editor judges a step for the caller against them
+        // (`Withholding::unmasked`): an entry's stand-in key is numbered by the one function in both.
+        let withholding = crate::config::withheld::Withholding {
+            hidden: hidden.clone(),
+        };
+        let renamed = withholding.show(&mut current.configuration, &mut current.withheld);
         // Where a value within an entry keyed by such a profile is written is said by the path the caller is shown.
         crate::config::withheld::rename_origins(&mut current.origins, &renamed);
         let gone = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile));
