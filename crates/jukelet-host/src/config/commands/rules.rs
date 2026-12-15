@@ -175,8 +175,9 @@ pub fn update_rule(
     })
 }
 
-/// The rule other than `except` of the household or of a mode that counts with the counter `counter` (a member
-/// `counter` whose value it is, as a condition `{ counter: <rule> }` is written), said as a refusal says it.
+/// The rule other than `except` of the household or of a mode that counts with the counter named `counter` (a member
+/// `counter` whose value is the name, as a condition `{ counter: <name> }` is written), said as a refusal says it.
+/// `written` is the configuration as the core reads it, the rules templates make in place.
 fn counting(written: &Written, counter: &str, except: &[String]) -> Option<String> {
     fn names(value: &Value, counter: &str) -> bool {
         match value {
@@ -209,7 +210,7 @@ fn counting(written: &Written, counter: &str, except: &[String]) -> Option<Strin
 
 /// `rule.remove`: refused with `rule-in-use` while another rule counts with its counter.
 pub fn remove_rule(
-    _: &Written,
+    merged: &Written,
     command: &RemoveRule,
     context: &Context,
 ) -> Result<Compiled, Error> {
@@ -220,7 +221,17 @@ pub fn remove_rule(
     templated(written, &at, &key, command.mode.as_ref())?;
     let mut path = at.clone();
     path.push(key.clone());
-    if let Some(other) = counting(written, &key, &path) {
+    // A condition names a counter by its name, which only a rule of the household's keeps (a mode's reads the
+    // household's): the rule is in use where another counts with the counter it keeps, as the core reads the rule,
+    // the template's made in place. A mode's rule, or one that keeps no counter, is counted with by none.
+    let kept = match command.mode {
+        Some(_) => None,
+        None => found(merged, &path)
+            .and_then(|rule| rule.get("counter"))
+            .and_then(|counter| counter.get("name"))
+            .and_then(Value::as_str),
+    };
+    if let Some(other) = kept.and_then(|counter| counting(merged, counter, &path)) {
         return Err(refused(
             "rule-in-use",
             format!(

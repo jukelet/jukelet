@@ -778,3 +778,69 @@ fn a_key_the_node_runs_is_not_given_to_a_new_profile() {
     .unwrap();
     assert_eq!(made.key, "household-2", "{made:?}");
 }
+
+/// A condition counts with a counter by its name, which only a rule of the household's keeps: a rule is in use where
+/// another counts with the counter it keeps, and a mode's rule, which keeps none, is in use by no condition, though a
+/// counter of another rule bears its key.
+#[test]
+fn a_rule_is_in_use_only_by_a_condition_on_its_own_counter() {
+    let (_, folder) = start("counter-uses");
+    let written = home(&folder).replace(
+        "rules:\n  bedtime:",
+        r#"modes:
+  quiet:
+    name: Quiet
+    rules:
+      nap:
+        scope: household
+        template: sleep-timer
+rules:
+  stories:
+    scope: { profile: leo }
+    template: daily-count-limit
+    with: { limit: 3 }
+  late:
+    scope: { profile: leo }
+    if: { counter: stories, at-least: 1 }
+    then:
+      - restrict: { volume.max: 40 }
+  naps:
+    scope: household
+    counter: { name: nap, window: day }
+    if: { counter: nap, at-least: 2 }
+    then:
+      - restrict: { volume.max: 30 }
+  bedtime:"#,
+    );
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let mut editor = Editor::new(&folder);
+    editor.start(true).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    // The mode's `nap` keeps no counter; the counter `nap` that `naps` counts with is its own.
+    made_and_undone(
+        &mut node,
+        &folder,
+        "rule.remove",
+        json!({ "rule": "nap", "mode": "quiet" }),
+    );
+    // `late` counts with the counter `stories` keeps.
+    let error = refused(
+        &mut node,
+        &folder,
+        &Caller::local(),
+        "rule.remove",
+        json!({ "rule": "stories" }),
+    );
+    assert_eq!(error.reason.as_deref(), Some("rule-in-use"), "{error:?}");
+    assert!(error.message.contains("the rule 'late'"), "{error:?}");
+    // `bedtime` keeps no counter.
+    made_and_undone(
+        &mut node,
+        &folder,
+        "rule.remove",
+        json!({ "rule": "bedtime" }),
+    );
+}
