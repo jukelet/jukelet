@@ -2272,7 +2272,7 @@
             "type": "string"
           },
           "patch-withheld": {
-            "description": "Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration\ntakes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines\nshow the key of such a profile's entry beside one it changes in a map by profile, as behaviours on one line, or\nthey hold what can grant access, as an address with a password, which `config.get` leaves out. The change is\nmade all the same, and `config.undo` takes it back.",
+            "description": "Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration\ntakes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or it writes\nat, above or within behaviours by profile that hold such a profile's entry, or within the screen, tile,\ncollection or item they belong to, whose lines may show that key, or its lines hold what can grant access, as an\naddress with a password, which `config.get` leaves out. The change is made all the same, and `config.undo` takes\nit back.",
             "type": "boolean"
           },
           "profiles": {

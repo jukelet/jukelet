@@ -293,8 +293,9 @@ as its are, one step each. Each takes `dry-run`, which answers the same without 
 the lines of the household's documents it adds and takes away, without the lines around them, with the profiles the
 change names. Where the change names a profile the caller may not be told of, in its edits or in what they replace or
 take away, read where the configuration takes a profile's key and not from a label or another text, the patch is
-withheld (`patch-withheld`) and the change is made all the same, as it is where a line it adds or takes away shows the
-key of such a profile's entry beside one it changes in a map by profile, as behaviours written on one line; a document
+withheld (`patch-withheld`) and the change is made all the same, as it is where it writes at, above or within behaviours
+by profile that hold such a profile's entry, or within the screen, tile, collection or item they belong to (a screen's
+tiles are their own), whose lines may show that key, judged by where it writes and not by the patch's words; a document
 whose name names such a profile, as `dad.yaml`, reads `[withheld]` in the patch's headers, as in `config.get`'s origins;
 asked for an assistant (`jukelet-via: mcp`), every profile no station offers counts so, as in `config.get`, and the
 answer says `judged-for-assistant`; the edits that name such a profile are left out and counted (`edits-withheld`). A
