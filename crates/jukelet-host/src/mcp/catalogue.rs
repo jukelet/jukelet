@@ -129,6 +129,23 @@ pub fn programs_own(operation: &str) -> bool {
 const ONE_STEP: &str = "it changes one thing of the household's screens or behaviours, checked as a whole as a \
                         person's change is, with `dry_run` to see it first, as one step that `config_undo` takes back";
 
+/// Why a command that changes a profile may be called: one step that `config_undo` takes back, and with a token a
+/// person confirms it first, as every change of a profile.
+const PROFILE_STEP: &str = "it changes one thing of a profile, checked as a whole as a person's change is, with \
+                            `dry_run` to see it first, as one step that `config_undo` takes back; with a token a \
+                            person confirms it in the WebUI first";
+
+/// Why a command that changes the household's collections or items may be called.
+const LIBRARY_STEP: &str = "it changes one thing of the household's collections or items, checked as a whole as a \
+                            person's change is, with `dry_run` to see it first, as one step that `config_undo` takes \
+                            back";
+
+/// Why a command that changes a rule may be called: only from a built-in template, and a person confirms it first.
+const RULE_STEP: &str = "it changes one rule made from a built-in template, which changes what a profile may hear, so \
+                         with a token a person confirms it in the WebUI first; it is checked as a whole, with \
+                         `dry_run` to see it first, as one step that `config_undo` takes back; rules written by hand \
+                         and templates stay a person's";
+
 /// The commands an assistant may call, each with why it may.
 pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
     (
@@ -149,6 +166,21 @@ pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
     ("tile.show-for", ONE_STEP),
     ("behaviour.set", ONE_STEP),
     ("behaviour.clear", ONE_STEP),
+    ("profile.create", PROFILE_STEP),
+    ("profile.update", PROFILE_STEP),
+    ("profile.remove", PROFILE_STEP),
+    ("profile.attach-screen", PROFILE_STEP),
+    ("profile.detach-screen", PROFILE_STEP),
+    ("profile.set-home", PROFILE_STEP),
+    ("item.update", LIBRARY_STEP),
+    ("collection.create", LIBRARY_STEP),
+    ("collection.add", LIBRARY_STEP),
+    ("collection.remove-item", LIBRARY_STEP),
+    ("collection.move-item", LIBRARY_STEP),
+    ("collection.remove", LIBRARY_STEP),
+    ("rule.add", RULE_STEP),
+    ("rule.update", RULE_STEP),
+    ("rule.remove", RULE_STEP),
     (
         "surface.press",
         "rules and limits refuse a press as they refuse a key on the device, and no key of a screen that asks for a \
@@ -407,6 +439,111 @@ pub const EFFECTS: &[(&str, Effect)] = &[
     ),
     (
         "behaviour.clear",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "profile.create",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "profile.update",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "profile.remove",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "profile.attach-screen",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "profile.detach-screen",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "profile.set-home",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "item.update",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "collection.create",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "collection.add",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "collection.remove-item",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "collection.move-item",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "collection.remove",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "rule.add",
+        Effect {
+            destructive: false,
+            idempotent: false,
+        },
+    ),
+    (
+        "rule.update",
+        Effect {
+            destructive: false,
+            idempotent: true,
+        },
+    ),
+    (
+        "rule.remove",
         Effect {
             destructive: false,
             idempotent: true,
@@ -1055,9 +1192,15 @@ mod tests {
             [
                 "behaviour.clear",
                 "behaviour.set",
+                "collection.add",
+                "collection.create",
+                "collection.move-item",
+                "collection.remove",
+                "collection.remove-item",
                 "config.undo",
                 "counters.reset",
                 "favourite.set",
+                "item.update",
                 "playback.next",
                 "playback.pause",
                 "playback.play",
@@ -1065,6 +1208,15 @@ mod tests {
                 "playback.resume",
                 "playback.set-volume",
                 "playback.stop",
+                "profile.attach-screen",
+                "profile.create",
+                "profile.detach-screen",
+                "profile.remove",
+                "profile.set-home",
+                "profile.update",
+                "rule.add",
+                "rule.remove",
+                "rule.update",
                 "scene.run",
                 "screen.create",
                 "screen.remove",
@@ -1083,8 +1235,18 @@ mod tests {
             ]
         );
         for tool in &tools {
-            let waits = ["counters.reset", "screen.remove", "tile.remove"];
-            if !waits.contains(&tool.operation) && !tool.operation.starts_with("station.") {
+            // A removal, a rule and a mode wait for a person by their names; the rest by what they change.
+            let waits = [
+                "counters.reset",
+                "screen.remove",
+                "tile.remove",
+                "profile.remove",
+                "collection.remove",
+            ];
+            if !waits.contains(&tool.operation)
+                && !tool.operation.starts_with("station.")
+                && !tool.operation.starts_with("rule.")
+            {
                 assert_eq!(tool.by_token, ByToken::Allowed, "{}", tool.operation);
             }
         }

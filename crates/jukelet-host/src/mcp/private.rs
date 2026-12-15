@@ -156,6 +156,10 @@ pub enum Rule {
     /// whether the change was made or only looked at, and its patch is withheld where the profiles its lines name,
     /// as the node says them, are not all offered.
     Edits,
+    /// `profile.create`, a command as [`Rule::Edits`] is whose `profile` is the key of the profile it makes, which no
+    /// station offers yet: it is not read as a profile the arguments name, and the node, judging the call for an
+    /// assistant, refuses a key any profile has alike.
+    Creates,
 }
 
 /// The rule of each operation an assistant is offered.
@@ -227,6 +231,21 @@ pub const RULES: &[(&str, Rule)] = &[
     ("tile.show-for", Rule::Edits),
     ("behaviour.set", Rule::Edits),
     ("behaviour.clear", Rule::Edits),
+    ("profile.create", Rule::Creates),
+    ("profile.update", Rule::Edits),
+    ("profile.remove", Rule::Edits),
+    ("profile.attach-screen", Rule::Edits),
+    ("profile.detach-screen", Rule::Edits),
+    ("profile.set-home", Rule::Edits),
+    ("item.update", Rule::Edits),
+    ("collection.create", Rule::Edits),
+    ("collection.add", Rule::Edits),
+    ("collection.remove-item", Rule::Edits),
+    ("collection.move-item", Rule::Edits),
+    ("collection.remove", Rule::Edits),
+    ("rule.add", Rule::Edits),
+    ("rule.update", Rule::Edits),
+    ("rule.remove", Rule::Edits),
     (
         "playback.stop",
         Rule::NamesNone("a stop answers nothing but that it was made"),
@@ -340,6 +359,11 @@ pub fn needs_offer(rule: Rule) -> bool {
 /// Why the node is not asked at all: the arguments name a profile that no station offers, or the call is about a
 /// station that listens as one.
 pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Option<&'static str> {
+    if rule == Rule::Creates {
+        let mut named = arguments.clone();
+        named.remove("profile");
+        return before(Rule::Edits, &named, offer);
+    }
     let text = |field: &str| arguments.get(field).and_then(Value::as_str);
     // A change names profiles wherever its arguments do, as the node reads them (`profiles_named`): an action's
     // `with`, a binding's steps, a behaviour's value, by every field that names a profile.
@@ -436,6 +460,7 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
         }
         // The node judged the answer for an assistant, as it judges `config.get`'s: every profile no station offers
         // is withheld already, its documents' names too, which the bridge cannot judge, so it is not judged again.
+        Rule::Creates => return after(Rule::Edits, answer, offer),
         Rule::Edits if answer["judged-for-assistant"] == true => {}
         Rule::Edits => {
             let edits = answer.get("edits").and_then(Value::as_array);

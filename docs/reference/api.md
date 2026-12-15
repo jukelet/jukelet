@@ -321,6 +321,28 @@ a `tile.hide-for` or a behaviour at a profile's own place does, as `config.chang
 any of them waits for no one and is answered at once. Approved, such a call is made only while its edits, and what they
 change as written, are what they were when it was kept; otherwise it fails as `changed`.
 
+The commands of the profiles (`profile.create`, `profile.update`, `profile.remove`, `profile.attach-screen`,
+`profile.detach-screen`, `profile.set-home`), of an item's own name, icon and visibility (`item.update`), of the static
+collections (`collection.create`, `collection.add`, `collection.remove-item`, `collection.move-item`,
+`collection.remove`) and of the rules made from a built-in template (`rule.add`, `rule.update`, `rule.remove`) are made
+into the edits of `config.change` in the same way, take the same `dry-run`, `session` and `description`, and answer in
+the same way. A profile the caller may not be told of is answered as one there is not, also where a rule's scope or a
+command's edits name it. `profile.create` refuses a key any profile has, or a pack or the defaults keep, alike
+(`key-taken`); without a key it makes one from the name. `profile.remove` takes the values the household keeps for the
+profile on screens, tiles, items, modes and collections away in its step, checked as `config.change` checks them, and
+refuses a profile that a station, a rule, a tile, a scene or the household's settings name (`profile-in-use`; one the
+caller may not be told of reads "a profile"); the profile's history is kept. `profile.detach-screen` refuses the home
+screen (`screen-in-use`) and a profile without a list of screens (`screens-list-needed`); `profile.set-home` refuses a
+screen that is not among the profile's (`screen-not-attached`). A collection's positions count from 1
+(`no-such-position`); a collection made by a rule is refused (`not-static`), and so is the removal of one a tile or
+another value names (`collection-in-use`). `item.update` refuses an item the node does not know (`unknown-item`).
+A rule's `template` is one of `daily-count-limit`, `daily-time-limit`, `quiet-hours`, `volume-ceiling-by-time`,
+`schedule`, `return-to-default-profile` and `sleep-timer`, its `scope` `household` or `{ profile | station | output }`,
+and `mode` makes it a mode's own; a rule written by hand or made from another template is refused
+(`not-from-a-template`), and so is the removal of one whose counter another rule counts with (`rule-in-use`). With a
+token, a change of a profile and of a rule waits for a signed-in person to confirm it, as `config.change`'s edits of
+those sections do, and so do `collection.remove`; a change of an item or of a collection is made at once.
+
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
 which keys are profiles the caller may not see. So is a private profile that the caller may neither view nor activate,
@@ -342,6 +364,11 @@ of its own.
 | `behaviour.clear` | edit-configuration |
 | `behaviour.explain` | signed-in |
 | `behaviour.set` | edit-configuration |
+| `collection.add` | edit-configuration |
+| `collection.create` | edit-configuration |
+| `collection.move-item` | edit-configuration |
+| `collection.remove` | edit-configuration |
+| `collection.remove-item` | edit-configuration |
 | `config.change` | edit-configuration |
 | `config.get` | edit-any |
 | `config.history` | administer |
@@ -359,6 +386,7 @@ of its own.
 | `history.delete` | edit-rules |
 | `history.list` | view-profile |
 | `history.status` | view-profile |
+| `item.update` | edit-configuration |
 | `node.clear-state-replaced` | administer |
 | `node.compatibility` | signed-in |
 | `node.devices` | administer |
@@ -372,8 +400,17 @@ of its own.
 | `playback.set-volume` | control-playback |
 | `playback.stop` | control-playback |
 | `plugin.restart` | administer |
+| `profile.attach-screen` | edit-configuration |
+| `profile.create` | edit-configuration |
+| `profile.detach-screen` | edit-configuration |
 | `profile.favourites` | control-profile |
+| `profile.remove` | edit-configuration |
+| `profile.set-home` | edit-configuration |
+| `profile.update` | edit-configuration |
 | `progress.finish` | edit-rules |
+| `rule.add` | edit-configuration |
+| `rule.remove` | edit-configuration |
+| `rule.update` | edit-configuration |
 | `rules.explain` | view-profile |
 | `rules.log` | view-every-profile |
 | `scene.run` | control-playback |

@@ -16,9 +16,17 @@ use crate::config::commands::{self, Compiled, Context, Layered, Written};
 use crate::config::withheld::profiles_named;
 use jukelet_api::Operation;
 use jukelet_api::behaviour::{ClearBehaviour, SetBehaviour};
+use jukelet_api::collection::{
+    AddToCollection, CreateCollection, MoveInCollection, RemoveCollection, RemoveFromCollection,
+};
 use jukelet_api::config::Edit;
 use jukelet_api::config::{Change, Edited, StepKind};
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::item::UpdateItem;
+use jukelet_api::profile::{
+    AttachScreen, CreateProfile, DetachScreen, RemoveProfile, SetHome, UpdateProfile,
+};
+use jukelet_api::rule::{AddRule, RemoveRule, UpdateRule};
 use jukelet_api::screen::{
     CreateScreen, GetScreen, ListScreens, RemoveScreen, ScreenDetails, ScreenList, UpdateScreen,
 };
@@ -114,6 +122,7 @@ impl Node {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
+            as_written: &written.as_written,
             grids: &grids,
             hidden: &|_| false,
         };
@@ -161,6 +170,7 @@ impl Node {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
+            as_written: &written.as_written,
             grids: &grids,
             hidden: &|profile| hidden.contains(profile),
         };
@@ -169,14 +179,16 @@ impl Node {
             edits: checked,
             cleanup,
             detached,
+            creates,
         } = compile(&written.merged, &context)?;
         // What an edit writes under a profile's key is a profile it names, as its arguments are (a cleanup only takes a
-        // reference away, which the caller does not name): one hidden from the caller is one there is not.
+        // reference away, which the caller does not name): one hidden from the caller is one there is not. The profile
+        // a command makes is none there is yet, and its key was refused where any profile has it.
         let reached = (checked.iter()).flat_map(commands::profiles_on_path);
-        if let Some(profile) = reached
-            .into_iter()
-            .find(|profile| hidden.contains(*profile) || !profiles.contains(*profile))
-        {
+        if let Some(profile) = reached.into_iter().find(|profile| {
+            creates.as_deref() != Some(*profile)
+                && (hidden.contains(*profile) || !profiles.contains(*profile))
+        }) {
             return Err(commands::no_such_profile(profile));
         }
         // The paths of the edits that only take a reference away, kept with the step for `config.undo`.
@@ -472,6 +484,160 @@ impl Node {
             commands::clear_behaviour(written, &command.behaviour, &command.place())
         })
     }
+
+    /// `profile.create`. The key it is given names no profile yet, so it is not asked as one the caller names: a key
+    /// any profile has is refused as taken, alike for every profile (D670).
+    pub fn profile_create(
+        &mut self,
+        caller: &Caller,
+        command: &CreateProfile,
+    ) -> Result<Edited, Error> {
+        let named = CreateProfile {
+            profile: None,
+            ..command.clone()
+        };
+        self.edit::<CreateProfile>(caller, &named, asked!(command), |written, context| {
+            commands::create_profile(written, command, context)
+        })
+    }
+
+    /// `profile.update`.
+    pub fn profile_update(
+        &mut self,
+        caller: &Caller,
+        command: &UpdateProfile,
+    ) -> Result<Edited, Error> {
+        self.edit::<UpdateProfile>(caller, command, asked!(command), |written, context| {
+            commands::update_profile(written, command, context)
+        })
+    }
+
+    /// `profile.remove`.
+    pub fn profile_remove(
+        &mut self,
+        caller: &Caller,
+        command: &RemoveProfile,
+    ) -> Result<Edited, Error> {
+        self.edit::<RemoveProfile>(caller, command, asked!(command), |written, context| {
+            commands::remove_profile(written, command, context)
+        })
+    }
+
+    /// `profile.attach-screen`.
+    pub fn profile_attach_screen(
+        &mut self,
+        caller: &Caller,
+        command: &AttachScreen,
+    ) -> Result<Edited, Error> {
+        self.edit::<AttachScreen>(caller, command, asked!(command), |written, _| {
+            commands::attach_screen(written, command)
+        })
+    }
+
+    /// `profile.detach-screen`.
+    pub fn profile_detach_screen(
+        &mut self,
+        caller: &Caller,
+        command: &DetachScreen,
+    ) -> Result<Edited, Error> {
+        self.edit::<DetachScreen>(caller, command, asked!(command), |written, _| {
+            commands::detach_screen(written, command)
+        })
+    }
+
+    /// `profile.set-home`.
+    pub fn profile_set_home(
+        &mut self,
+        caller: &Caller,
+        command: &SetHome,
+    ) -> Result<Edited, Error> {
+        self.edit::<SetHome>(caller, command, asked!(command), |written, _| {
+            commands::set_home(written, command)
+        })
+    }
+
+    /// `item.update`.
+    pub fn item_update(&mut self, caller: &Caller, command: &UpdateItem) -> Result<Edited, Error> {
+        self.edit::<UpdateItem>(caller, command, asked!(command), |written, context| {
+            commands::update_item(written, command, context)
+        })
+    }
+
+    /// `collection.create`.
+    pub fn collection_create(
+        &mut self,
+        caller: &Caller,
+        command: &CreateCollection,
+    ) -> Result<Edited, Error> {
+        self.edit::<CreateCollection>(caller, command, asked!(command), |written, context| {
+            commands::create_collection(written, command, context)
+        })
+    }
+
+    /// `collection.add`.
+    pub fn collection_add(
+        &mut self,
+        caller: &Caller,
+        command: &AddToCollection,
+    ) -> Result<Edited, Error> {
+        self.edit::<AddToCollection>(caller, command, asked!(command), |written, context| {
+            commands::add_to_collection(written, command, context)
+        })
+    }
+
+    /// `collection.remove-item`.
+    pub fn collection_remove_item(
+        &mut self,
+        caller: &Caller,
+        command: &RemoveFromCollection,
+    ) -> Result<Edited, Error> {
+        self.edit::<RemoveFromCollection>(caller, command, asked!(command), |written, _| {
+            commands::remove_from_collection(written, command)
+        })
+    }
+
+    /// `collection.move-item`.
+    pub fn collection_move_item(
+        &mut self,
+        caller: &Caller,
+        command: &MoveInCollection,
+    ) -> Result<Edited, Error> {
+        self.edit::<MoveInCollection>(caller, command, asked!(command), |written, _| {
+            commands::move_in_collection(written, command)
+        })
+    }
+
+    /// `collection.remove`.
+    pub fn collection_remove(
+        &mut self,
+        caller: &Caller,
+        command: &RemoveCollection,
+    ) -> Result<Edited, Error> {
+        self.edit::<RemoveCollection>(caller, command, asked!(command), |written, _| {
+            commands::remove_collection(written, command)
+        })
+    }
+
+    /// `rule.add`.
+    pub fn rule_add(&mut self, caller: &Caller, command: &AddRule) -> Result<Edited, Error> {
+        self.edit::<AddRule>(caller, command, asked!(command), |written, context| {
+            commands::add_rule(written, command, context)
+        })
+    }
+
+    /// `rule.update`.
+    pub fn rule_update(&mut self, caller: &Caller, command: &UpdateRule) -> Result<Edited, Error> {
+        self.edit::<UpdateRule>(caller, command, asked!(command), |written, context| {
+            commands::update_rule(written, command, context)
+        })
+    }
+
+    /// `rule.remove`.
+    pub fn rule_remove(&mut self, caller: &Caller, command: &RemoveRule) -> Result<Edited, Error> {
+        self.edit::<RemoveRule>(caller, command, asked!(command), |written, context| {
+            commands::remove_rule(written, command, context)
+        })
+    }
 }
 
 impl Node {
@@ -512,7 +678,7 @@ impl Node {
 }
 
 /// The commands of this module, by their names.
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 28] = [
     CreateScreen::NAME,
     UpdateScreen::NAME,
     RemoveScreen::NAME,
@@ -526,6 +692,21 @@ const COMMANDS: [&str; 13] = [
     ShowTile::NAME,
     SetBehaviour::NAME,
     ClearBehaviour::NAME,
+    CreateProfile::NAME,
+    UpdateProfile::NAME,
+    RemoveProfile::NAME,
+    AttachScreen::NAME,
+    DetachScreen::NAME,
+    SetHome::NAME,
+    UpdateItem::NAME,
+    CreateCollection::NAME,
+    AddToCollection::NAME,
+    RemoveFromCollection::NAME,
+    MoveInCollection::NAME,
+    RemoveCollection::NAME,
+    AddRule::NAME,
+    UpdateRule::NAME,
+    RemoveRule::NAME,
 ];
 
 /// What an edit at `path` changes in `merged`, and the whole tile where it changes something of one.
@@ -583,6 +764,21 @@ fn compile_named(
             let clear: ClearBehaviour = read(arguments)?;
             commands::clear_behaviour(written, &clear.behaviour, &clear.place())
         }
+        CreateProfile::NAME => commands::create_profile(written, &read(arguments)?, context),
+        UpdateProfile::NAME => commands::update_profile(written, &read(arguments)?, context),
+        RemoveProfile::NAME => commands::remove_profile(written, &read(arguments)?, context),
+        AttachScreen::NAME => commands::attach_screen(written, &read(arguments)?),
+        DetachScreen::NAME => commands::detach_screen(written, &read(arguments)?),
+        SetHome::NAME => commands::set_home(written, &read(arguments)?),
+        UpdateItem::NAME => commands::update_item(written, &read(arguments)?, context),
+        CreateCollection::NAME => commands::create_collection(written, &read(arguments)?, context),
+        AddToCollection::NAME => commands::add_to_collection(written, &read(arguments)?, context),
+        RemoveFromCollection::NAME => commands::remove_from_collection(written, &read(arguments)?),
+        MoveInCollection::NAME => commands::move_in_collection(written, &read(arguments)?),
+        RemoveCollection::NAME => commands::remove_collection(written, &read(arguments)?),
+        AddRule::NAME => commands::add_rule(written, &read(arguments)?, context),
+        UpdateRule::NAME => commands::update_rule(written, &read(arguments)?, context),
+        RemoveRule::NAME => commands::remove_rule(written, &read(arguments)?, context),
         _ => return None,
     })
 }

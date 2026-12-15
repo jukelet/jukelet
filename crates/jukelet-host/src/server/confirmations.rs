@@ -462,6 +462,41 @@ fn readable(name: &str, arguments: &Value) -> Option<Result<(), serde_json::Erro
         tile::ShowTile::NAME => read::<tile::ShowTile>(arguments),
         behaviour::SetBehaviour::NAME => read::<behaviour::SetBehaviour>(arguments),
         behaviour::ClearBehaviour::NAME => read::<behaviour::ClearBehaviour>(arguments),
+        jukelet_api::profile::CreateProfile::NAME => {
+            read::<jukelet_api::profile::CreateProfile>(arguments)
+        }
+        jukelet_api::profile::UpdateProfile::NAME => {
+            read::<jukelet_api::profile::UpdateProfile>(arguments)
+        }
+        jukelet_api::profile::RemoveProfile::NAME => {
+            read::<jukelet_api::profile::RemoveProfile>(arguments)
+        }
+        jukelet_api::profile::AttachScreen::NAME => {
+            read::<jukelet_api::profile::AttachScreen>(arguments)
+        }
+        jukelet_api::profile::DetachScreen::NAME => {
+            read::<jukelet_api::profile::DetachScreen>(arguments)
+        }
+        jukelet_api::profile::SetHome::NAME => read::<jukelet_api::profile::SetHome>(arguments),
+        jukelet_api::item::UpdateItem::NAME => read::<jukelet_api::item::UpdateItem>(arguments),
+        jukelet_api::collection::CreateCollection::NAME => {
+            read::<jukelet_api::collection::CreateCollection>(arguments)
+        }
+        jukelet_api::collection::AddToCollection::NAME => {
+            read::<jukelet_api::collection::AddToCollection>(arguments)
+        }
+        jukelet_api::collection::RemoveFromCollection::NAME => {
+            read::<jukelet_api::collection::RemoveFromCollection>(arguments)
+        }
+        jukelet_api::collection::MoveInCollection::NAME => {
+            read::<jukelet_api::collection::MoveInCollection>(arguments)
+        }
+        jukelet_api::collection::RemoveCollection::NAME => {
+            read::<jukelet_api::collection::RemoveCollection>(arguments)
+        }
+        jukelet_api::rule::AddRule::NAME => read::<jukelet_api::rule::AddRule>(arguments),
+        jukelet_api::rule::UpdateRule::NAME => read::<jukelet_api::rule::UpdateRule>(arguments),
+        jukelet_api::rule::RemoveRule::NAME => read::<jukelet_api::rule::RemoveRule>(arguments),
         _ => return None,
     })
 }

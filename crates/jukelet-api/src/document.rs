@@ -11,6 +11,9 @@
 use crate::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use crate::audit;
 use crate::behaviour::{ClearBehaviour, Explain, SetBehaviour};
+use crate::collection::{
+    AddToCollection, CreateCollection, MoveInCollection, RemoveCollection, RemoveFromCollection,
+};
 use crate::config::{
     Change, Get as ConfigGet, History, HistoryDelete, Overrides, Restore, Revert, Schema, Undo,
 };
@@ -18,9 +21,14 @@ use crate::confirmation;
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
+use crate::item::UpdateItem;
 use crate::node::{ClearStateReplaced, Compatibility, Devices, Overview, RestartPlugin};
 use crate::permission::ByToken;
 use crate::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
+use crate::profile::{
+    AttachScreen, CreateProfile, DetachScreen, RemoveProfile, SetHome, UpdateProfile,
+};
+use crate::rule::{AddRule, RemoveRule, UpdateRule};
 use crate::rules;
 use crate::screen::{CreateScreen, GetScreen, ListScreens, RemoveScreen, UpdateScreen, Users};
 use crate::search::Search;
@@ -131,6 +139,21 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<ShowTile>(schemas),
         describe::<SetBehaviour>(schemas),
         describe::<ClearBehaviour>(schemas),
+        describe::<CreateProfile>(schemas),
+        describe::<UpdateProfile>(schemas),
+        describe::<RemoveProfile>(schemas),
+        describe::<AttachScreen>(schemas),
+        describe::<DetachScreen>(schemas),
+        describe::<SetHome>(schemas),
+        describe::<UpdateItem>(schemas),
+        describe::<CreateCollection>(schemas),
+        describe::<AddToCollection>(schemas),
+        describe::<RemoveFromCollection>(schemas),
+        describe::<MoveInCollection>(schemas),
+        describe::<RemoveCollection>(schemas),
+        describe::<AddRule>(schemas),
+        describe::<UpdateRule>(schemas),
+        describe::<RemoveRule>(schemas),
         describe::<Search>(schemas),
         describe::<ListTree>(schemas),
         describe::<Entries>(schemas),
