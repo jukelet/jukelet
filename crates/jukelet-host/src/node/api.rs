@@ -1473,11 +1473,13 @@ impl Node {
                 [section, profile, ..] if section == "profiles" => profile_shown(profile),
                 _ => true,
             });
-        crate::config::withheld::withhold(
+        let renamed = crate::config::withheld::withhold(
             &mut current.configuration,
             &hidden,
             &mut current.withheld,
         );
+        // Where a value within an entry keyed by such a profile is written is said by the path the caller is shown.
+        crate::config::withheld::rename_origins(&mut current.origins, &renamed);
         let gone = |path: &[String]| matches!(path, [section, profile, ..] if section == "profiles" && hidden.contains(profile));
         // The document of a value withheld is said, as a person edits it there.
         let folder = self

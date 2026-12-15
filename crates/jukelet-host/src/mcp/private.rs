@@ -580,9 +580,11 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_object_mut) {
         profiles.retain(|key, _| offered(key));
     }
-    withheld::withhold_untold(document, &told, &mut withheld_paths);
+    let renamed = withheld::withhold_untold(document, &told, &mut withheld_paths);
     if answer.get("origins").is_some() {
         let mut origins = origins_of(answer);
+        // An entry keyed by a profile not offered is shown under `private`: so is where its values are written.
+        withheld::rename_origins(&mut origins, &renamed);
         // The bridge does not know the folder of the household's documents. Where the node judged their paths within
         // it, as for an assistant, their names are not judged again: a folder the documents lie in, as `/home/dad/`,
         // would otherwise withhold every one. Where it did not, as an older node does not, their whole paths are.
@@ -722,7 +724,10 @@ pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
 }
 
 /// `value` with each profile it names that no station offers read as `private`: a string under a field `profile` or
-/// `profiles`, where `profile` says it is under one, and anywhere a profile active on a station that no station offers.
+/// `profiles`, where `profile` says it is under one, and anywhere a profile active on a station that no station offers;
+/// the key of an entry of a map `profiles`, as a screen's behaviours for one profile are written, as `config.get`
+/// shows it ([`crate::config::withheld::withhold_keys`]); and a profile's key in an edit's `path`, after `profiles`
+/// where the configuration keys a map by profiles.
 fn masked(value: &mut Value, profile: bool, offer: &Offer) {
     match value {
         Value::String(text) => {
@@ -736,7 +741,27 @@ fn masked(value: &mut Value, profile: bool, offer: &Offer) {
             .iter_mut()
             .for_each(|value| masked(value, profile, offer)),
         Value::Object(fields) => {
+            let told = |key: &str| offer.offered.contains(key) && !offer.unnamed.contains(key);
             for (name, value) in fields.iter_mut() {
+                match (name.as_str(), &mut *value) {
+                    ("profiles", Value::Object(entries)) => {
+                        crate::config::withheld::withhold_keys(entries, &told);
+                    }
+                    ("path", Value::Array(keys)) => {
+                        let written: Vec<String> = (keys.iter())
+                            .map(|key| key.as_str().unwrap_or_default().to_owned())
+                            .collect();
+                        for (at, key) in keys.iter_mut().enumerate().skip(1) {
+                            let map = &written[..at];
+                            let keyed = map == ["profiles"]
+                                || crate::config::withheld::keyed_by_profiles(map);
+                            if keyed && key.as_str().is_some_and(|key| !told(key)) {
+                                *key = json!(PRIVATE);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 masked(
                     value,
                     matches!(name.as_str(), "profile" | "profiles"),

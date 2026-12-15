@@ -1120,6 +1120,65 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
     }
 }
 
+/// F-MCP-4, F-PRF-3: a screen's and a tile's behaviours for Dad's private profile reach an assistant under `private`,
+/// in place of his key, over HTTP with a token, which the node judges for an assistant, and through the bridge on the
+/// node's machine, which judges the whole configuration the node gives it; where their values are written is said by
+/// that path.
+#[test]
+fn behaviours_of_a_private_profile_reach_an_assistant_without_its_key() {
+    let household = household_with_dad()
+        .replacen(
+            "    name: Stories\n    placements:\n",
+            "    name: Stories\n    behaviours:\n      profiles:\n        dad: { core.next: group }\n    placements:\n",
+            1,
+        )
+        .replacen(
+            "label: \"Radio\" }",
+            "label: \"Radio\", behaviours: { profiles: { dad: { core.next: group }, family: { core.next: group } } } }",
+            1,
+        );
+    let server = serve_files("configuration-behaviours", household);
+    let at = server.address();
+    let administrator = token(at, "ada", json!(["read", "control", "administration"]));
+    let mut local = local_assistant(at);
+    let uri = "jukelet://queries/config.get?section=screens";
+    let read = modern(1, "resources/read", json!({ "uri": uri }));
+    let answers = [
+        call(at, &administrator, read.clone()).json(),
+        local.answer(&read.to_string()).unwrap(),
+    ];
+    for answer in answers {
+        let text = answer["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answer}"));
+        assert!(!names(text, "dad") && !names(text, "Dad"), "{text}");
+        let given: Value = serde_json::from_str(text).unwrap();
+        let stories = &given["configuration"]["screens"]["stories"];
+        assert_eq!(
+            stories["behaviours"]["profiles"],
+            json!({ "private": { "core.next": "group" } }),
+            "{text}"
+        );
+        assert_eq!(
+            stories["placements"]["radio"]["behaviours"]["profiles"],
+            json!({ "private": { "core.next": "group" }, "family": { "core.next": "group" } }),
+            "{text}"
+        );
+        let path = json!([
+            "screens",
+            "stories",
+            "behaviours",
+            "profiles",
+            "private",
+            "core.next"
+        ]);
+        assert!(
+            (given["origins"].as_array().unwrap().iter()).any(|origin| origin["path"] == path),
+            "{text}"
+        );
+    }
+}
+
 /// `POST /mcp` of a listen, whose answer is an event stream that stays open: the connection, to be read as it comes.
 fn open_listen(at: SocketAddr, secret: &str, message: &Value) -> std::net::TcpStream {
     use std::io::Write;

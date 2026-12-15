@@ -1749,3 +1749,200 @@ fn a_rule_of_a_profile_keyed_private_is_shown_to_an_administrator() {
         );
     }
 }
+
+/// The household with Dad's private profile and behaviours for him and for the family: on the screen, written as a
+/// block, and on a tile, written as a flow map on the tile's line.
+fn dads_behaviours(name: &str) -> (Node, PathBuf) {
+    let household = written()
+        .replace(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        )
+        .replace(
+            "    name: Stories\n    placements:\n",
+            "    name: Stories\n    behaviours:\n      profiles:\n        dad: { core.next: group }\n        \
+             family: { core.next: artist }\n    placements:\n",
+        )
+        .replace(
+            "label: \"Radio\" }",
+            "label: \"Radio\", behaviours: { profiles: { dad: { core.next: group }, family: { core.next: group } } } }",
+        );
+    let folder = folder(name, &household);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    (node, folder)
+}
+
+fn member() -> Caller {
+    use jukelet_host::caller::Role;
+    Caller::user(
+        "bob",
+        Role::Member,
+        None,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap()
+}
+
+/// A screen's and a tile's behaviours for a private profile are listed for a caller who may not be told of it under
+/// `private`, in place of the profile's key, as a value that names it reads; where they are written is said by that
+/// path, and so is what is withheld. Whoever may see the profile is shown its key.
+#[test]
+fn behaviours_of_a_private_profile_are_listed_under_private() {
+    use jukelet_api::config::Get;
+    let (mut node, _) = dads_behaviours("get-behaviours-private");
+    let screen = ["screens", "stories", "behaviours", "profiles"];
+    let tile = [
+        "screens",
+        "stories",
+        "placements",
+        "radio",
+        "behaviours",
+        "profiles",
+    ];
+    let at = |value: &Value, path: &[&str]| {
+        path.iter()
+            .fold(value.clone(), |value, key| value[key].clone())
+    };
+    for section in [None, Some("screens")] {
+        let asked = Get {
+            section: section.map(str::to_owned),
+        };
+        let shown = node.config_get(&member(), &asked).unwrap();
+        let text = serde_json::to_string(&shown).unwrap();
+        assert!(!names(&text, "dad") && !names(&text, "Dad"), "{text}");
+        let configuration = Value::Object(shown.configuration.clone());
+        assert_eq!(
+            at(&configuration, &screen),
+            json!({ "private": { "core.next": "group" }, "family": { "core.next": "artist" } }),
+            "{text}"
+        );
+        assert_eq!(
+            at(&configuration, &tile),
+            json!({ "private": { "core.next": "group" }, "family": { "core.next": "group" } }),
+            "{text}"
+        );
+        for path in [&screen[..], &tile[..]] {
+            let mut path: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
+            path.push("private".into());
+            assert!(shown.withheld.contains(&path), "{path:?}: {text}");
+            // Where its value is written is said by the path shown, in the household's document.
+            path.push("core.next".into());
+            let origin = (shown.origins.iter())
+                .find(|origin| origin.path == path)
+                .unwrap_or_else(|| panic!("{path:?}: {text}"));
+            assert!(origin.document.ends_with("home.yaml"), "{origin:?}");
+        }
+    }
+    let whole = node
+        .config_get(&Caller::local(), &Get { section: None })
+        .unwrap();
+    let configuration = Value::Object(whole.configuration);
+    assert_eq!(
+        at(&configuration, &screen)["dad"],
+        json!({ "core.next": "group" })
+    );
+    assert!(whole.withheld.is_empty(), "{:?}", whole.withheld);
+}
+
+/// A map of behaviours by profile written back as it was shown, `private` in place of the hidden profile's key, keeps
+/// that profile's entry as written while the caller changes the others; dropping or changing it, under the key shown
+/// or within it, is refused `withheld`; a new entry under the hidden profile's key is answered as one under a key no
+/// profile has.
+#[test]
+fn behaviours_of_a_hidden_profile_are_kept_as_written() {
+    use jukelet_api::config::Get;
+    let (mut node, folder) = dads_behaviours("change-behaviours-private");
+    let behaviours = ["screens", "stories", "behaviours"];
+    let shown = node
+        .config_get(
+            &member(),
+            &Get {
+                section: Some("screens".into()),
+            },
+        )
+        .unwrap();
+    let as_shown = shown.configuration["screens"]["stories"]["behaviours"].clone();
+    let effective = || {
+        let layers = Layers::read(&folder).unwrap();
+        layers.effective().unwrap().document()["screens"]["stories"]["behaviours"].clone()
+    };
+    // Written back as shown, with the family's changed: Dad's entry stays as written.
+    let mut changed = as_shown.clone();
+    changed["profiles"]["family"]["core.next"] = json!("group");
+    node.change_configuration(&member(), &change(&[set(&behaviours, changed)]))
+        .unwrap();
+    assert_eq!(
+        effective()["profiles"],
+        json!({ "dad": { "core.next": "group" }, "family": { "core.next": "group" } })
+    );
+    // Dropping Dad's entry, or changing it, is refused, and nothing is written.
+    let before = home_yaml(&folder);
+    let mut dropped = as_shown.clone();
+    dropped["profiles"]
+        .as_object_mut()
+        .unwrap()
+        .remove("private");
+    let mut other = as_shown.clone();
+    other["profiles"]["private"]["core.next"] = json!("artist");
+    let at_private = |rest: &[&str]| -> Vec<String> {
+        (behaviours
+            .iter()
+            .chain(&["profiles", "private"])
+            .chain(rest))
+        .map(|key| (*key).to_owned())
+        .collect()
+    };
+    for edit in [
+        set(&behaviours, dropped),
+        set(&behaviours, other),
+        Edit::Drop {
+            path: at_private(&[]),
+        },
+        Edit::Set {
+            path: at_private(&["core.next"]),
+            value: json!("artist"),
+        },
+    ] {
+        let refused = node
+            .change_configuration(&member(), &change(core::slice::from_ref(&edit)))
+            .unwrap_err();
+        assert_withheld(&refused);
+        assert_eq!(home_yaml(&folder), before, "{edit:?}");
+    }
+    // An entry for Dad on a tile that has none is answered as one for a profile there is not, word for word.
+    let answers: Vec<_> = ["dad", "nobody"]
+        .into_iter()
+        .map(|key| {
+            let path = [
+                "screens",
+                "stories",
+                "placements",
+                "album",
+                "behaviours",
+                "profiles",
+                key,
+            ];
+            let refused = node
+                .change_configuration(
+                    &member(),
+                    &change(&[set(&path, json!({ "core.next": "group" }))]),
+                )
+                .unwrap_err();
+            (
+                refused.kind,
+                refused.reason,
+                refused.message.replace(key, "<key>"),
+            )
+        })
+        .collect();
+    assert_eq!(answers[0], answers[1], "{answers:#?}");
+    assert_eq!(answers[0].1.as_deref(), Some("invalid-configuration"));
+    assert_eq!(home_yaml(&folder), before);
+}
+

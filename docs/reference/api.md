@@ -252,34 +252,39 @@ What each permission takes, by role.
 | administer | yes | no | no |
 | administer-or-self | yes | itself | itself |
 
-`edit-configuration` is checked for each edit by the section it changes: screens, templates, series, collections,
-trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
-profiles need the permission to manage them; everything else needs administer. `config.overrides` shows a caller the
-overrides of the sections it may edit in the same way, and none of a private profile it may not be told of.
-`config.get` shows the configuration so, whole or one section, taking a profile the files make private as private before
-the node runs it: where a value names such a profile elsewhere, the key reads `private`. What is that profile's alone,
-as a rule written for it or a screen only it has, is listed under the key the household chose, with the profile's key
-read `private` in it. No edit made for a caller, by `config.change`, `config.undo`, `config.revert` or `config.restore`,
-changes what is withheld from it so: one that would change or take away a value shown as `private`, or the element of a
-list that holds one, is refused as such (`withheld`); the other elements of that list may be added, changed, moved and
-taken away. A value such a step writes anew that names a profile the caller may not be told of is refused as one that
-names no profile, word for word (`invalid-configuration`), so that what a caller may write tells it nothing of which
-such profiles there are. While the documents cannot be read as written, such a step for a caller from whom something may
-be withheld is refused (`unreadable-configuration`) without saying what they say. A `private` written back where the
-caller was shown it keeps the key it stands for, and an element written back as it was shown keeps what it stands for
-wherever it now stands. Where a value is written, a document whose name names such a profile, as words of its path
-within the folder of the household's documents (of its whole path for a document elsewhere, as a pack's, or where the
-folder is not known), without the extension, its runs of letters and digits in any case, reads `[withheld]`; the folders
-the household's documents lie in are not read so. A key the household chose that names someone, as a rule or a screen
-called after them, is shown as written. It leaves out what can grant access (a header's text, a value in a plugin's
-settings under a member named as a password, a token, a secret or a key, and what the log leaves out of an address) and
-lists each such value in `withheld`, a list as a whole; its `revision` changes with every change of the documents it is
-merged from, a person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a profile that no
-station offers as one the caller may not be told of, also where the caller may see every profile or is shown no section
-of the profiles, and says so in `judged-for-assistant`.
-`config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
-A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
-signed in or with another token, and its user signed in none of the token's.
+`edit-configuration` is checked for each edit by the section it changes: screens, templates, series, collections, trees,
+items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules; profiles need
+the permission to manage them; everything else needs administer. `config.overrides` shows a caller the overrides of the
+sections it may edit in the same way, and none of a private profile it may not be told of. `config.get` shows the
+configuration so, whole or one section, taking a profile the files make private as private before the node runs it:
+where a value names such a profile elsewhere, the key reads `private`. What is that profile's alone, as a rule written
+for it or a screen only it has, is listed under the key the household chose, with the profile's key read `private` in
+it. Where such a profile's key is the key of an entry of a map by profile, as a screen's, a tile's, a collection's or an
+item's behaviours for it (`behaviours.profiles.<profile>`, `items.<item>.profiles.<profile>`), the entry is listed under
+`private`, or `private-2`, `private-3` and on where several are in one map, in the map's order and never a key the map
+has already; `withheld` and the origins name it by that key. No edit made for a caller, by `config.change`,
+`config.undo`, `config.revert` or `config.restore`, changes what is withheld from it so: one that would change or take
+away a value shown as `private`, such an entry, or the element of a list that holds such a value, is refused as such
+(`withheld`); the other elements of that list, and the other entries of that map, may be added, changed, moved and taken
+away. A value such a step writes anew that names a profile the caller may not be told of, and an entry it adds under
+such a profile's key, is refused as one that names no profile, word for word (`invalid-configuration`), so that what a
+caller may write tells it nothing of which such profiles there are. While the documents cannot be read as written, such
+a step for a caller from whom something may be withheld is refused (`unreadable-configuration`) without saying what they
+say. A `private` written back where the caller was shown it keeps the key it stands for, an entry's key written back as
+shown, in a map or in an edit's path, is the key it stands for, and an element written back as it was shown keeps what
+it stands for wherever it now stands. Where a value is written, a document whose name names such a profile, as words of
+its path within the folder of the household's documents (of its whole path for a document elsewhere, as a pack's, or
+where the folder is not known), without the extension, its runs of letters and digits in any case, reads `[withheld]`;
+the folders the household's documents lie in are not read so. A key the household chose that names someone, as a rule or
+a screen called after them, is shown as written. It leaves out what can grant access (a header's text, a value in a
+plugin's settings under a member named as a password, a token, a secret or a key, and what the log leaves out of an
+address) and lists each such value in `withheld`, a list as a whole; its `revision` changes with every change of the
+documents it is merged from, a person's edit of a file too. Asked for an assistant, with `jukelet-via: mcp`, it counts a
+profile that no station offers as one the caller may not be told of, also where the caller may see every profile or is
+shown no section of the profiles, and says so in `judged-for-assistant`. `config.undo` takes back the caller's own last
+step, and is checked in the same way for every value that step changed. A token's steps are its own, as the audit trail
+names it with its user: the token takes back none that its user made signed in or with another token, and its user
+signed in none of the token's.
 
 The commands that change one thing of the screens or the behaviours (`screen.create`, `screen.update`, `screen.remove`,
 `tile.*`, `behaviour.set`, `behaviour.clear`) are made into the edits of `config.change` and checked, written and kept
