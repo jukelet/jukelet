@@ -754,9 +754,9 @@ pub fn update_screen(
 }
 
 /// `screen.remove`. The lists that attach the screen, a profile's `screens` and a mode's, give it up in the same step,
-/// checked as edits of the modes and the profiles are ([`Compiled::detached`]); what names it alone, a profile's `home`, a
-/// mode's only screen, a tile of another screen that opens it, a rule started by a press on it, refuses the removal
-/// with `screen-in-use`, for the household to change first.
+/// checked as edits of the modes and the profiles are ([`Compiled::detached`]); what names it alone, a profile's
+/// `home`, a mode's only screen or a profile's, a tile of another screen that opens it, a rule started by a press on
+/// it, refuses the removal with `screen-in-use`, for the household to change first.
 pub fn remove_screen(
     written: &Written,
     command: &RemoveScreen,
@@ -825,6 +825,14 @@ pub fn remove_screen(
             })
             .cloned()
             .collect();
+        if kept.is_empty() && !list.is_empty() {
+            // A profile's list holds its home, so no valid one holds this screen alone; an empty list would be
+            // refused by the configuration's check, and is refused here first, as a mode's only screen is.
+            return Err(in_use(match (context.hidden)(profile) {
+                true => "it is the only screen of a profile".into(),
+                false => format!("it is the only screen of the profile '{profile}'"),
+            }));
+        }
         if kept.len() != list.len() {
             detached.push(set(&["profiles", profile, "screens"], Value::Array(kept)));
         }
@@ -1599,6 +1607,47 @@ pub fn screen_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `screen.remove` that would leave a profile's list of screens empty is refused with `screen-in-use`, as a
+    /// mode's only screen is, naming the profile, or "a profile" where the caller may not be told of it. A list always
+    /// holds the profile's home on a valid configuration, so the written map here is one the configuration refuses.
+    #[test]
+    fn a_profile_s_only_screen_is_not_removed() {
+        let written: Written = serde_json::from_value(json!({
+            "profiles": {
+                "leo": { "home": "music", "screens": ["extra"] },
+            },
+            "screens": { "music": {}, "extra": {} },
+        }))
+        .unwrap();
+        let below = Written::new();
+        let item = |_: ItemId| None;
+        let slot_takes = |_: &str, _: Grid, _: Position| false;
+        let remove = RemoveScreen {
+            screen: "extra".parse().unwrap(),
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        for (hidden, said) in [
+            (false, "it is the only screen of the profile 'leo'"),
+            (true, "it is the only screen of a profile"),
+        ] {
+            let context = Context {
+                item: &item,
+                slot_takes: &slot_takes,
+                below: &below,
+                grids: &[],
+                hidden: &|_| hidden,
+            };
+            let refused = remove_screen(&written, &remove, &context).unwrap_err();
+            assert_eq!(refused.reason.as_deref(), Some("screen-in-use"));
+            assert_eq!(
+                refused.message,
+                format!("the screen 'extra' cannot be removed: {said}")
+            );
+        }
+    }
 
     /// `tile.hide-for` adds the tile to the entry of the screen in the profile's list and leaves the rest of the entry
     /// as written: a bare key becomes `{ screen, hidden-placements }`, and an entry's other fields are kept.
