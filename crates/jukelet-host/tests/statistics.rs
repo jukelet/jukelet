@@ -881,7 +881,7 @@ fn s_10_the_dashboard_lists_the_tiles_not_pressed_in_the_period() {
         Some(1),
         "the fireman, which Leo sees"
     );
-    assert!(!json!(week).to_string().contains("dad"), "{week:?}");
+    assert!(!names(&json!(week).to_string(), "dad"), "{week:?}");
 
     // Mia's press is of today: a period before it lists the fireman too.
     let before = (home.node)

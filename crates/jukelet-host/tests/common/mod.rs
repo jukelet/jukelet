@@ -1283,3 +1283,13 @@ pub fn post(address: SocketAddr, path: &str, body: Value) -> Reply {
         &body.to_string(),
     )
 }
+
+/// Whether `text` holds `word` as a word of its own: not within a longer run of letters and digits, as an identifier
+/// of a revision or a step may hold it by chance (`35fd5b00a2dad9…`).
+pub fn names(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
