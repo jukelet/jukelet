@@ -2232,7 +2232,8 @@ export interface components {
         /**
          * @description `behaviour.clear`: take a behaviour's value away from one place of the cascade (ADR 0010), named as
          *     `behaviour.set` names it, so that the value of the place below applies there again. A value that a pack or the
-         *     defaults set there is removed with the removal marker.
+         *     defaults set there is removed with the removal marker. A behaviour the node does not have is refused with
+         *     `no-such-behaviour`, as by `behaviour.set`.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
@@ -4251,8 +4252,10 @@ export interface components {
         /**
          * @description `behaviour.set`: set a behaviour's value at one place of the cascade (ADR 0010, F-BEH-1), as `core.next: shuffle`
          *     on a screen or `core.on-enter: play` for albums. The place is named as `behaviour.explain` names it; the value is
-         *     checked against the behaviour's definition, and one it does not take is refused with the reason. `behaviour.explain`
-         *     says afterwards which value applies and where it comes from.
+         *     checked against the behaviour's definition, and one it does not take is refused with the reason. A behaviour the
+         *     node does not have, as a key that names a place rather than a behaviour (`profiles.mia`), is refused with
+         *     `no-such-behaviour`, as `behaviour.explain` refuses it. `behaviour.explain` says afterwards which value applies and
+         *     where it comes from.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.
