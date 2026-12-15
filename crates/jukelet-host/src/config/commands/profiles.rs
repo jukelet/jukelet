@@ -10,7 +10,12 @@ use jukelet_api::profile::{
     AttachScreen, CreateProfile, DetachScreen, ProfilePart, ProfileReturn, RemoveProfile, SetHome,
     UpdateProfile,
 };
-use jukelet_core::profile::PRIVATE;
+use jukelet_core::profile::{HOUSEHOLD, PRIVATE};
+
+/// The words the configuration or the node takes in place of a profile's key, which no profile is made with: what
+/// answers say for a private profile, the household's own profile, the active profile of `play`, and the active
+/// profile of `favourites-of`.
+const RESERVED: [&str; 4] = [PRIVATE, HOUSEHOLD, "active", "profile"];
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
@@ -56,8 +61,12 @@ pub fn create_profile(
     command: &CreateProfile,
     context: &Context,
 ) -> Result<Compiled, Error> {
+    // Taken: a key the documents write, the node runs (the household's own profile, which the core makes where the
+    // documents write none) or a pack or the defaults keep, and the words the configuration takes in place of a
+    // profile's key.
     let taken = |key: &str| {
-        key == PRIVATE
+        RESERVED.contains(&key)
+            || (context.runs)(key)
             || profiles(written).is_some_and(|profiles| profiles.contains_key(key))
             || under(context.below, &["profiles", key]).is_some()
     };

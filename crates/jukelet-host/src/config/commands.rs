@@ -72,6 +72,8 @@ pub struct Context<'a> {
     pub grids: &'a [Grid],
     /// Whether a profile, by its key, is one the caller may not be told of: a refusal does not name it.
     pub hidden: &'a dyn Fn(&str) -> bool,
+    /// Whether the node runs a profile so keyed, written in a document or made by the core, as the household's own.
+    pub runs: &'a dyn Fn(&str) -> bool,
 }
 
 /// What `keys` lead to in `written`, if anything.
@@ -1674,6 +1676,7 @@ mod tests {
                 as_written: &Written::new(),
                 grids: &[],
                 hidden: &|_| hidden,
+                runs: &|_| false,
             };
             let refused = remove_screen(&written, &remove, &context).unwrap_err();
             assert_eq!(refused.reason.as_deref(), Some("screen-in-use"));
@@ -1756,6 +1759,7 @@ mod tests {
             as_written: &Written::new(),
             grids: &grids,
             hidden: &|_| false,
+            runs: &|_| false,
         };
         assert_eq!(
             Value::Object(first_variants("s", screen, &context).unwrap()),
@@ -1791,6 +1795,7 @@ mod tests {
             as_written: &Written::new(),
             grids: &[],
             hidden: &|_| false,
+            runs: &|_| false,
         };
         let at = |position: TilePosition| {
             super::place("s", screen, "new", "New", &position, &context).unwrap()
@@ -1837,6 +1842,7 @@ mod tests {
             as_written: &Written::new(),
             grids: &[],
             hidden: &|_| false,
+            runs: &|_| false,
         };
         let place = BehaviourPlace {
             profile: None,

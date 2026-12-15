@@ -2093,3 +2093,61 @@ fn a_profile_no_station_offers_is_one_there_is_not_to_the_commands_over_http() {
     let text = made["result"]["content"].to_string();
     assert!(names(&text, "newbie"), "{made}");
 }
+
+/// The household's own profile, which the node makes where the documents write none, is not a key an assistant's new
+/// profile is given: asked for, it is refused as a key in use, and made from the name "Household" it gets another.
+#[test]
+fn an_assistant_s_new_profile_is_not_given_the_household_s_key_over_http() {
+    let server = serve_files("household-key-for-an-assistant", household_with_dad());
+    assert!(!household_with_dad().contains("  household:"));
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control", "administration"]));
+    let answer = |id: u64, arguments: Value| -> Value {
+        call(
+            at,
+            &secret,
+            modern(
+                id,
+                "tools/call",
+                json!({ "name": "profile_create", "arguments": arguments }),
+            ),
+        )
+        .json()
+    };
+    let asked = answer(
+        1,
+        json!({ "profile": "household", "name": "X", "home": "stories", "dry-run": true }),
+    );
+    assert_eq!(asked["result"]["isError"], true, "{asked}");
+    assert!(
+        asked["result"].to_string().contains("key-taken")
+            || asked["result"].to_string().contains("is in use"),
+        "{asked}"
+    );
+    let made = answer(
+        2,
+        json!({ "name": "Household", "home": "stories", "dry-run": true }),
+    );
+    assert_eq!(made["result"]["isError"], false, "{made}");
+    let text = made["result"]["content"].to_string();
+    assert!(names(&text, "household-2"), "{made}");
+
+    // Over the API, the same.
+    let bearer = format!("Authorization: Bearer {secret}");
+    let plain = request(
+        at,
+        "POST",
+        "/api/v1/commands/profile.create",
+        &[&bearer, "Content-Type: application/json"],
+        &json!({ "profile": "household", "name": "X", "home": "stories", "dry-run": true })
+            .to_string(),
+    );
+    assert_eq!(
+        plain.status,
+        400,
+        "{}",
+        String::from_utf8_lossy(&plain.body)
+    );
+    let plain: Value = serde_json::from_slice(&plain.body).unwrap();
+    assert_eq!(plain["reason"], "key-taken", "{plain}");
+}

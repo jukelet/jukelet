@@ -734,3 +734,47 @@ fn an_item_is_named_and_hidden_and_an_unknown_one_is_refused() {
         made_and_undone(&mut node, &folder, "item.update", arguments);
     }
 }
+
+/// The household's own profile, which the core makes where the documents write none, is a profile the node runs: a new
+/// profile is not given its key, asked for or made from the name, nor any word the configuration takes for a profile's
+/// key, and the refusal is the one of any key in use.
+#[test]
+fn a_key_the_node_runs_is_not_given_to_a_new_profile() {
+    let (mut node, folder) = start("household-key");
+    assert!(!WRITTEN.contains("  household:"));
+    let local = Caller::local();
+    let in_use = refused(
+        &mut node,
+        &folder,
+        &local,
+        "profile.create",
+        json!({ "profile": "leo", "name": "X", "home": "music" }),
+    );
+    for key in ["household", "active", "profile", "private"] {
+        let error = refused(
+            &mut node,
+            &folder,
+            &member(),
+            "profile.create",
+            json!({ "profile": key, "name": "X", "home": "music" }),
+        );
+        assert_eq!(
+            error.reason.as_deref(),
+            Some("key-taken"),
+            "{key}: {error:?}"
+        );
+        assert_eq!(
+            error.message.replace(&format!("'{key}'"), "<p>"),
+            in_use.message.replace("'leo'", "<p>"),
+            "{key}"
+        );
+    }
+    let made = command(
+        &mut node,
+        &local,
+        "profile.create",
+        json!({ "name": "Household", "home": "music", "dry-run": true }),
+    )
+    .unwrap();
+    assert_eq!(made.key, "household-2", "{made:?}");
+}

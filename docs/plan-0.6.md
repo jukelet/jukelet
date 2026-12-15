@@ -1496,8 +1496,10 @@ flowchart LR
   assistant may do.
 
 - **D670**, **A new profile's key, and the profiles a command names:** `profile.create` takes `profile`, a key, or makes
-  one from the name as stage 1 makes a tile's (D592). A key any profile has, or one a pack or the defaults keep, is
-  refused with one `key-taken` text whoever has it, so that the refusal does not tell a hidden profile from a visible
+  one from the name as stage 1 makes a tile's (D592). A key any profile has, written or run by the node (the
+  household's own profile, which the core makes where the documents write none), one a pack or the defaults keep, and
+  the words taken in place of a profile's key (`private`, `household`, `active`, `profile`), is refused with one
+  `key-taken` text whoever has it, so that the refusal does not tell a hidden profile from a visible
   one; a key made from the name passes over every profile's key. The residue, accepted: a caller learns that some
   profile has a key it tried, or, from the number a made key is given, that the name's key was taken. The new key is
   no profile the caller names, so it is left out of the check of the arguments' and the edits' profiles

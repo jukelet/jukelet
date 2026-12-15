@@ -68,6 +68,15 @@ impl Node {
 
     /// The keys of the household's profiles, of those the documents have and those the node runs, and of them those
     /// `caller` may not be told of, as `config.get` leaves them out.
+    /// Whether the node runs a profile keyed `key`: one of the household's documents, or one the core makes, as the
+    /// household's own profile where the documents write none.
+    fn runs_profile(&self, key: &str) -> bool {
+        self.config()
+            .profiles
+            .keys()
+            .any(|profile| profile.to_string() == key)
+    }
+
     fn profiles_for(
         &self,
         caller: &Caller,
@@ -125,6 +134,7 @@ impl Node {
             as_written: &written.as_written,
             grids: &grids,
             hidden: &|_| false,
+            runs: &|key| self.runs_profile(key),
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
         let mut edits = compiled.edits;
@@ -173,6 +183,7 @@ impl Node {
             as_written: &written.as_written,
             grids: &grids,
             hidden: &|profile| hidden.contains(profile),
+            runs: &|key| self.runs_profile(key),
         };
         let Compiled {
             key,
@@ -184,6 +195,8 @@ impl Node {
         // What an edit writes under a profile's key is a profile it names, as its arguments are (a cleanup only takes a
         // reference away, which the caller does not name): one hidden from the caller is one there is not. The profile
         // a command makes is none there is yet, and its key was refused where any profile has it.
+        // A key any profile has, or the node runs, is never one a command makes, whatever the command said.
+        let creates = creates.filter(|key| !profiles.contains(key) && !self.runs_profile(key));
         let reached = (checked.iter()).flat_map(commands::profiles_on_path);
         if let Some(profile) = reached.into_iter().find(|profile| {
             creates.as_deref() != Some(*profile)
