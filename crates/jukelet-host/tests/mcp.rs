@@ -813,12 +813,19 @@ fn no_going_on_brings_back_a_private_session_the_output_let_go_of_over_http() {
 /// The household's node as [`serve_document`] makes it, with its documents in a folder of its own, which the API
 /// reads and changes (ADR 0044), so that `config.get` answers.
 fn serve_files(name: &str, document: String) -> Server {
+    serve_documents(name, &[("home.yaml", document)])
+}
+
+/// A node over HTTP with the household's documents, each by its file's name, in a folder of its own.
+fn serve_documents(name: &str, documents: &[(&str, String)]) -> Server {
     let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("mcp")
         .join(name);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("home.yaml"), document).unwrap();
+    for (file, document) in documents {
+        std::fs::write(folder.join(file), document).unwrap();
+    }
     let users = Users::in_memory();
     users.create_first("ada", "made-up password").unwrap();
     users
@@ -1665,4 +1672,68 @@ fn a_label_that_is_a_private_profile_s_key_tells_nothing_over_http() {
     let (dad, other) = (added(1, "dad"), added(2, "zzz"));
     assert!(dad.contains("label: dad"), "{dad}");
     assert_eq!(dad.replace("dad", "zzz"), other);
+}
+
+/// A command asked for an assistant is judged as `config.get` judges one: a caller told of Dad, whose profile no
+/// station offers, is given `[withheld]` for `dad.yaml` in the patch's headers through MCP, and no `dad` in its
+/// `profiles`, the answer saying `judged-for-assistant`; over the plain API the same caller is shown `dad.yaml`.
+#[test]
+fn a_command_for_an_assistant_is_judged_as_config_get_judges_one() {
+    let dads = "schema: 1\nscreens:\n  den:\n    name: Den\n    placements:\n      y: { order: 10, label: Y, \
+                action: say.time }\n";
+    let server = serve_documents(
+        "document-for-an-assistant",
+        &[
+            ("home.yaml", household_with_dad()),
+            ("dad.yaml", dads.to_owned()),
+        ],
+    );
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control", "administration"]));
+    let relabel = json!({ "screen": "den", "tile": "y", "label": "Z", "dry-run": true });
+    let through_mcp = call(
+        at,
+        &secret,
+        modern(
+            1,
+            "tools/call",
+            json!({ "name": "tile_update", "arguments": relabel }),
+        ),
+    )
+    .json();
+    assert_eq!(through_mcp["result"]["isError"], false, "{through_mcp}");
+    let text = (through_mcp["result"]["content"].as_array().unwrap().iter())
+        .filter_map(|content| content["text"].as_str())
+        .find(|text| text.starts_with('{'))
+        .unwrap();
+    let given: Value = serde_json::from_str(text).unwrap();
+    let patch = given["patch"].as_str().unwrap();
+    assert!(
+        patch.starts_with("--- a/[withheld]\n+++ b/[withheld]\n"),
+        "{given}"
+    );
+    assert!(!text.contains("dad"), "{given}");
+    assert_eq!(given["judged-for-assistant"], true, "{given}");
+
+    let bearer = format!("Authorization: Bearer {secret}");
+    let plain = request(
+        at,
+        "POST",
+        "/api/v1/commands/tile.update",
+        &[&bearer, "Content-Type: application/json"],
+        &relabel.to_string(),
+    );
+    assert_eq!(
+        plain.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&plain.body)
+    );
+    let plain: Value = serde_json::from_slice(&plain.body).unwrap();
+    let patch = plain["patch"].as_str().unwrap();
+    assert!(
+        patch.starts_with("--- a/dad.yaml\n+++ b/dad.yaml\n"),
+        "{plain}"
+    );
+    assert!(plain.get("judged-for-assistant").is_none(), "{plain}");
 }

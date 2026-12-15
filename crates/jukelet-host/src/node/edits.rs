@@ -65,7 +65,7 @@ impl Node {
         caller: &Caller,
         merged: &Written,
     ) -> (BTreeSet<String>, BTreeSet<String>) {
-        let (_, profiles, hidden) = self.hidden_in(caller, merged);
+        let (_, profiles, hidden) = self.hidden_for(caller, merged);
         (profiles, hidden)
     }
 
@@ -217,6 +217,7 @@ impl Node {
             .map_err(|refused| in_the_list(&key, edit, &hidden, refused))?;
         }
         let folder = (self.configuration.as_ref()).and_then(|configuration| configuration.folder());
+        let assistant = self.for_assistant;
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
@@ -241,6 +242,7 @@ impl Node {
                 patch,
                 patch_withheld,
                 profiles,
+                judged_for_assistant: assistant,
             }
         };
         if asked.dry_run {

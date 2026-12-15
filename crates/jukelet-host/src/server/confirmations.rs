@@ -685,7 +685,8 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
     let response = match made {
         Ok(token) => {
             // The call goes the way the token's went, as the token, with nothing of the person's request but who the
-            // token's user is; its body is the one the token sent.
+            // token's user is; its body is the one the token sent, and it is made for an assistant where the token's
+            // was, so that its answer is judged as for one (`judged-for-assistant`).
             let replay = Asked {
                 from: asked.from,
                 token: None,
@@ -695,7 +696,7 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
                 secure: false,
                 this_machine: false,
                 origin: None,
-                assistant: false,
+                assistant: call.assistant,
             };
             // A call an assistant made passed the guards of private profiles when it was made, and is held to them
             // again now: the station it acts on may listen as a private profile by now.

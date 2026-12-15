@@ -2739,6 +2739,12 @@ export interface components {
              */
             "edits-withheld"?: number;
             /**
+             * @description Asked for an assistant, with `jukelet-via: mcp`: the node judged the answer as for one, as `config.get` judges
+             *     its own, with every profile no station offers taken as one the caller may not be told of, in the patch, its
+             *     documents' names, the edits and `profiles`, and as the step was made. Missing otherwise.
+             */
+            "judged-for-assistant"?: boolean;
+            /**
              * @description The key of what the command made or changed: the screen's, the tile's or the behaviour's. A tile's key made
              *     from its label is said here.
              */
