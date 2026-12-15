@@ -1386,14 +1386,18 @@ flowchart LR
   guarded action, or a change of whom a guarded key switches to, waits too; a dry run waits for no one and is answered
   once the grants allow it (the third review). A step `scene.run` counts with the steps of its scene and of the scenes
   those run, at any depth and each scene once, as `requests_on_keys` reads them, so a key that runs a scene that
-  switches the profile waits as one that switches it itself (the eleventh review). Its body is read as the command reads
-  it before it is kept, and what it would do is kept with it (`Node::target`): its edits and what each changes as
-  written, the whole tile where it changes something of one; approved, it is made only while these are the same, else
-  `changed` (D584). Their tools carry C5's effects: none is destructive, since each is one step that `config_undo` takes
-  back, a removal included; each but `screen.create`, `tile.add` and `config.undo` is idempotent (the second review). A
-  screen has no icon here, since the configuration has none, and a screen's layout is its mode, `automatic` or `fixed`.
-  Taken as recommended, to be put to the owner. Reasons: fifteen operations with one form of input; the proposal's icon
-  and `sort` are the configuration's to add first.
+  switches the profile waits as one that switches it itself (the eleventh review). What each gesture does as it runs is
+  compared too, its bound steps with `tile.default` read as the tile's own action, a press without a binding doing the
+  tile's action and a long or a double press without one what a press does: a call after which a gesture reaches a
+  guarded step it did not reach waits, as `tile.unbind` of a press bound to `nav.back` on a tile that switches the
+  profile, or its binding to `tile.default` (the thirteenth review); a move changes no gesture. Its body is read as the
+  command reads it before it is kept, and what it would do is kept with it (`Node::target`): its edits and what each
+  changes as written, the whole tile where it changes something of one; approved, it is made only while these are the
+  same, else `changed` (D584). Their tools carry C5's effects: none is destructive, since each is one step that
+  `config_undo` takes back, a removal included; each but `screen.create`, `tile.add` and `config.undo` is idempotent
+  (the second review). A screen has no icon here, since the configuration has none, and a screen's layout is its mode,
+  `automatic` or `fixed`. Taken as recommended, to be put to the owner. Reasons: fifteen operations with one form of
+  input; the proposal's icon and `sort` are the configuration's to add first.
 
 **C6's commands, proposed (2026-12-14), to be put to the owner.** Each command names its entity by key, as the
 configuration does, and makes its change in the household's documents as `config.change` would, as one step of the
