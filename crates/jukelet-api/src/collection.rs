@@ -85,8 +85,9 @@ impl Operation for AddToCollection {
     type Output = Edited;
 }
 
-/// `collection.remove-item`: take the item at `position` (counted from 1) out of a static collection. A collection may
-/// be left empty.
+/// `collection.remove-item`: take the item at `position` (counted from 1) out of a static collection. A static
+/// collection holds at least one item, so its last item is refused (`last-item`): `collection.remove` takes the
+/// collection away instead.
 ///
 /// With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
 /// configuration's history, which `config.undo` takes back.

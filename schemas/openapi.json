@@ -5249,7 +5249,7 @@
       },
       "RemoveFromCollection": {
         "additionalProperties": false,
-        "description": "`collection.remove-item`: take the item at `position` (counted from 1) out of a static collection. A collection may\nbe left empty.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
+        "description": "`collection.remove-item`: take the item at `position` (counted from 1) out of a static collection. A static\ncollection holds at least one item, so its last item is refused (`last-item`): `collection.remove` takes the\ncollection away instead.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.",
         "properties": {
           "collection": {
             "type": "string"
