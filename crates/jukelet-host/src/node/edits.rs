@@ -622,8 +622,105 @@ fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
         {
             return Some(action);
         }
+        // What each gesture does as it runs, not as it is written: a binding taken away, or `tile.default`, leaves a
+        // gesture to the tile's own action, which a written step did not show.
+        let now = now.unwrap_or(Value::Null);
+        for gesture in GESTURES {
+            let before = gesture_reaches(&now, gesture, merged);
+            let after = gesture_reaches(&then, gesture, merged);
+            if let Some((action, _)) = after.difference(&before).next() {
+                return guarded(action);
+            }
+        }
     }
     None
+}
+
+/// The gestures of a tile whose steps a press of it runs.
+const GESTURES: [&str; 5] = ["press", "long-press", "double-press", "turn", "turn-press"];
+
+/// The steps of [`GUARDED_ACTIONS`] that `gesture` of `tile` runs, each with its `with` as written, at any depth of
+/// the scenes it runs: its binding's steps, `tile.default` among them read as the tile's own action; without a
+/// binding, a press does the tile's own action, and a long or a double press what a press does, as they do on a key
+/// that binds none (`core.gesture.long-press` is `press` unless a behaviour says otherwise); a turn without a binding
+/// does nothing.
+fn gesture_reaches(tile: &Value, gesture: &str, merged: &Written) -> BTreeSet<(String, String)> {
+    let own = || -> Vec<(String, Option<Value>)> {
+        (tile.get("action").and_then(Value::as_str))
+            .map(|action| (action.to_owned(), tile.get("with").cloned()))
+            .into_iter()
+            .collect()
+    };
+    let bound = |gesture: &str| -> Option<Vec<(String, Option<Value>)>> {
+        let binding = tile.get("gestures")?.get(gesture)?;
+        let steps = match binding {
+            Value::Array(steps) => steps.iter().collect(),
+            step => vec![step],
+        };
+        let mut done = Vec::new();
+        for step in steps {
+            let Some(action) =
+                (step.get("do").or_else(|| step.get("action"))).and_then(Value::as_str)
+            else {
+                continue;
+            };
+            match action {
+                "tile.default" => done.extend(own()),
+                _ => done.push((action.to_owned(), step.get("with").cloned())),
+            }
+        }
+        Some(done)
+    };
+    let steps = match gesture {
+        "press" => bound("press").unwrap_or_else(own),
+        "long-press" | "double-press" => bound(gesture)
+            .or_else(|| bound("press"))
+            .unwrap_or_else(own),
+        _ => bound(gesture).unwrap_or_default(),
+    };
+    let mut reached = BTreeSet::new();
+    let mut followed = BTreeSet::new();
+    for (action, with) in steps {
+        guarded_steps(&action, with.as_ref(), merged, &mut followed, &mut reached);
+    }
+    reached
+}
+
+/// Adds to `reached` the step `action` with `with` where it is one of [`GUARDED_ACTIONS`], and, for `scene.run`, those
+/// of the scene's steps and of the scenes they run, each scene once.
+fn guarded_steps(
+    action: &str,
+    with: Option<&Value>,
+    merged: &Written,
+    followed: &mut BTreeSet<String>,
+    reached: &mut BTreeSet<(String, String)>,
+) {
+    if guarded(action).is_some() {
+        reached.insert((
+            action.to_owned(),
+            with.map(Value::to_string).unwrap_or_default(),
+        ));
+        return;
+    }
+    let Some(key) = (with
+        .and_then(|with| with.get("scene"))
+        .and_then(Value::as_str))
+    .filter(|_| action == "scene.run") else {
+        return;
+    };
+    if !followed.insert(key.to_owned()) {
+        return;
+    }
+    let steps = (merged.get("scenes"))
+        .and_then(|scenes| scenes.get(key))
+        .and_then(|scene| scene.get("steps"));
+    let mut done = Vec::new();
+    if let Some(steps) = steps {
+        steps_of(steps, "", &mut done);
+    }
+    for (_, action, with) in done {
+        guarded_steps(&action, with.as_ref(), merged, followed, reached);
+    }
 }
 
 /// `refused`, a refusal of `edit`, which detaches `key` from a list of a mode or a profile ([`Compiled::detached`]),
@@ -750,6 +847,10 @@ fn put(into: &mut Value, path: &[String], value: &Value) {
         *into = Value::Object(serde_json::Map::new());
     }
     if let Some(map) = into.as_object_mut() {
+        if rest.is_empty() && value.as_object().is_some_and(is_marker) {
+            map.remove(first);
+            return;
+        }
         put(map.entry(first.clone()).or_insert(Value::Null), rest, value);
     }
 }

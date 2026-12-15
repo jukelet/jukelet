@@ -2250,3 +2250,76 @@ fn a_label_that_is_a_hidden_profile_s_key_tells_nothing() {
     assert_eq!(dad.replace("dad", "zzz"), other);
     assert_eq!(home(&folder), written);
 }
+
+/// What a gesture does as it runs is judged, not only the steps written: a tile that switches the profile but whose
+/// press goes back reaches the switch again when the press is unbound or bound to `tile.default`, and a token's call
+/// that does either waits for a person (ADR 0023, F-MCP-7); a binding after which no gesture reaches anything guarded
+/// it did not is made at once.
+#[test]
+fn a_token_s_call_that_lets_a_gesture_reach_a_guarded_action_waits() {
+    let written = WRITTEN.replace(
+        "      zebra:",
+        "      sw:\n        order: 15\n        label: Sw\n        action: profile.switch\n        with: { profile: leo }\n        gestures: { press: { action: nav.back } }\n      zebra:",
+    );
+    let folder = folder("gesture-reaches");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let token = member
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let bind = |gesture: Gesture, action: &str| BindTile {
+        screen: key("music"),
+        tile: key("sw"),
+        gesture,
+        action: Binding::Steps(vec![ActionStep {
+            action: action.into(),
+            with: None,
+        }]),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let unbind = UnbindTile {
+        screen: key("music"),
+        tile: key("sw"),
+        gesture: Gesture::Press,
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let refused = node.tile_unbind(&token, &unbind).unwrap_err();
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("confirmation-needed"),
+        "{refused:?}"
+    );
+    let refused = node
+        .tile_bind(&token, &bind(Gesture::Press, "tile.default"))
+        .unwrap_err();
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("confirmation-needed"),
+        "{refused:?}"
+    );
+    assert_eq!(home(&folder), written);
+    // A long press now does what the press does, going back; bound to `say.time` it reaches nothing guarded.
+    let made = node
+        .tile_bind(&token, &bind(Gesture::LongPress, "say.time"))
+        .unwrap();
+    assert!(made.step.is_some(), "{made:?}");
+}
