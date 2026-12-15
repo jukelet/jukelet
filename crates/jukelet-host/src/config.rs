@@ -1218,6 +1218,12 @@ impl Layers {
         })
     }
 
+    /// The merge of the layers as they are written, before templates make their rules: where a rule names its
+    /// template and the values it gives it.
+    pub fn merged_as_written(&self) -> Result<Map<String, Value>, Vec<Diagnostic>> {
+        Ok(self.written()?.merged.document)
+    }
+
     /// The layers below the household's documents: the defaults and the packs.
     fn below(&self) -> Layers {
         Layers {

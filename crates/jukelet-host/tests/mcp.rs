@@ -2021,3 +2021,75 @@ fn an_assistant_writes_back_behaviours_keyed_by_profiles_it_is_not_told_of() {
         })
     );
 }
+
+/// What an assistant asks of a profile no station offers, Dad's, is answered as what it asks of a profile there is not,
+/// by every command of the profiles and by a rule whose scope names it; a profile it makes is no profile it names, and
+/// its dry run is answered at once.
+#[test]
+fn a_profile_no_station_offers_is_one_there_is_not_to_the_commands_over_http() {
+    let server = serve_files("profiles-for-an-assistant", household_with_dad());
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control", "administration"]));
+    let answer = |id: u64, name: &str, arguments: Value| -> Value {
+        call(
+            at,
+            &secret,
+            modern(
+                id,
+                "tools/call",
+                json!({ "name": name, "arguments": arguments }),
+            ),
+        )
+        .json()
+    };
+    let asks = |profile: &str| {
+        [
+            (
+                "profile_update",
+                json!({ "profile": profile, "name": "X", "dry-run": true }),
+            ),
+            (
+                "profile_remove",
+                json!({ "profile": profile, "dry-run": true }),
+            ),
+            (
+                "profile_attach-screen",
+                json!({ "profile": profile, "screen": "stories", "dry-run": true }),
+            ),
+            (
+                "profile_detach-screen",
+                json!({ "profile": profile, "screen": "stories", "dry-run": true }),
+            ),
+            (
+                "profile_set-home",
+                json!({ "profile": profile, "screen": "stories", "dry-run": true }),
+            ),
+            (
+                "rule_add",
+                json!({ "template": "sleep-timer", "scope": { "profile": profile }, "dry-run": true }),
+            ),
+        ]
+    };
+    for (id, ((name, dad), (_, ghost))) in (asks("dad").into_iter().zip(asks("ghost"))).enumerate()
+    {
+        let id = 10 * id as u64;
+        let dad = answer(id + 1, name, dad);
+        let ghost = answer(id + 2, name, ghost);
+        assert_eq!(dad["result"]["isError"], true, "{name}: {dad}");
+        let (dad, ghost) = (dad["result"].to_string(), ghost["result"].to_string());
+        assert!(!names(&dad, "dad"), "{name}: {dad}");
+        assert_eq!(
+            dad.replace("dad", "<p>"),
+            ghost.replace("ghost", "<p>"),
+            "{name}"
+        );
+    }
+    let made = answer(
+        100,
+        "profile_create",
+        json!({ "profile": "newbie", "name": "Newbie", "home": "stories", "dry-run": true }),
+    );
+    assert_eq!(made["result"]["isError"], false, "{made}");
+    let text = made["result"]["content"].to_string();
+    assert!(names(&text, "newbie"), "{made}");
+}

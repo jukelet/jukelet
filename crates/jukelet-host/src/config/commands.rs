@@ -6,6 +6,24 @@
 //! the node makes as `config.change` makes its own, so that the configuration that results is validated as a whole
 //! and written into the household's documents in place. This module only reads and answers edits; it neither reads
 //! files nor validates more than it needs to say what it would change.
+//!
+//! The profiles, items, collections and rules have modules of their own ([`profiles`], [`items`], [`collections`],
+//! [`rules`]), built on what this one has.
+
+mod collections;
+mod items;
+mod profiles;
+mod rules;
+
+pub use collections::{
+    add_to_collection, create_collection, move_in_collection, remove_collection,
+    remove_from_collection,
+};
+pub use items::update_item;
+pub use profiles::{
+    attach_screen, create_profile, detach_screen, remove_profile, set_home, update_profile,
+};
+pub use rules::{add_rule, remove_rule, update_rule};
 
 use crate::config::withheld::{PRIVATE, keyed_by_profiles, profiles_named, stand_in};
 use jukelet_api::behaviour::BehaviourPlace;
@@ -35,6 +53,8 @@ pub type Written = Map<String, Value>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layered {
     pub merged: Written,
+    /// The merge before templates make their rules, where a rule made from a template is written as it names it.
+    pub as_written: Written,
     pub below: Written,
 }
 
@@ -46,6 +66,8 @@ pub struct Context<'a> {
     pub slot_takes: &'a dyn Fn(&str, Grid, Position) -> bool,
     /// What the defaults and the packs say, below the household's documents.
     pub below: &'a Written,
+    /// The configuration merged before templates make their rules ([`Layered::as_written`]).
+    pub as_written: &'a Written,
     /// The grids of the surfaces the node has attached, each once: those a fixed layout is first written for.
     pub grids: &'a [Grid],
     /// Whether a profile, by its key, is one the caller may not be told of: a refusal does not name it.
@@ -92,7 +114,7 @@ fn taken_below(what: &str, key: &str) -> Error {
 }
 
 /// A command made into edits: the key of what it makes or changes, and the edits, in their order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Compiled {
     pub key: String,
     pub edits: Vec<Edit>,
@@ -104,6 +126,9 @@ pub struct Compiled {
     /// `config.change` checks them, as they change what a mode or a profile shows; a refusal names the list. They are
     /// not the caller's to name, so the profiles their paths go through are not asked as the arguments' are.
     pub detached: Vec<Edit>,
+    /// The key of the profile the command makes, which names no profile there is yet: not asked as one the caller
+    /// names, as its arguments' and its edits' profiles are.
+    pub creates: Option<String>,
 }
 
 /// The fields of a placement that say what it stands for: one of them at most.
@@ -636,6 +661,7 @@ pub fn create_screen(
         None => {}
     }
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         edits: vec![set(&["screens", &key], Value::Object(value))],
@@ -746,6 +772,7 @@ pub fn update_screen(
         }
     }
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -838,6 +865,7 @@ pub fn remove_screen(
         }
     }
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached,
         edits: vec![remove(&["screens", &key])],
@@ -895,6 +923,7 @@ pub fn add_tile(
     )];
     placed_edits(&screen_key, &key, &placed, &mut edits);
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -981,6 +1010,7 @@ pub fn update_tile(
         }
     }
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -1011,6 +1041,7 @@ pub fn move_tile(
     }
     placed_edits(&screen_key, &key, &placed, &mut edits);
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -1122,6 +1153,7 @@ pub fn remove_tile(written: &Written, command: &RemoveTile) -> Result<Compiled, 
     let mut cleanup = Vec::new();
     unhidden_everywhere(written, &screen_key, &key, &mut cleanup);
     Ok(Compiled {
+        creates: None,
         key,
         edits,
         cleanup,
@@ -1165,6 +1197,7 @@ pub fn bind_tile(written: &Written, command: &BindTile) -> Result<Compiled, Erro
         .collect();
     let gesture = gesture_word(command.gesture);
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         edits: vec![set(
@@ -1202,6 +1235,7 @@ pub fn unbind_tile(written: &Written, command: &UnbindTile) -> Result<Compiled, 
         false => Vec::new(),
     };
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -1293,6 +1327,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
         .unwrap_or_default();
     if hidden.iter().any(|hidden| hidden.as_str() == Some(&key)) {
         return Ok(Compiled {
+            creates: None,
             cleanup: Vec::new(),
             detached: Vec::new(),
             key,
@@ -1308,6 +1343,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
     attached.insert("hidden-placements".into(), Value::Array(hidden));
     *entry = Value::Object(attached);
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         edits: vec![set(&["profiles", &profile, "screens"], Value::Array(list))],
@@ -1327,6 +1363,7 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
         _ => Vec::new(),
     };
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key,
@@ -1441,6 +1478,7 @@ pub fn set_behaviour(
     let keys: Vec<&str> = path.iter().map(String::as_str).collect();
     let value = replacing(under(context.below, &keys), value.clone());
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key: behaviour.to_owned(),
@@ -1464,6 +1502,7 @@ pub fn clear_behaviour(
         None => Vec::new(),
     };
     Ok(Compiled {
+        creates: None,
         cleanup: Vec::new(),
         detached: Vec::new(),
         key: behaviour.to_owned(),
@@ -1632,6 +1671,7 @@ mod tests {
                 item: &item,
                 slot_takes: &slot_takes,
                 below: &below,
+                as_written: &Written::new(),
                 grids: &[],
                 hidden: &|_| hidden,
             };
@@ -1713,6 +1753,7 @@ mod tests {
             item: &item,
             slot_takes: &first_key,
             below: &below,
+            as_written: &Written::new(),
             grids: &grids,
             hidden: &|_| false,
         };
@@ -1747,6 +1788,7 @@ mod tests {
             item: &item,
             slot_takes: &no_slot,
             below: &below,
+            as_written: &Written::new(),
             grids: &[],
             hidden: &|_| false,
         };
@@ -1792,6 +1834,7 @@ mod tests {
             item: &item,
             slot_takes: &no_slot,
             below: &below,
+            as_written: &Written::new(),
             grids: &[],
             hidden: &|_| false,
         };

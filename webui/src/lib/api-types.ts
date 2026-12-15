@@ -124,6 +124,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/collection.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `collection.add`: put an item into a static collection, at `position` (counted from 1) or at its end.  With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the configuration's history, which `config.undo` takes back
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["collection.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/collection.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `collection.create`: make a new static collection, with its name and, as wished, its first items, each as `source.search` answers it, by its `source` and `path`, or by its identifier where the node knows the item
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["collection.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/collection.move-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `collection.move-item`: move the item at `from` to `to` in a static collection, both counted from 1; the others keep their order.  With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the configuration's history, which `config.undo` takes back
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["collection.move-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/collection.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `collection.remove`: take a static collection out of the household
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
+         */
+        post: operations["collection.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/collection.remove-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `collection.remove-item`: take the item at `position` (counted from 1) out of a static collection
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["collection.remove-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/config.change": {
         parameters: {
             query?: never;
@@ -324,6 +424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/item.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `item.update`: the name and icon an item is shown with wherever a tile gives none, and whether it is hidden, for everyone or, with `profile`, for one profile (the behaviours `core.label`, `core.icon` and `core.hidden` of the item)
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["item.update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/node.clear-state-replaced": {
         parameters: {
             query?: never;
@@ -504,6 +624,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/profile.attach-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.attach-screen`: a profile has a screen of the library, at the end of its list of screens
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["profile.attach-screen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/profile.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.create`: make a new profile of the household, with its name and its home screen
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["profile.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/profile.detach-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.detach-screen`: a profile no longer has a screen of the library, with the tiles it hid on it
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["profile.detach-screen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/profile.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.remove`: take a profile out of the household
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
+         */
+        post: operations["profile.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/profile.set-home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.set-home`: the screen a profile starts on
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["profile.set-home"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/profile.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `profile.update`: change a profile's name, icon, language, voice, ceiling of the volume keys, whether its history and statistics are kept and when a station goes back from it to its default profile, or take them away with `unset`
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["profile.update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/progress.finish": {
         parameters: {
             query?: never;
@@ -518,6 +758,66 @@ export interface paths {
          * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
          */
         post: operations["progress.finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/rule.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `rule.add`: make a rule from a built-in template, with whom it binds (`scope`) and the values of the template's parameters (`with`), as `{ limit: 3 }` for `daily-count-limit`
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
+         */
+        post: operations["rule.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/rule.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `rule.remove`: take a rule made from a built-in template out of the household or out of a mode
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
+         */
+        post: operations["rule.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/rule.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `rule.update`: change whom a rule made from a built-in template binds, or the values of its parameters: each value of `with` is put in place of the rule's, the others stay, and `unset` takes values away so that the template's defaults apply
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node. A call made with a token waits for a signed-in person to confirm it (`confirmation-pending`, with the confirmation's identifier as the reason), and is made only once that person approves it.
+         */
+        post: operations["rule.update"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1886,6 +2186,33 @@ export interface components {
             until?: string | null;
         };
         /**
+         * @description `rule.add`: make a rule from a built-in template, with whom it binds (`scope`) and the values of the template's
+         *     parameters (`with`), as `{ limit: 3 }` for `daily-count-limit`. With `mode`, the rule is the mode's own, which binds
+         *     only where the mode is active. Without `rule`, its key is made from the template's name, and the answer says it. A
+         *     value the template does not take is refused with the path and the reason.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        AddRule: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description A mode, by its key, whose own rule it is. */
+            mode?: string | null;
+            /** @description The new rule's key: lower-case letters, digits and hyphens. */
+            rule?: string | null;
+            scope: components["schemas"]["RuleScope"];
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            template: components["schemas"]["RuleTemplate"];
+            /** @description The values of the template's parameters, by their names. */
+            with?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * @description `tile.add`: put a new tile on a screen of the library, standing for an item (as `source.search` found it), a
          *     collection, a series or its entries, another screen, a node of a source's tree, or a bare action. It goes where
          *     `at` says, or at the end. Without `tile`, its key is made from its label or what it stands for, and the answer
@@ -1919,6 +2246,44 @@ export interface components {
             session?: string | null;
             /** @description The new tile's key, unique on its screen: lower-case letters, digits and hyphens. */
             tile?: string | null;
+        };
+        /**
+         * @description `collection.add`: put an item into a static collection, at `position` (counted from 1) or at its end.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back.
+         */
+        AddToCollection: {
+            collection: string;
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            item: components["schemas"]["TileItem"];
+            /**
+             * Format: uint32
+             * @description Where it goes, counted from 1; without it, at the end.
+             */
+            position?: number | null;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
+        /**
+         * @description `profile.attach-screen`: a profile has a screen of the library, at the end of its list of screens. A profile
+         *     without a list has every screen already, and one that has the screen changes nothing.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        AttachScreen: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            profile: string;
+            screen: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
         };
         /** @description One edit of a change of the configuration, by its path alone. */
         AuditEdit: {
@@ -2569,6 +2934,71 @@ export interface components {
             profile: string;
         };
         /**
+         * @description `collection.create`: make a new static collection, with its name and, as wished, its first items, each as
+         *     `source.search` answers it, by its `source` and `path`, or by its identifier where the node knows the item. Without
+         *     `collection`, its key is made from its name, and the answer says it. A tile stands for it with
+         *     `content: { collection: <key> }`.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back.
+         */
+        CreateCollection: {
+            /** @description The new collection's key: lower-case letters, digits and hyphens. */
+            collection?: string | null;
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description Its items, in their order: at least one, as a static collection lists. */
+            items: components["schemas"]["TileItem"][];
+            /** @description The name shown to people. */
+            name: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
+        /**
+         * @description `profile.create`: make a new profile of the household, with its name and its home screen. Without `screens` it has
+         *     every screen of the library, those made later too; with them, it has those, its home among them. Without
+         *     `profile`, its key is made from its name, and the answer says it; a key in use, or kept by a pack or the defaults,
+         *     is refused with `key-taken`, whoever has it. A new profile is public: whether it is offered on a station is the
+         *     station's to say, which an administrator changes.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first, and
+         *     nothing is changed until then.
+         */
+        CreateProfile: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description Whether its history is kept, where the household keeps history. */
+            history?: boolean | null;
+            /** @description The screen the profile starts on, by its key. */
+            home: string;
+            icon?: components["schemas"]["TileIcon"] | null;
+            /** @description A language tag, as `pl`; without it, the household's. */
+            language?: string | null;
+            /** @description The name shown to people. */
+            name: string;
+            /** @description The new profile's key: lower-case letters, digits and hyphens. */
+            profile?: string | null;
+            return?: components["schemas"]["ProfileReturn"] | null;
+            /** @description The screens of the library it has, by their keys; its home is put first where it is not among them. */
+            screens?: string[] | null;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            /** @description Whether its interactions are recorded for statistics, where its history is kept. */
+            statistics?: boolean | null;
+            /** @description A voice of the household's speech, by its key; without it, the household's. */
+            voice?: string | null;
+            /**
+             * Format: uint8
+             * @description The highest volume the volume keys go to for it, in per cent.
+             */
+            "volume-max"?: number | null;
+        };
+        /**
          * @description `screen.create`: make a new screen of the library, with its name and, as wished, a layout template and its
          *     layout. It has no tiles yet: `tile.add` puts them on it, and one tile of another screen opens it
          *     (`content: { screen: <key> }`). A profile with a list of its screens sees it once the screen is attached to it.
@@ -2670,6 +3100,25 @@ export interface components {
             stations: string[];
             /** @description The attached surfaces that can be named in the API, in the order of their names, each name once. */
             surfaces: string[];
+        };
+        /**
+         * @description `profile.detach-screen`: a profile no longer has a screen of the library, with the tiles it hid on it. Its home
+         *     screen is refused (`screen-in-use`): another is made its home first. A profile without a list of its screens is
+         *     refused (`screens-list-needed`), as a list made of today's screens would keep it from every screen made later. A
+         *     screen it does not have changes nothing.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        DetachScreen: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            profile: string;
+            screen: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
         };
         /** @description The instance of the configuration that has a device. */
         DeviceInstance: {
@@ -3281,6 +3730,8 @@ export interface components {
             /** @description The source's key in the configuration. */
             source: string;
         };
+        /** @description What of an item `item.update` can take away. */
+        ItemPart: "label" | "icon" | "hidden";
         /** @description Whether an item would play. */
         ItemVerdict: {
             /** @description The badge of the denying restriction's feedback. */
@@ -3497,6 +3948,32 @@ export interface components {
             /** @description Every mode of the configuration, in the order of their keys. */
             modes: components["schemas"]["Named"][];
             station: string;
+        };
+        /**
+         * @description `collection.move-item`: move the item at `from` to `to` in a static collection, both counted from 1; the others keep
+         *     their order.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back.
+         */
+        MoveInCollection: {
+            collection: string;
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /**
+             * Format: uint32
+             * @description The item's position now, counted from 1.
+             */
+            from: number;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            /**
+             * Format: uint32
+             * @description Its position after the move, counted from 1.
+             */
+            to: number;
         };
         /**
          * @description `tile.move`: put a tile elsewhere on its screen (F-SCR-4): before or after another tile, at the end, in the
@@ -3780,6 +4257,15 @@ export interface components {
         Profile: {
             station: string;
         };
+        /** @description What of a profile `profile.update` can take away, so that the household's value applies again. */
+        ProfilePart: "icon" | "language" | "voice" | "volume-max" | "history" | "statistics" | "return";
+        /** @description When a station goes back from a profile to its default one (F-PRF-8). */
+        ProfileReturn: {
+            /** @description How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as `30m` or `4h`. */
+            "after-inactivity": string;
+            /** @description Whether the time does not count while the profile's own session on the station's output starts or plays. */
+            "stay-while-own-session-plays"?: boolean;
+        };
         /** @description The profiles of a station. */
         Profiles: {
             /** @description The profile that listens on the station now. */
@@ -3820,6 +4306,82 @@ export interface components {
         };
         /** @description Why an action was not done. */
         RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy" | "owner-not-active";
+        /**
+         * @description `collection.remove`: take a static collection out of the household. It is refused (`collection-in-use`, which says
+         *     what names it) while a tile stands for it or anything else names it; those are changed first. A collection that a
+         *     pack or the defaults have is removed with the removal marker.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        RemoveCollection: {
+            collection: string;
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
+        /**
+         * @description `collection.remove-item`: take the item at `position` (counted from 1) out of a static collection. A collection may
+         *     be left empty.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back.
+         */
+        RemoveFromCollection: {
+            collection: string;
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /**
+             * Format: uint32
+             * @description The item's position, counted from 1.
+             */
+            position: number;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
+        /**
+         * @description `profile.remove`: take a profile out of the household. Its values for screens, tiles, items and modes
+         *     (`behaviours.profiles.<profile>`) go with it, in the same step, as edits of those sections are checked. It is refused
+         *     (`profile-in-use`, which says what names it) while anything else names it: a station, a rule's scope, a key that
+         *     switches to it, the household's profile; those are changed first. What the node keeps of it, its history and
+         *     progress, is not deleted. A profile that a pack or the defaults have is removed with the removal marker.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        RemoveProfile: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            profile: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
+        /**
+         * @description `rule.remove`: take a rule made from a built-in template out of the household or out of a mode. It is refused
+         *     (`rule-in-use`, which names the rule) while another rule counts with its counter. A rule that a pack or the defaults
+         *     have is removed with the removal marker.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        RemoveRule: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description The mode whose own rule it is. */
+            mode?: string | null;
+            rule: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+        };
         /**
          * @description `screen.remove`: take a screen out of the library, with its tiles. The lists that attach it, a profile's `screens`
          *     and a mode's, give it up in the same step, which needs what `config.change` needs to edit them: the permission to
@@ -4005,6 +4567,19 @@ export interface components {
              */
             value: unknown;
         };
+        /** @description Whom a rule binds: the whole household, a profile, a station or an output (`<output>/<device>`). */
+        RuleScope: "household" | {
+            profile: string;
+        } | {
+            station: string;
+        } | {
+            output: string;
+        };
+        /**
+         * @description The built-in rule templates, whose parameters `config.schema` (`rule-templates`) and `config.get` of the section
+         *     `rule-templates` say.
+         */
+        RuleTemplate: "daily-count-limit" | "daily-time-limit" | "quiet-hours" | "volume-ceiling-by-time" | "schedule" | "return-to-default-profile" | "sleep-timer";
         /**
          * @description `rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies,
          *     the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused
@@ -4306,6 +4881,23 @@ export interface components {
             favourite: boolean;
             item: string;
             profile: string;
+        };
+        /**
+         * @description `profile.set-home`: the screen a profile starts on. A profile with a list of its screens takes only one of them
+         *     (`screen-not-attached`): `profile.attach-screen` attaches it first.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        SetHome: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            profile: string;
+            screen: string;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
         };
         /**
          * @description `user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name
@@ -5168,6 +5760,95 @@ export interface components {
             reason: string;
         };
         /**
+         * @description `item.update`: the name and icon an item is shown with wherever a tile gives none, and whether it is hidden, for
+         *     everyone or, with `profile`, for one profile (the behaviours `core.label`, `core.icon` and `core.hidden` of the
+         *     item). What is not given stays as it is; `unset` takes a value away. The item is named by its identifier, of one the
+         *     node knows: on a screen, among the entries of a series or a collection, or with values of its own already; another
+         *     is refused with `unknown-item`.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back.
+         */
+        UpdateItem: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description Whether it is left out of the screens it is placed on. */
+            hidden?: boolean | null;
+            icon?: components["schemas"]["TileIcon"] | null;
+            /** @description The item's Jukelet identifier (`itm_…`). */
+            item: string;
+            /** @description The name it is shown with. */
+            label?: string | null;
+            /** @description The profile the values are for; without it, everyone's. */
+            profile?: string | null;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            /** @description What to take away from the item. */
+            unset?: components["schemas"]["ItemPart"][];
+        };
+        /**
+         * @description `profile.update`: change a profile's name, icon, language, voice, ceiling of the volume keys, whether its history
+         *     and statistics are kept and when a station goes back from it to its default profile, or take them away with
+         *     `unset`. What is not given stays as it is. Its PIN and whether it is private are not changed here.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first, and
+         *     nothing is changed until then.
+         */
+        UpdateProfile: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            history?: boolean | null;
+            icon?: components["schemas"]["TileIcon"] | null;
+            /** @description A language tag, as `pl`. */
+            language?: string | null;
+            name?: string | null;
+            profile: string;
+            return?: components["schemas"]["ProfileReturn"] | null;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            statistics?: boolean | null;
+            /** @description What to take away from the profile. */
+            unset?: components["schemas"]["ProfilePart"][];
+            /** @description A voice of the household's speech, by its key. */
+            voice?: string | null;
+            /**
+             * Format: uint8
+             * @description The highest volume the volume keys go to for it, in per cent.
+             */
+            "volume-max"?: number | null;
+        };
+        /**
+         * @description `rule.update`: change whom a rule made from a built-in template binds, or the values of its parameters: each value
+         *     of `with` is put in place of the rule's, the others stay, and `unset` takes values away so that the template's
+         *     defaults apply. Its template is not changed: a rule of another template is added, and this one removed.
+         *
+         *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
+         *     configuration's history, which `config.undo` takes back. With a token, a signed-in person confirms it first.
+         */
+        UpdateRule: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
+            /** @description Only answer what would change. */
+            "dry-run"?: boolean;
+            /** @description The mode whose own rule it is. */
+            mode?: string | null;
+            rule: string;
+            scope?: components["schemas"]["RuleScope"] | null;
+            /** @description The editing session the change belongs to, as `config.change` takes it. */
+            session?: string | null;
+            /** @description The names of parameters whose values to take away. */
+            unset?: string[];
+            /** @description Values of the template's parameters, by their names. */
+            with?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * @description `screen.update`: change a screen's name, layout template or layout, or take the template or the layout away
          *     with `unset`. What is not given stays as it is. A layout turned `automatic` keeps the variants of its
          *     fixed layout, for when it is turned `fixed` again. A screen without variants made `fixed` is given its first ones
@@ -5546,6 +6227,306 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SetBehaviour"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "collection.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddToCollection"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "collection.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCollection"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "collection.move-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveInCollection"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "collection.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveCollection"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "collection.remove-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveFromCollection"];
             };
         };
         responses: {
@@ -6178,6 +7159,66 @@ export interface operations {
             };
         };
     };
+    "item.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateItem"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "node.clear-state-replaced": {
         parameters: {
             query?: never;
@@ -6718,6 +7759,366 @@ export interface operations {
             };
         };
     };
+    "profile.attach-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachScreen"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfile"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.detach-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetachScreen"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveProfile"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.set-home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHome"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "profile.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfile"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "progress.finish": {
         parameters: {
             query?: never;
@@ -6738,6 +8139,186 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "rule.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRule"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "rule.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveRule"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "rule.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRule"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
                 };
             };
             /** @description A call made with a token that a person confirms first was not made: the node keeps it, and a signed-in person approves or denies it (`confirmation-pending`, with the confirmation's identifier as the reason, which `confirmation.list` takes). A command of the kind that each operation says waits so, and so does one the node finds to need it once it has read it, as a press that would start a mode. */

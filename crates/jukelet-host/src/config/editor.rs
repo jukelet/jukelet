@@ -365,8 +365,12 @@ impl Editor {
         let below = layers
             .below_household()
             .map_err(|problems| unreadable(&problems))?;
+        let as_written = layers
+            .merged_as_written()
+            .map_err(|problems| unreadable(&problems))?;
         Ok(super::commands::Layered {
             merged: effective.document().clone(),
+            as_written,
             below,
         })
     }

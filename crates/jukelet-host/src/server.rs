@@ -1622,7 +1622,7 @@ async fn perform_command(
 
 /// The commands the node reads by their names, with their bodies as JSON: those that change the configuration one
 /// thing at a time.
-const BY_NAME: [&str; 13] = [
+const BY_NAME: [&str; 28] = [
     CreateScreen::NAME,
     UpdateScreen::NAME,
     RemoveScreen::NAME,
@@ -1636,6 +1636,21 @@ const BY_NAME: [&str; 13] = [
     ShowTile::NAME,
     SetBehaviour::NAME,
     ClearBehaviour::NAME,
+    jukelet_api::profile::CreateProfile::NAME,
+    jukelet_api::profile::UpdateProfile::NAME,
+    jukelet_api::profile::RemoveProfile::NAME,
+    jukelet_api::profile::AttachScreen::NAME,
+    jukelet_api::profile::DetachScreen::NAME,
+    jukelet_api::profile::SetHome::NAME,
+    jukelet_api::item::UpdateItem::NAME,
+    jukelet_api::collection::CreateCollection::NAME,
+    jukelet_api::collection::AddToCollection::NAME,
+    jukelet_api::collection::RemoveFromCollection::NAME,
+    jukelet_api::collection::MoveInCollection::NAME,
+    jukelet_api::collection::RemoveCollection::NAME,
+    jukelet_api::rule::AddRule::NAME,
+    jukelet_api::rule::UpdateRule::NAME,
+    jukelet_api::rule::RemoveRule::NAME,
 ];
 
 /// Whether the body of a command asks for a dry run (`"dry-run": true`).

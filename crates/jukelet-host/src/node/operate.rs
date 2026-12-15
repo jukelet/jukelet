@@ -30,6 +30,7 @@ use jukelet_api::tile::{
 };
 use jukelet_api::tree::ListTree;
 use jukelet_api::{Kind, Operation};
+use jukelet_api::{collection, item, profile, rule};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::screen::ScreenId;
 use serde::Serialize;
@@ -363,6 +364,49 @@ impl Node {
             }
             (Kind::Command, ClearBehaviour::NAME) => {
                 self.behaviour_clear(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::CreateProfile::NAME) => {
+                self.profile_create(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::UpdateProfile::NAME) => {
+                self.profile_update(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::RemoveProfile::NAME) => {
+                self.profile_remove(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::AttachScreen::NAME) => {
+                self.profile_attach_screen(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::DetachScreen::NAME) => {
+                self.profile_detach_screen(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, profile::SetHome::NAME) => {
+                self.profile_set_home(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, item::UpdateItem::NAME) => {
+                self.item_update(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, collection::CreateCollection::NAME) => {
+                self.collection_create(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, collection::AddToCollection::NAME) => {
+                self.collection_add(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, collection::RemoveFromCollection::NAME) => {
+                self.collection_remove_item(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, collection::MoveInCollection::NAME) => {
+                self.collection_move_item(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, collection::RemoveCollection::NAME) => {
+                self.collection_remove(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, rule::AddRule::NAME) => self.rule_add(caller, &read(input)?).map(json),
+            (Kind::Command, rule::UpdateRule::NAME) => {
+                self.rule_update(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, rule::RemoveRule::NAME) => {
+                self.rule_remove(caller, &read(input)?).map(json)
             }
             (Kind::Query, ListScreens::NAME) => self.screen_list(caller, &read(input)?).map(json),
             (Kind::Query, GetScreen::NAME) => self.screen_get(caller, &read(input)?).map(json),

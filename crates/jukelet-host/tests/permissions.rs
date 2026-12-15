@@ -132,8 +132,13 @@ fn table(name: &str) -> &'static str {
         // Each is made into the edits of `config.change`, which are checked by their sections as its are.
         "screen.create" | "screen.update" | "tile.add" | "tile.update" | "tile.move" | "tile.bind"
         | "tile.unbind" | "tile.hide-for" | "tile.show-for" | "behaviour.set" | "behaviour.clear" => "yyypap y",
+        "profile.create" | "profile.update" | "profile.attach-screen" | "profile.detach-screen"
+        | "profile.set-home" | "item.update" | "collection.create" | "collection.add"
+        | "collection.remove-item" | "collection.move-item" => "yyypap y",
         // A removal is not taken back by pressing a key: a token's waits for a person.
-        "screen.remove" | "tile.remove" => "yyypap c",
+        "screen.remove" | "tile.remove" | "profile.remove" | "collection.remove" => "yyypap c",
+        // A rule changes what a profile may hear: a token's waits for a person.
+        "rule.add" | "rule.update" | "rule.remove" => "yyypap c",
         // The history holds the values as written, of every section; taking back another's step is administration. A
         // token neither reads what a person wrote there nor takes back, restores or deletes it.
         "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap c",
@@ -386,6 +391,25 @@ fn example(name: &str) -> Value {
         }
         "behaviour.set" => json!({ "behaviour": "core.next", "value": "none" }),
         "behaviour.clear" => json!({ "behaviour": "core.next" }),
+        "profile.create" => json!({ "name": "Tales", "home": "stories" }),
+        "profile.update" => json!({ "profile": "family", "name": "Tales" }),
+        "profile.remove" => json!({ "profile": "family" }),
+        "profile.attach-screen" | "profile.detach-screen" | "profile.set-home" => {
+            json!({ "profile": "family", "screen": "stories" })
+        }
+        "item.update" => json!({ "item": item, "label": "Tales" }),
+        "collection.create" => {
+            json!({ "name": "Tales", "items": [{ "source": "catalogue", "path": "sam" }] })
+        }
+        "collection.add" => {
+            json!({ "collection": "tales", "item": { "source": "catalogue", "path": "sam" } })
+        }
+        "collection.remove-item" => json!({ "collection": "tales", "position": 1 }),
+        "collection.move-item" => json!({ "collection": "tales", "from": 1, "to": 2 }),
+        "collection.remove" => json!({ "collection": "tales" }),
+        "rule.add" => json!({ "template": "sleep-timer", "scope": "household" }),
+        "rule.update" => json!({ "rule": "nobody-here", "with": { "after": "30m" } }),
+        "rule.remove" => json!({ "rule": "nobody-here" }),
         "series.entries" | "series.restart" | "series.step-back" => {
             json!({ "series": "sam", "profile": "family" })
         }
@@ -492,6 +516,21 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "tile.show-for" => done(node.tile_show_for(caller, &given(name))),
         "behaviour.set" => done(node.behaviour_set(caller, &given(name))),
         "behaviour.clear" => done(node.behaviour_clear(caller, &given(name))),
+        "profile.create" => done(node.profile_create(caller, &given(name))),
+        "profile.update" => done(node.profile_update(caller, &given(name))),
+        "profile.remove" => done(node.profile_remove(caller, &given(name))),
+        "profile.attach-screen" => done(node.profile_attach_screen(caller, &given(name))),
+        "profile.detach-screen" => done(node.profile_detach_screen(caller, &given(name))),
+        "profile.set-home" => done(node.profile_set_home(caller, &given(name))),
+        "item.update" => done(node.item_update(caller, &given(name))),
+        "collection.create" => done(node.collection_create(caller, &given(name))),
+        "collection.add" => done(node.collection_add(caller, &given(name))),
+        "collection.remove-item" => done(node.collection_remove_item(caller, &given(name))),
+        "collection.move-item" => done(node.collection_move_item(caller, &given(name))),
+        "collection.remove" => done(node.collection_remove(caller, &given(name))),
+        "rule.add" => done(node.rule_add(caller, &given(name))),
+        "rule.update" => done(node.rule_update(caller, &given(name))),
+        "rule.remove" => done(node.rule_remove(caller, &given(name))),
         "series.entries" => done(node.series_entries(caller, &given(name))),
         "series.refresh" => done(node.refresh_series(caller, &given(name))),
         "series.restart" => done(node.restart_series(caller, &given(name))),
