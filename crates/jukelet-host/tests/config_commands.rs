@@ -2091,3 +2091,51 @@ fn a_behaviour_that_reaches_a_profile_s_values_is_none() {
     assert_eq!(dad, answers(&mut node, "core.nonsense"));
     assert_eq!(home(&folder), written);
 }
+
+/// A token's key that runs a scene waits for a person where the scene, or a scene it runs, switches the profile, as a
+/// key that switches it itself does (ADR 0023, F-MCP-7); a scene that does nothing guarded is bound at once.
+#[test]
+fn a_token_s_key_that_runs_a_guarded_scene_waits() {
+    let written = WRITTEN.replace(
+        "screens:\n  music:\n",
+        "scenes:\n  evening:\n    steps:\n      - { do: volume.set, with: { percent: 20 } }\n      - { do: profile.switch, with: { profile: leo } }\n  outer:\n    steps: [{ do: scene.run, with: { scene: evening } }]\n  calm:\n    steps: [{ do: volume.set, with: { percent: 10 } }]\nscreens:\n  music:\n",
+    );
+    let folder = folder("guarded-scene");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let everyone = ["family", "leo"].map(key).into_iter().collect();
+    let member = Caller::user("ada", Role::Member, None, BTreeSet::new(), everyone).unwrap();
+    let token = member
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let bind = |scene: &str| BindTile {
+        screen: key("music"),
+        tile: key("zebra"),
+        gesture: Gesture::Press,
+        action: Binding::One(ActionStep {
+            action: "scene.run".into(),
+            with: Some(json!({ "scene": scene })),
+        }),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    for scene in ["evening", "outer"] {
+        let refused = node.tile_bind(&token, &bind(scene)).unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("confirmation-needed"),
+            "{scene}: {refused:?}"
+        );
+    }
+    assert_eq!(home(&folder), written);
+    let made = node.tile_bind(&token, &bind("calm")).unwrap();
+    assert!(made.step.is_some(), "{made:?}");
+}

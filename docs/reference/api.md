@@ -301,11 +301,12 @@ opened by another screen's tile or pressed by a rule is refused (`screen-in-use`
 household's or a mode's, is refused (`tile-in-use`). A `cell` is a key of a fixed layout's variant, its grid written
 as `8x4`; on a screen laid out automatically it is refused (`not-fixed`). With a token, `screen.remove` and
 `tile.remove` wait for a signed-in person to confirm them (`confirmation-pending`), and so does a command that makes a
-key do `profile.switch`, `mode.start`, `mode.stop` or `http.request`, or changes what such a key is given (as
-`tile.bind`, `tile.add` or `tile.update` may), or that changes a profile's own section, as a `tile.hide-for` or a
-behaviour at a profile's own place does, as `config.change`'s edit of it waits. A `dry-run` of any of them waits for no
-one and is answered at once. Approved, such a call is made only while its edits, and what they change as written, are
-what they were when it was kept; otherwise it fails as `changed`.
+key do `profile.switch`, `mode.start`, `mode.stop` or `http.request`, or run a scene that does one (at any depth of
+the scenes it runs), or changes what such a key is given (as `tile.bind`, `tile.add` or `tile.update` may), or that
+changes a profile's own section, as a `tile.hide-for` or a behaviour at a profile's own place does, as
+`config.change`'s edit of it waits. A `dry-run` of any of them waits for no one and is answered at once. Approved, such
+a call is made only while its edits, and what they change as written, are what they were when it was kept; otherwise it
+fails as `changed`.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
