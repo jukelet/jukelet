@@ -2268,11 +2268,11 @@
             "type": "string"
           },
           "patch-withheld": {
-            "description": "Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant\naccess, as an address with a password, which `config.get` leaves out. The change is made all the same, and\n`config.undo` takes it back.",
+            "description": "Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration\ntakes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines\nhold what can grant access, as an address with a password, which `config.get` leaves out. The change is made all\nthe same, and `config.undo` takes it back.",
             "type": "boolean"
           },
           "profiles": {
-            "description": "The household's profiles that the patch's lines name, of those the caller may be told of.",
+            "description": "The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of.",
             "items": {
               "type": "string"
             },

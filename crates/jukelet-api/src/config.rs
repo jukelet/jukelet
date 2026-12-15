@@ -414,12 +414,13 @@ pub struct Edited {
     /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
     /// where it is withheld.
     pub patch: String,
-    /// Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant
-    /// access, as an address with a password, which `config.get` leaves out. The change is made all the same, and
-    /// `config.undo` takes it back.
+    /// Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration
+    /// takes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines
+    /// hold what can grant access, as an address with a password, which `config.get` leaves out. The change is made all
+    /// the same, and `config.undo` takes it back.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub patch_withheld: bool,
-    /// The household's profiles that the patch's lines name, of those the caller may be told of.
+    /// The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<String>,
 }

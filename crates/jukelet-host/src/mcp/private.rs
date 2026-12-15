@@ -447,9 +447,9 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             if names_hidden {
                 return Err(EDITS_OF_PRIVATE);
             }
-            // The node says which of the household's profiles the patch's lines name, of those the caller may be
-            // told of: the patch is withheld where one of them is not offered, as the node withholds it from a
-            // caller who may not be told of one.
+            // The node says which of the household's profiles the change names, of those the caller may be told of,
+            // read where the configuration takes a profile's key and never from a label: the patch is withheld where
+            // one of them is not offered, as the node withholds it from a caller who may not be told of one.
             let names_unoffered = (answer.get("profiles").and_then(Value::as_array))
                 .is_some_and(|profiles| profiles.iter().any(hidden));
             if names_unoffered {
