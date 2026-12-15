@@ -3827,7 +3827,9 @@ export interface components {
         };
         /**
          * @description `tile.remove`: take a tile off its screen, with where the variants of a fixed layout put it. A tile that a pack
-         *     or the defaults put there is removed with the removal marker, so that it stays away.
+         *     or the defaults put there is removed with the removal marker, so that it stays away. It is refused (`tile-in-use`,
+         *     which names the rule) while a rule, the household's or a mode's, is started by a press on it; the rule is changed
+         *     first.
          *
          *     With `dry-run` the node answers what would change and changes nothing; without it the change is one step of the
          *     configuration's history, which `config.undo` takes back.

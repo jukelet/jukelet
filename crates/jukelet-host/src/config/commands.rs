@@ -795,26 +795,12 @@ pub fn remove_screen(
             }
         }
     }
-    let pressed = |rules: Option<&Map<String, Value>>| -> Option<String> {
-        (rules.into_iter().flatten()).find_map(|(rule, found)| {
-            let press = found.pointer("/when/press").and_then(Value::as_str)?;
-            (press.rsplit_once('/').map(|(screen, _)| screen) == Some(key.as_str()))
-                .then(|| rule.clone())
-        })
-    };
-    if let Some(rule) = pressed(section("rules")) {
-        return Err(in_use(format!(
-            "the rule '{rule}' is started by a press on it"
-        )));
+    let on_screen = |press: &str| press.rsplit_once('/').map(|(screen, _)| screen) == Some(&key);
+    if let Some(rule) = pressed_rule(written, on_screen) {
+        return Err(in_use(format!("{rule} is started by a press on it")));
     }
     let mut cleanup = Vec::new();
     for (mode, found) in section("modes").into_iter().flatten() {
-        let rules = found.get("rules").and_then(Value::as_object);
-        if let Some(rule) = pressed(rules) {
-            return Err(in_use(format!(
-                "the rule '{rule}' of the mode '{mode}' is started by a press on it"
-            )));
-        }
         let Some(list) = found.get("screens").and_then(Value::as_array) else {
             continue;
         };
@@ -1084,11 +1070,40 @@ fn without_hidden(list: &[Value], screen_key: &str, tile: &str) -> Option<Vec<Va
     changed.then_some(list)
 }
 
-/// `tile.remove`.
+/// The rule, of the household or of a mode, that a press `pressed` picks out starts (its `when.press`, written
+/// `<screen>/<tile>`), said as a refusal says it: "the rule 'r'", or "the rule 'r' of the mode 'm'".
+fn pressed_rule(written: &Written, pressed: impl Fn(&str) -> bool) -> Option<String> {
+    let started = |rules: Option<&Value>| -> Option<String> {
+        (rules.and_then(Value::as_object).into_iter().flatten()).find_map(|(rule, found)| {
+            let press = found.pointer("/when/press").and_then(Value::as_str)?;
+            pressed(press).then(|| rule.clone())
+        })
+    };
+    if let Some(rule) = started(written.get("rules")) {
+        return Some(format!("the rule '{rule}'"));
+    }
+    let modes = written.get("modes").and_then(Value::as_object);
+    (modes.into_iter().flatten()).find_map(|(mode, found)| {
+        let rule = started(found.get("rules"))?;
+        Some(format!("the rule '{rule}' of the mode '{mode}'"))
+    })
+}
+
+/// `tile.remove`. A tile a rule is started by a press on, of the household's or of a mode's, is refused with
+/// `tile-in-use`, as `screen.remove` refuses a screen: the rule is the household's to change first.
 pub fn remove_tile(written: &Written, command: &RemoveTile) -> Result<Compiled, Error> {
     let screen_key = command.screen.to_string();
     let key = command.tile.to_string();
     tile(written, &screen_key, &key)?;
+    let press = format!("{screen_key}/{key}");
+    if let Some(rule) = pressed_rule(written, |pressed| pressed == press) {
+        return Err(refused(
+            "tile-in-use",
+            format!(
+                "the tile '{key}' of the screen '{screen_key}' cannot be removed: {rule} is started by a press on it"
+            ),
+        ));
+    }
     let screen = screen(written, &screen_key)?;
     let mut edits = vec![remove(&["screens", &screen_key, "placements", &key])];
     for (variant, tiles) in variants(screen) {

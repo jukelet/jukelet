@@ -90,15 +90,20 @@ fn folder(name: &str) -> PathBuf {
 /// documents.
 fn start(name: &str) -> (Node, PathBuf) {
     let folder = folder(name);
-    let config = Layers::read(&folder).unwrap().config().unwrap();
+    (start_in(&folder), folder)
+}
+
+/// A node of the household whose documents are in `folder`, as [`start`] makes it.
+fn start_in(folder: &Path) -> Node {
+    let config = Layers::read(folder).unwrap().config().unwrap();
     let plugins = Simulators::default();
     plugins.accounts.sign_in("family");
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     node.take_events();
-    let mut editor = Editor::new(&folder);
+    let mut editor = Editor::new(folder);
     editor.start(config.configuration_history).unwrap();
     node.set_configuration(Box::new(Kept { editor, plugins }));
-    (node, folder)
+    node
 }
 
 fn home(folder: &Path) -> String {
@@ -1964,4 +1969,51 @@ fn a_word_for_a_profile_names_none() {
         .unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
     assert_eq!(home(&folder), WRITTEN);
+}
+
+/// A tile that a rule is started by a press on, of the household's or of a mode's, is refused with `tile-in-use`
+/// and nothing is written, as `screen.remove` refuses a screen; a tile no rule is pressed on is removed.
+#[test]
+fn a_tile_a_rule_is_pressed_on_is_refused() {
+    let written = WRITTEN.replace(
+        "screens:\n  music:\n",
+        "rules:\n  hush:\n    scope: household\n    when: { press: music/tune }\n    then: [{ do: volume.set, with: { percent: 20 } }]\nmodes:\n  night:\n    name: Night\n    rules:\n      quiet:\n        scope: household\n        when: { press: music/zebra }\n        then: [{ do: volume.set, with: { percent: 10 } }]\nscreens:\n  music:\n",
+    );
+    assert!(written.contains("hush:") && written.contains("quiet:"));
+    let folder = folder("tile-pressed");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let local = Caller::local();
+    let remove = |tile: &str| RemoveTile {
+        screen: key("music"),
+        tile: key(tile),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let refused = node.tile_remove(&local, &remove("tune")).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("tile-in-use"));
+    assert_eq!(
+        refused.message,
+        "the tile 'tune' of the screen 'music' cannot be removed: the rule 'hush' is started by a press on it"
+    );
+    let refused = node.tile_remove(&local, &remove("zebra")).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("tile-in-use"));
+    assert_eq!(
+        refused.message,
+        "the tile 'zebra' of the screen 'music' cannot be removed: the rule 'quiet' of the mode 'night' is started by a press on it"
+    );
+    assert_eq!(home(&folder), written);
+    // A tile no rule is pressed on is removed.
+    node.tile_remove(
+        &local,
+        &RemoveTile {
+            screen: key("grid"),
+            tile: key("one"),
+            dry_run: true,
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
 }
