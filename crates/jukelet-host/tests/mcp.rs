@@ -1737,3 +1737,153 @@ fn a_command_for_an_assistant_is_judged_as_config_get_judges_one() {
     );
     assert!(plain.get("judged-for-assistant").is_none(), "{plain}");
 }
+
+/// F-MCP-1, ADR 0023: what a token is listed is exactly what the permission code lets it call. For a user of each
+/// role and a token of each set of scopes, made with `token.make` on a node and listed over `/mcp`, the tools are
+/// those of the catalogue whose operations `permissions::callable` gives a caller built from that user's role and
+/// the token's scopes, as `session.status` tells them: what a token may call at once and what waits for a person
+/// are listed, what a token never makes is not. A tool of the catalogue that is not listed is refused when called,
+/// without asking the node. An operation's permission, or what a token may do with it, that changes on one side and
+/// not on the other fails here.
+#[test]
+fn a_token_of_each_scope_is_listed_exactly_what_the_permission_code_allows() {
+    use jukelet_api::ByToken;
+    use jukelet_api::token::Scope;
+    use jukelet_host::caller::{Caller, Grants, Role};
+    use jukelet_host::mcp::catalogue;
+    use jukelet_host::permissions;
+    use std::collections::BTreeSet;
+
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("cleo", Role::Member, "made-up password")
+        .unwrap();
+    users
+        .create("bob", Role::Guest, "made-up password")
+        .unwrap();
+    let server = Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+
+    let offered = catalogue::tools();
+    let words = [
+        (Scope::Read, "read"),
+        (Scope::Control, "control"),
+        (Scope::Administration, "administration"),
+    ];
+    let mut id = 0;
+    for (person, role) in [
+        ("ada", Role::Administrator),
+        ("cleo", Role::Member),
+        ("bob", Role::Guest),
+    ] {
+        for bits in 1..8_usize {
+            let set: Vec<(Scope, &str)> = (0..3)
+                .filter(|bit| bits & (1 << bit) != 0)
+                .map(|bit| words[bit])
+                .collect();
+            let scopes: Vec<Scope> = set.iter().map(|(scope, _)| *scope).collect();
+            let named: Vec<&str> = set.iter().map(|(_, word)| *word).collect();
+            let what = format!("{person}'s token of {}", named.join(" + "));
+
+            // What the permission code lets such a token call: the node's own caller of a token, built here from
+            // the user's role and the token's scopes alone.
+            let limit = Grants::of_token(&scopes, None, &BTreeSet::new());
+            let caller = Caller::user(person, role, None, BTreeSet::new(), BTreeSet::new())
+                .unwrap()
+                .with_token("assistant", &limit)
+                .unwrap();
+            let callable = permissions::callable(&caller, Some(false));
+            let expected: BTreeSet<String> = (offered.iter())
+                .filter(|tool| callable.contains(&tool.operation))
+                .map(|tool| tool.name.clone())
+                .collect();
+
+            let secret = token_named(at, person, &format!("assistant-{bits}"), json!(named));
+            id += 1;
+            let listed = call(at, &secret, modern(id, "tools/list", json!({}))).json();
+            let listed: BTreeSet<String> = tool_names(&listed).into_iter().collect();
+            assert_eq!(
+                listed, expected,
+                "{what}: the tools listed (left) are not those the permission code allows (right)"
+            );
+
+            for tool in &offered {
+                let on = listed.contains(&tool.name);
+                // What a token never makes is never listed; what a person confirms first is listed only as a
+                // command, whose call waits for that person.
+                match tool.by_token {
+                    ByToken::Never => {
+                        assert!(!on, "{what}: {} is never made with a token", tool.name)
+                    }
+                    ByToken::Confirmed if on => assert_eq!(
+                        tool.kind,
+                        jukelet_api::Kind::Command,
+                        "{what}: {} waits for a person, which no query does",
+                        tool.name
+                    ),
+                    _ => {}
+                }
+                // Listed or not, as the operation's permission and what a token may do with it say.
+                let (_, permission) = permissions::of(tool.operation).unwrap();
+                let permitted =
+                    match permissions::permit(&caller, tool.operation, permission, Some(false)) {
+                        Ok(()) => true,
+                        Err(refused) => {
+                            tool.kind == jukelet_api::Kind::Command
+                                && refused.reason.as_deref()
+                                    == Some(permissions::CONFIRMATION_NEEDED)
+                        }
+                    };
+                if on {
+                    assert!(
+                        permitted,
+                        "{what}: {} is listed and not permitted",
+                        tool.name
+                    );
+                    continue;
+                }
+                // Permitted and not listed only where the call names a profile and the token may view or act as
+                // none, which `permit` cannot know before it reads the call.
+                if permitted {
+                    let names_a_profile = matches!(
+                        permission,
+                        jukelet_api::Permission::ViewProfile
+                            | jukelet_api::Permission::ControlProfile
+                    );
+                    let grants = caller.grants();
+                    assert!(
+                        names_a_profile
+                            && grants.see_profiles == jukelet_host::caller::Access::none()
+                            && (permission == jukelet_api::Permission::ViewProfile
+                                || grants.activate_private == jukelet_host::caller::Access::none()),
+                        "{what}: {} is permitted ({permission:?}, {:?}) and not listed",
+                        tool.name,
+                        tool.by_token
+                    );
+                }
+                // A tool not listed is refused before the node is asked.
+                id += 1;
+                let unlisted = json!({ "name": tool.name, "arguments": {} });
+                let refused = call(at, &secret, modern(id, "tools/call", unlisted)).json();
+                assert_eq!(
+                    refused["error"]["code"], -32602,
+                    "{what}: {}: {refused}",
+                    tool.name
+                );
+                assert!(
+                    (refused["error"]["message"].as_str().unwrap())
+                        .starts_with(&format!("Tool not offered: {}", tool.name)),
+                    "{what}: {refused}"
+                );
+            }
+        }
+    }
+}
