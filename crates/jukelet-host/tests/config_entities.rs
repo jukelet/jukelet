@@ -750,7 +750,7 @@ fn a_key_the_node_runs_is_not_given_to_a_new_profile() {
         "profile.create",
         json!({ "profile": "leo", "name": "X", "home": "music" }),
     );
-    for key in ["household", "active", "profile", "private"] {
+    for key in ["household", "active", "profile", "private", "private-2"] {
         let error = refused(
             &mut node,
             &folder,
@@ -777,6 +777,17 @@ fn a_key_the_node_runs_is_not_given_to_a_new_profile() {
     )
     .unwrap();
     assert_eq!(made.key, "household-2", "{made:?}");
+    // A name whose key would stand for a private profile's is given one of its own kind.
+    for name in ["Private", "Private 7"] {
+        let made = command(
+            &mut node,
+            &local,
+            "profile.create",
+            json!({ "name": name, "home": "music", "dry-run": true }),
+        )
+        .unwrap();
+        assert_eq!(made.key, "profile-2", "{name}: {made:?}");
+    }
 }
 
 /// A condition counts with a counter by its name, which only a rule of the household's keeps: a rule is in use where
@@ -843,4 +854,47 @@ rules:
         "rule.remove",
         json!({ "rule": "bedtime" }),
     );
+}
+
+/// A member removes Leo's profile, whose values on a screen sit beside Dad's, which the member may not be told of:
+/// Leo's go with it, Dad's stay, and nothing of the answer names Dad; the step is taken back as it was made.
+#[test]
+fn a_profile_is_removed_beside_the_values_of_a_hidden_one() {
+    let (_, folder) = start("remove-beside-hidden");
+    let written = home(&folder)
+        .replace(
+            "    selectable-profiles: [family, leo]\n",
+            "    selectable-profiles: [family]\n",
+        )
+        .replace("    scope: { profile: leo }\n", "    scope: household\n")
+        .replace(
+            "        leo: { core.next: none }\n",
+            "        leo: { core.next: none }\n        dad: { core.next: group }\n",
+        );
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let mut editor = Editor::new(&folder);
+    editor.start(true).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = member();
+    let arguments = json!({ "profile": "leo" });
+    let previewed = command(
+        &mut node,
+        &member,
+        "profile.remove",
+        with_dry_run(&arguments),
+    )
+    .unwrap();
+    let made = command(&mut node, &member, "profile.remove", arguments).unwrap();
+    assert!(made.made, "{made:?}");
+    assert_eq!(made.edits, previewed.edits);
+    let answer = serde_json::to_string(&made).unwrap();
+    assert!(!names(&answer, "dad"), "{answer}");
+    let now = home(&folder);
+    assert!(!now.contains("leo: { core.next: none }"), "{now}");
+    assert!(now.contains("dad: { core.next: group }"), "{now}");
+    node.config_undo(&member, &Undo { session: None }).unwrap();
+    assert_eq!(home(&folder), written);
 }
