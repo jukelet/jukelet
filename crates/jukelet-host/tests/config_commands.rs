@@ -1930,8 +1930,7 @@ fn a_listed_screen_is_removed_and_undone_and_a_home_screen_is_refused() {
         );
         assert_eq!(
             refused.message,
-            "'extra' is in the screens of a profile, and an edit of 'profiles' needs the permission to manage every \
-             profile, private ones too"
+            "'extra' is in the screens of a profile that this caller may not edit"
         );
     }
     assert_eq!(home(&folder), written);

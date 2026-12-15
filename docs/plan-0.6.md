@@ -1315,15 +1315,18 @@ flowchart LR
   Unlike `tile.remove`'s, these edits change what a mode or a profile shows, so they need what `config.change`'s edits
   of them need, the permission to edit rules for a mode's list and to manage the profile (every profile, for a private
   one) for a profile's, with a token's confirmed by a person; a refusal names the list, `'extra' is in the screens of
-  the mode 'night', and …`, a profile the caller may not be told of as "a profile". They are no references, so
-  `config.undo` asks for them too (the eleventh review). What names the screen alone refuses it with `screen-in-use`,
-  which says the kind: a profile's `home` (the profile unnamed where the caller may not be told of it), a mode's only
-  screen (a mode without screens shows the profile's), a tile of another screen that opens it (the tile unnamed where it
-  is `private`) and a rule started by a press on it. A jump is refused rather than its tile removed: taking away a key
-  of another screen is a change the household asks for itself (the eighth review). `tile.remove` of a tile that a rule
-  is started by a press on, `rules.*.when.press` or `modes.*.rules.*.when.press`, is refused with `tile-in-use`, which
-  names the rule, rather than failing the configuration's check (the ninth review). Taken as recommended, to be put to
-  the owner. Reason: a list of screens is the profile's, so who sees a tile is said where the configuration says it.
+  the mode 'night', and …`. For a profile the caller may not be told of, the refusal keeps its kind and reason and says
+  only `'extra' is in the screens of a profile that this caller may not edit`, with nothing of the permission's text or
+  the edit's path, which said that the profile is private (the twelfth review). What it still tells, accepted, is that
+  some profile the caller cannot edit holds the screen, not which. They are no references, so `config.undo` asks for
+  them too (the eleventh review). What names the screen alone refuses it with `screen-in-use`, which says the kind: a
+  profile's `home` (the profile unnamed where the caller may not be told of it), a mode's only screen (a mode without
+  screens shows the profile's), a tile of another screen that opens it (the tile unnamed where it is `private`) and a
+  rule started by a press on it. A jump is refused rather than its tile removed: taking away a key of another screen is
+  a change the household asks for itself (the eighth review). `tile.remove` of a tile that a rule is started by a press
+  on, `rules.*.when.press` or `modes.*.rules.*.when.press`, is refused with `tile-in-use`, which names the rule, rather
+  than failing the configuration's check (the ninth review). Taken as recommended, to be put to the owner. Reason: a
+  list of screens is the profile's, so who sees a tile is said where the configuration says it.
 - **D597**, **Where a behaviour is set (ADR 0010):** the household (`behaviours`), an item type of it or of a profile
   (`behaviours.<type>`), a profile, a screen, a tile, an item, each but the household's optionally for one profile; an
   item type with a screen or an item, a tile without its screen, and a screen with an item are refused with `malformed`.
