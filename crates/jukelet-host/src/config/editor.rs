@@ -363,7 +363,7 @@ impl Editor {
         // Each hidden key written is put out of the way, as a key that is nowhere in the documents.
         let all: String = after.values().cloned().collect::<Vec<_>>().join("\n");
         let mut swaps: Vec<(String, String)> = Vec::new();
-        for (_, key) in &written {
+        for super::withheld::WrittenKey { key, .. } in &written {
             if swaps.iter().any(|(_, known)| known == key) {
                 continue;
             }

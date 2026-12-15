@@ -117,7 +117,8 @@ how one is written. Where its token may change the configuration, it reads the c
 it, with where each value is written: with a token the screens only, which a token may change without a person's
 confirmation, and without a token every section, the household's profiles among them. What grants access, as a password
 or a token in an address or a header, is left out, as the API leaves it out. A profile it is not told of is not shown:
-where a value names it, as a rule written for that profile, its key reads `private`, and the name of a file or a folder
+where a value names it, as a rule written for that profile, its key reads `private`, so does it where a screen's or a
+tile's behaviours are written for that profile (`private-2` and on for a second one), and the name of a file or a folder
 named after it is not given. The node judges this, as it knows every profile, also for a token that is shown the screens
 alone. A name the household chose is shown as written, so a rule or a screen called after someone keeps that name. What
 it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item that a key of

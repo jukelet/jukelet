@@ -15,7 +15,11 @@
 //!   and password before its host, its query and fragment, and a segment of its path that looks like a token;
 //! - a text that names a profile the caller may not be told of, as the value of `profile`, `profiles`,
 //!   `default-profile`, `selectable-profiles` or `favourites-of` does, which reads `private`, as a device shows it;
-//!   the same words as the key of a screen or an item elsewhere are that thing's.
+//!   the same words as the key of a screen or an item elsewhere are that thing's;
+//! - the key of such a profile in a map keyed by profiles ([`keyed_by_profiles`]), as a screen's, a tile's or an
+//!   item's behaviours for one profile are written (`behaviours.profiles.<profile>`, `items.<item>.profiles.<profile>`):
+//!   the entry stays listed, under `private`, or `private-2`, `private-3` and on where several are in one map, in the
+//!   map's order and never a key the map has already ([`stand_in`]).
 //!
 //! A secret written plainly elsewhere, as in a request's body or under a member named otherwise, is not recognised,
 //! as the log does not recognise it.
@@ -101,14 +105,20 @@ fn names_a_secret(value: &Value) -> bool {
     matches!(value, Value::Object(map) if map.len() == 1 && map.get("secret").is_some_and(Value::is_string))
 }
 
-/// Leaves out of `document` what the rules of this module say, in place, and puts the path of each value it changed
-/// into `withheld`. `hidden` are the keys of the profiles the caller may not be told of.
+/// The entries of maps keyed by profiles whose keys [`withhold`] wrote in place of a profile's, each by its path as
+/// written and its path as shown (`…, profiles, dad` and `…, profiles, private`).
+pub type Renamed = Vec<(Vec<String>, Vec<String>)>;
+
+/// Leaves out of `document` what the rules of this module say, in place, and puts the path of each value it changed,
+/// and of each entry whose key it changed, as the caller is shown it, into `withheld`. `hidden` are the keys of the
+/// profiles the caller may not be told of. Answers the entries whose keys it changed, so that what says where a value
+/// is written says it by the path the caller is shown ([`rename_origins`]).
 pub fn withhold(
     document: &mut Map<String, Value>,
     hidden: &BTreeSet<String>,
     withheld: &mut Vec<Vec<String>>,
-) {
-    withhold_untold(document, &|key| !hidden.contains(key), withheld);
+) -> Renamed {
+    withhold_untold(document, &|key| !hidden.contains(key), withheld)
 }
 
 /// [`withhold`] with the profiles the caller may be told of, `told`, in place of those it may not: every other key
@@ -118,18 +128,66 @@ pub fn withhold_untold(
     document: &mut Map<String, Value>,
     told: &dyn Fn(&str) -> bool,
     withheld: &mut Vec<Vec<String>>,
-) {
+) -> Renamed {
     let mut walk = Walk {
         path: Vec::new(),
+        shown: Vec::new(),
         told,
         withheld,
         by_value: false,
+        renamed: Vec::new(),
     };
-    for (key, value) in document.iter_mut() {
-        walk.path.push(key.clone());
-        walk.value(value, Within::default());
-        walk.path.pop();
+    walk.document(document);
+    walk.renamed
+}
+
+/// `origins` with the path of each value within an entry [`withhold`] renamed (`renamed`) as the caller is shown it,
+/// so that where a value is written does not name the profile its entry is keyed by.
+pub fn rename_origins(origins: &mut [jukelet_api::config::Origin], renamed: &Renamed) {
+    for origin in origins {
+        origin.path = shown_path(&origin.path, renamed, true);
     }
+}
+
+/// `path` with an entry's key [`withhold`] renamed put in, by `renamed`: as the caller is shown it (`to_shown`), or as
+/// it is written.
+fn shown_path(path: &[String], renamed: &Renamed, to_shown: bool) -> Vec<String> {
+    let found = renamed.iter().find_map(|(written, shown)| {
+        let (from, to) = match to_shown {
+            true => (written, shown),
+            false => (shown, written),
+        };
+        path.starts_with(from).then_some((from.len(), to))
+    });
+    match found {
+        Some((length, to)) => to.iter().chain(&path[length..]).cloned().collect(),
+        None => path.to_vec(),
+    }
+}
+
+/// Whether the map at `path` is keyed by profiles: a rung's values for one profile (ADR 0010), `behaviours.profiles`
+/// of a screen, a tile or a collection, and `items.<item>.profiles` ("Behaviours as built"). The section `profiles` is
+/// not judged so: a profile the caller may not be told of is left out of it whole.
+pub fn keyed_by_profiles(path: &[String]) -> bool {
+    match path {
+        [.., before, last] if last == "profiles" => {
+            before == "behaviours" || (path.len() == 3 && path[0] == "items")
+        }
+        _ => false,
+    }
+}
+
+/// Whether `key` is what stands for a profile's key as the key of an entry ([`withhold`]): `private`, or `private-2`,
+/// `private-3` and on. Such a key is not taken for a profile's, as `private` is not where a value names one: it was
+/// withheld already, or names no profile, as validation refuses a profile keyed so.
+pub fn stand_in(key: &str) -> bool {
+    key == PRIVATE
+        || key.strip_prefix("private-").is_some_and(|number| {
+            !number.is_empty()
+                && number.bytes().all(|digit| digit.is_ascii_digit())
+                && !number.starts_with('0')
+                && number != "1"
+        })
 }
 
 /// Whether the value `value` set at `path` of the configuration holds what [`withhold`] leaves out of what a caller is
@@ -205,7 +263,7 @@ fn document_name(document: &str, folder: Option<&std::path::Path>) -> String {
 /// being a run of letters `a` to `z` and digits, in any case, and every other character, a space or an apostrophe
 /// too, lying between two. So `dad.yaml`, `Dad screens.yaml`, `dad's.yaml` and `profiles/big-sister/home.yaml` name
 /// `dad` and `big-sister`, and `/home/jana/household.yaml` does not name `ana`.
-fn names(document: &str, key: &str) -> bool {
+pub(crate) fn names(document: &str, key: &str) -> bool {
     let words = |text: &str| -> Vec<String> {
         let text = text.to_lowercase();
         (text.split(|letter: char| !(letter.is_ascii_lowercase() || letter.is_ascii_digit())))
@@ -310,19 +368,85 @@ fn reserved(member: &str, play: bool, text: &str) -> bool {
     }
 }
 
+/// Renames, in `map`, a map keyed by profiles, each key that names a profile not `told`, and answers each such key with
+/// what stands for it: `private`, then `private-2`, `private-3` and on, in the map's order, never a key the map keeps.
+/// A key that stands for one already ([`stand_in`]), and a parameter of a template, as `$profile`, are kept.
+pub fn withhold_keys(
+    map: &mut Map<String, Value>,
+    told: &dyn Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    let untold: Vec<String> = (map.keys())
+        .filter(|key| names_a_profile("profiles", false, key) && !stand_in(key) && !told(key))
+        .cloned()
+        .collect();
+    let mut taken: BTreeSet<String> = (map.keys())
+        .filter(|key| !untold.contains(key))
+        .cloned()
+        .collect();
+    let mut number = 1;
+    let mut stand_ins = Vec::new();
+    for key in untold {
+        let shown = loop {
+            let shown = match number {
+                1 => PRIVATE.to_owned(),
+                number => format!("{PRIVATE}-{number}"),
+            };
+            number += 1;
+            if !taken.contains(&shown) {
+                break shown;
+            }
+        };
+        taken.insert(shown.clone());
+        stand_ins.push((key, shown));
+    }
+    if !stand_ins.is_empty() {
+        for (key, value) in core::mem::take(map) {
+            let key = (stand_ins.iter())
+                .find(|(written, _)| *written == key)
+                .map_or(key, |(_, shown)| shown.clone());
+            map.insert(key, value);
+        }
+    }
+    stand_ins
+}
+
 struct Walk<'a> {
+    /// Where the walk is, as written.
     path: Vec<String>,
+    /// Where the walk is, as the caller is shown it: with an entry's key renamed.
+    shown: Vec<String>,
     told: &'a dyn Fn(&str) -> bool,
     withheld: &'a mut Vec<Vec<String>>,
-    /// Whether a value withheld within a list is said by its own path, not the list's.
+    /// Whether what is withheld is said by its own path as written, also within a list, not as the caller is shown
+    /// it: for what judges the documents as they are written.
     by_value: bool,
+    /// The entries whose keys were renamed.
+    renamed: Renamed,
 }
 
 impl Walk<'_> {
+    fn document(&mut self, document: &mut Map<String, Value>) {
+        for (key, value) in document.iter_mut() {
+            self.path.push(key.clone());
+            self.shown.push(key.clone());
+            self.value(value, Within::default());
+            self.path.pop();
+            self.shown.pop();
+        }
+    }
+
+    /// Where the walk is, as what is withheld is said.
+    fn here(&self) -> Vec<String> {
+        match self.by_value {
+            true => self.path.clone(),
+            false => self.shown.clone(),
+        }
+    }
+
     fn withhold(&mut self, within: &Within) {
         let path = match self.by_value {
             true => self.path.clone(),
-            false => within.list.clone().unwrap_or_else(|| self.path.clone()),
+            false => within.list.clone().unwrap_or_else(|| self.shown.clone()),
         };
         if !self.withheld.contains(&path) {
             self.withheld.push(path);
@@ -337,30 +461,45 @@ impl Walk<'_> {
             if requests == "http-requests" && headers == "headers");
         match value {
             Value::Object(map) => {
+                let stand_ins = match keyed_by_profiles(&self.path) {
+                    true => withhold_keys(map, self.told),
+                    false => Vec::new(),
+                };
                 let in_settings = settings(&self.path);
                 let play = map.get("do").and_then(Value::as_str) == Some("play");
                 for (key, value) in map.iter_mut() {
+                    let written = (stand_ins.iter())
+                        .find(|(_, shown)| shown == key)
+                        .map_or_else(|| key.clone(), |(written, _)| written.clone());
                     let below = Within {
-                        secret: within.secret || (in_settings && credential(key)),
-                        member: Some(key.clone()),
+                        secret: within.secret || (in_settings && credential(&written)),
+                        member: Some(written.clone()),
                         list: within.list.clone(),
-                        play: within.play || (play && key == "with"),
+                        play: within.play || (play && written == "with"),
                     };
-                    self.path.push(key.clone());
+                    self.path.push(written.clone());
+                    self.shown.push(key.clone());
+                    if written != *key {
+                        self.renamed.push((self.path.clone(), self.shown.clone()));
+                        self.withhold(&within);
+                    }
                     self.value(value, below);
                     self.path.pop();
+                    self.shown.pop();
                 }
             }
             Value::Array(values) => {
-                let list = within.list.clone().or_else(|| Some(self.path.clone()));
+                let list = within.list.clone().or_else(|| Some(self.here()));
                 for (index, value) in values.iter_mut().enumerate() {
                     let below = Within {
                         list: list.clone(),
                         ..within.clone()
                     };
                     self.path.push(index.to_string());
+                    self.shown.push(index.to_string());
                     self.value(value, below);
                     self.path.pop();
+                    self.shown.pop();
                 }
             }
             // Whether something is on grants nothing.
@@ -394,10 +533,12 @@ impl Walk<'_> {
 /// a whole too; what it writes back as it was shown, `private` in place of a profile's key, is put back first
 /// ([`Withholding::unmasked`]). What grants access is not judged so: a caller that may edit it sets it anew.
 ///
-/// What is withheld is judged where it is: a value that reads `private`, and an element of a list that holds such a
-/// value, as a step of a rule's `then` that plays for a hidden profile. Such an element is known by what it is, not by
-/// where it stands, so the caller may add, change, move and take away the other elements of its list; only the element
-/// itself must stay as written.
+/// What is withheld is judged where it is: a value that reads `private`, an entry of a map keyed by profiles whose key
+/// reads so, as a screen's behaviours for a hidden profile, and an element of a list that holds such a value, as a step
+/// of a rule's `then` that plays for a hidden profile. Such an element is known by what it is, not by where it stands,
+/// so the caller may add, change, move and take away the other elements of its list; only the element itself must stay
+/// as written. Such an entry is known by its key as written: the caller may change the other entries of its map, and
+/// writes the map back with the keys it was shown.
 #[derive(Debug, Clone)]
 pub struct Withholding {
     /// The keys of the profiles the caller may not be told of.
@@ -407,7 +548,8 @@ pub struct Withholding {
 /// What of a document is withheld, by kind.
 #[derive(Debug, Default)]
 struct Hidden {
-    /// The values that read `private`, outside lists, by their paths: a profile's key.
+    /// The values that read `private`, outside lists, by their paths: a profile's key; and the entries of maps keyed
+    /// by profiles whose keys read so, by their paths as written.
     values: Vec<Vec<String>>,
     /// The lists with elements that hold such a value, by their paths, with the indices of those elements.
     lists: std::collections::BTreeMap<Vec<String>, BTreeSet<usize>>,
@@ -419,59 +561,76 @@ type Kept = (Option<Value>, Vec<(Vec<String>, Option<String>)>);
 
 impl Withholding {
     /// The document as the caller is shown it, as far as profiles go: their keys read `private`; with what was
-    /// withheld so.
-    fn shown(&self, document: &Map<String, Value>) -> (Map<String, Value>, Hidden) {
+    /// withheld so, and the entries whose keys were renamed.
+    fn shown(&self, document: &Map<String, Value>) -> (Map<String, Value>, Hidden, Renamed) {
         let mut hidden = Hidden::default();
         let mut shown = document.clone();
         // What grants access is withheld of every caller, and is not this.
-        let secrets = withheld_values(document, &|_| true);
+        let (secrets, _) = withheld_values(document, &|_| true);
         let told = |key: &str| !self.hidden.contains(key);
-        let masked = withheld_values(&shown, &told);
-        withhold(&mut shown, &self.hidden, &mut Vec::new());
+        let (masked, _) = withheld_values(&shown, &told);
+        let renamed = withhold(&mut shown, &self.hidden, &mut Vec::new());
         for path in masked.into_iter().filter(|path| !secrets.contains(path)) {
             match outermost_list(document, &path) {
                 Some((list, index)) => drop(hidden.lists.entry(list).or_default().insert(index)),
                 None => hidden.values.push(path),
             }
         }
-        (shown, hidden)
+        (shown, hidden, renamed)
     }
 
     /// `edits` with each `private` that stands where the caller is shown `private` for a profile's key in `document`,
     /// the documents as they are, put back to that key: what was saved as it was shown changes nothing there. An
     /// element of a list is known by what it is: an element written as one that was shown is put back to what it
-    /// stands for, wherever it now stands in its list.
+    /// stands for, wherever it now stands in its list. The key of an entry the caller is shown in place of a profile's,
+    /// as `private-2`, is put back too, in the paths of the edits and in the maps they write.
     pub fn unmasked(&self, document: &Map<String, Value>, edits: &[Edit]) -> Vec<Edit> {
-        let (shown, _) = self.shown(document);
-        let mut edits = edits.to_vec();
-        for edit in &mut edits {
-            if let Edit::Set { path, value } = edit {
-                unmask(value, &mut path.clone(), &shown, document);
-            }
-        }
-        edits
+        let (shown, _, renamed) = self.shown(document);
+        (edits.iter())
+            .map(|edit| match edit {
+                Edit::Set { path, value } => {
+                    let written = shown_path(path, &renamed, false);
+                    let mut value = value.clone();
+                    let mut at = Places {
+                        written: written.clone(),
+                        shown: path.clone(),
+                    };
+                    unmask(&mut value, &mut at, &shown, document, &renamed);
+                    Edit::Set {
+                        path: written,
+                        value,
+                    }
+                }
+                Edit::Drop { path } => Edit::Drop {
+                    path: shown_path(path, &renamed, false),
+                },
+            })
+            .collect()
     }
 
     /// The values a step that takes the documents from `before` to `after` writes anew where a profile is named that
     /// name no profile the caller may be told of, by their paths, each with the key written: a profile's it may not be
     /// told of, and a key no profile has; where a value is not as it was, and within a list, an element that the list
-    /// had not before, wherever it stood. Both are answered alike ([`super::Editor`] judges them with a key nowhere in
-    /// the documents in their place), so that what the caller may write tells it nothing of which hidden profiles there
-    /// are, also where the configuration does not check that a profile is named, as a plugin's setting `profile`.
+    /// had not before, wherever it stood; and an entry of a map keyed by profiles that the map had not before, keyed
+    /// so. Both are answered alike ([`super::Editor`] judges them with a key nowhere in the documents in their place),
+    /// so that what the caller may write tells it nothing of which hidden profiles there are, also where the
+    /// configuration does not check that a profile is named, as a plugin's setting `profile`. An entry that was there
+    /// is the caller's to keep as it was ([`Withholding::keeps`]), as a value that was there is.
     pub fn written(
         &self,
         before: &Map<String, Value>,
         after: &Map<String, Value>,
-    ) -> Vec<(Vec<String>, String)> {
+    ) -> Vec<WrittenKey> {
         let profiles: BTreeSet<&str> = (after.get("profiles").and_then(Value::as_object))
             .into_iter()
             .flat_map(|profiles| profiles.keys().map(String::as_str))
             .collect();
         let told = |key: &str| profiles.contains(key) && !self.hidden.contains(key);
-        let secrets = withheld_values(after, &|_| true);
+        let (secrets, _) = withheld_values(after, &|_| true);
+        let (values, entries) = withheld_values(after, &told);
         let mut written = Vec::new();
-        for path in withheld_values(after, &told) {
-            if secrets.contains(&path) {
+        for path in values {
+            if secrets.contains(&path) || entries.contains(&path) {
                 continue;
             }
             let Some(key) = at(after, &path).and_then(Value::as_str) else {
@@ -499,7 +658,22 @@ impl Withholding {
                 None => at(before, &path) != at(after, &path),
             };
             if new {
-                written.push((path, key.to_owned()));
+                written.push(WrittenKey {
+                    path,
+                    key: key.to_owned(),
+                    entry: false,
+                });
+            }
+        }
+        for path in entries {
+            if at(before, &path).is_none()
+                && let Some(key) = path.last().cloned()
+            {
+                written.push(WrittenKey {
+                    path,
+                    key,
+                    entry: true,
+                });
             }
         }
         written
@@ -516,8 +690,8 @@ impl Withholding {
         origin_before: &dyn Fn(&[String]) -> Option<String>,
         origin_after: &dyn Fn(&[String]) -> Option<String>,
     ) -> Result<(), Error> {
-        let (_, mut hidden) = self.shown(before);
-        let (_, also) = self.shown(after);
+        let (_, mut hidden, _) = self.shown(before);
+        let (_, also, _) = self.shown(after);
         hidden.values.extend(also.values.iter().cloned());
         let lists: BTreeSet<Vec<String>> = (hidden.lists.keys().chain(also.lists.keys()))
             .cloned()
@@ -565,16 +739,33 @@ impl Withholding {
     }
 }
 
-/// The edits that put `swapped`'s key in place of each value of `written` ([`Withholding::written`]) in `after`: a
-/// value by its path, and a list as a whole, as an edit takes a list.
+/// A key a step writes anew where a profile is named that names no profile the caller may be told of
+/// ([`Withholding::written`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenKey {
+    /// The path of the value that is the key, or of the entry keyed by it in a map keyed by profiles.
+    pub path: Vec<String>,
+    /// The key written.
+    pub key: String,
+    /// Whether it is the key of an entry, not a value.
+    pub entry: bool,
+}
+
+/// The edits that put `swapped`'s key in place of each key of `written` ([`Withholding::written`]) in `after`: a
+/// value by its path, an entry by taking it away and setting it under the other key, and a list as a whole, as an edit
+/// takes a list.
 pub fn swapping(
     after: &Map<String, Value>,
-    written: &[(Vec<String>, String)],
+    written: &[WrittenKey],
     swapped: &dyn Fn(&str) -> String,
 ) -> Vec<Edit> {
     let mut lists: Vec<(Vec<String>, Value)> = Vec::new();
     let mut edits = Vec::new();
-    for (path, key) in written {
+    for WrittenKey { path, key, entry } in written {
+        let mut other = path.clone();
+        if let Some(last) = other.last_mut() {
+            *last = swapped(key);
+        }
         match outermost_list(after, path) {
             Some((list, _)) => {
                 let at_list = match lists.iter().position(|(known, _)| *known == list) {
@@ -585,9 +776,29 @@ pub fn swapping(
                         lists.len() - 1
                     }
                 };
-                if let Some(value) = at_mut(&mut lists[at_list].1, &path[list.len()..]) {
-                    *value = Value::String(swapped(key));
+                let within = &path[list.len()..];
+                match entry {
+                    false => {
+                        if let Some(value) = at_mut(&mut lists[at_list].1, within) {
+                            *value = Value::String(swapped(key));
+                        }
+                    }
+                    true => {
+                        let (_, parent) = within.split_last().unwrap_or((key, within));
+                        if let Some(Value::Object(map)) = at_mut(&mut lists[at_list].1, parent)
+                            && let Some(value) = map.remove(key)
+                        {
+                            map.insert(swapped(key), value);
+                        }
+                    }
                 }
+            }
+            None if *entry => {
+                edits.push(Edit::Drop { path: path.clone() });
+                edits.push(Edit::Set {
+                    path: other,
+                    value: at(after, path).cloned().unwrap_or(Value::Null),
+                });
             }
             None => edits.push(Edit::Set {
                 path: path.clone(),
@@ -629,22 +840,24 @@ pub fn withheld_value() -> Error {
 }
 
 /// The paths of the values of `document` that [`withhold_untold`] withholds with the profiles `told`, each by its own
-/// path, within a list too.
-fn withheld_values(document: &Map<String, Value>, told: &dyn Fn(&str) -> bool) -> Vec<Vec<String>> {
+/// path as written, within a list too, and of the entries whose keys it renames among them, also apart.
+fn withheld_values(
+    document: &Map<String, Value>,
+    told: &dyn Fn(&str) -> bool,
+) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
     let mut document = document.clone();
     let mut withheld = Vec::new();
     let mut walk = Walk {
         path: Vec::new(),
+        shown: Vec::new(),
         told,
         withheld: &mut withheld,
         by_value: true,
+        renamed: Vec::new(),
     };
-    for (key, value) in &mut document {
-        walk.path.push(key.clone());
-        walk.value(value, Within::default());
-        walk.path.pop();
-    }
-    withheld
+    walk.document(&mut document);
+    let entries = walk.renamed.into_iter().map(|(path, _)| path).collect();
+    (withheld, entries)
 }
 
 /// The outermost list on the way to `path` in `document`, by its path, and the index of the element `path` is in.
@@ -702,37 +915,85 @@ fn placed(
     }
 }
 
-/// Puts back, within `value` set at `path`, each `private` where `shown` has `private` for a key of `document`: in a
+/// Where a value of an edit is set: its path as written, and as the caller is shown it.
+struct Places {
+    written: Vec<String>,
+    shown: Vec<String>,
+}
+
+impl Places {
+    fn push(&mut self, written: &str, shown: &str) {
+        self.written.push(written.to_owned());
+        self.shown.push(shown.to_owned());
+    }
+
+    fn pop(&mut self) {
+        self.written.pop();
+        self.shown.pop();
+    }
+}
+
+/// Puts back, within `value` set at `at`, each `private` where `shown` has `private` for a key of `document`: in a
 /// map by its place, and in a list by what an element is, as an element written as one `shown` has at some index is put
-/// back to what `document` has at that index.
+/// back to what `document` has at that index; and in a map keyed by profiles, each key of an entry the caller is shown
+/// in place of a profile's (`renamed`), unless the map has that profile's key besides.
 fn unmask(
     value: &mut Value,
-    path: &mut Vec<String>,
+    at_path: &mut Places,
     shown: &Map<String, Value>,
     document: &Map<String, Value>,
+    renamed: &Renamed,
 ) {
     match value {
         Value::String(text) if text == PRIVATE => {
-            let masked = at(shown, path).and_then(Value::as_str) == Some(PRIVATE);
-            if let Some(written) =
-                at(document, path).filter(|written| masked && written.as_str() != Some(PRIVATE))
+            let masked = at(shown, &at_path.shown).and_then(Value::as_str) == Some(PRIVATE);
+            if let Some(written) = at(document, &at_path.written)
+                .filter(|written| masked && written.as_str() != Some(PRIVATE))
             {
                 *value = written.clone();
             }
         }
         Value::Object(map) => {
+            // The keys as written of the entries the caller is shown under other keys here.
+            let entry = |key: &str| {
+                let mut path = at_path.shown.clone();
+                path.push(key.to_owned());
+                (renamed.iter())
+                    .find(|(_, shown)| *shown == path)
+                    .and_then(|(written, _)| written.last().cloned())
+            };
+            if keyed_by_profiles(&at_path.written) {
+                let keys: Vec<(String, String)> = (map.keys())
+                    .filter_map(|key| Some((key.clone(), entry(key)?)))
+                    .filter(|(_, written)| !map.contains_key(written))
+                    .collect();
+                if !keys.is_empty() {
+                    for (key, value) in core::mem::take(map) {
+                        let key = (keys.iter())
+                            .find(|(shown, _)| *shown == key)
+                            .map_or(key, |(_, written)| written.clone());
+                        map.insert(key, value);
+                    }
+                }
+            }
             for (key, value) in map.iter_mut() {
+                let mut path = at_path.written.clone();
                 path.push(key.clone());
-                unmask(value, path, shown, document);
-                path.pop();
+                let shown_key = (renamed.iter())
+                    .find(|(written, _)| *written == path)
+                    .and_then(|(_, shown)| shown.last().cloned())
+                    .unwrap_or_else(|| key.clone());
+                at_path.push(key, &shown_key);
+                unmask(value, at_path, shown, document, renamed);
+                at_path.pop();
             }
         }
         Value::Array(values) => {
-            let shown_list = at(shown, path)
+            let shown_list = at(shown, &at_path.shown)
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let written_list = at(document, path)
+            let written_list = at(document, &at_path.written)
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
@@ -1156,5 +1417,273 @@ mod tests {
             json!(PRIVATE)
         );
         assert_eq!(paths.len(), 1);
+    }
+
+    /// A hidden profile's key as the key of an entry of a map keyed by profiles, as a screen's behaviours for it, reads
+    /// `private`, the entry listed as written, and its path is said as the caller is shown it.
+    #[test]
+    fn a_hidden_profile_s_key_of_an_entry_reads_private() {
+        let label = json!({ "core.label": "Bajki" });
+        let (shown, paths) = withheld(
+            json!({ "screens": { "stories": { "behaviours": { "profiles": {
+                "dad": label.clone(), "mia": { "core.label": "Mia's" },
+            } } } } }),
+            &["dad"],
+        );
+        let profiles = &shown["screens"]["stories"]["behaviours"]["profiles"];
+        assert_eq!(
+            *profiles,
+            json!({ "private": label, "mia": { "core.label": "Mia's" } })
+        );
+        assert_eq!(paths, ["screens.stories.behaviours.profiles.private"]);
+    }
+
+    /// Several hidden profiles in one map read `private`, `private-2` and on, in the map's order; a tile's and an
+    /// item's maps are keyed by profiles too.
+    #[test]
+    fn hidden_profiles_of_one_map_read_private_and_a_number() {
+        let document = json!({
+            "screens": { "stories": { "placements": { "radio": { "behaviours": { "profiles": {
+                "dad": { "core.hidden": true }, "mum": { "core.hidden": false }, "mia": { "core.label": "R" },
+            } } } } } },
+            "items": { "itm_0000000000000000000000000a": { "profiles": {
+                "mum": { "core.label": "M" }, "dad": { "core.label": "D" },
+            } } },
+        });
+        let (shown, mut paths) = withheld(document, &["dad", "mum"]);
+        let tile = &shown["screens"]["stories"]["placements"]["radio"]["behaviours"]["profiles"];
+        assert_eq!(
+            *tile,
+            json!({
+                "private": { "core.hidden": true },
+                "private-2": { "core.hidden": false },
+                "mia": { "core.label": "R" },
+            })
+        );
+        let item = &shown["items"]["itm_0000000000000000000000000a"]["profiles"];
+        assert_eq!(
+            *item,
+            json!({ "private": { "core.label": "D" }, "private-2": { "core.label": "M" } })
+        );
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "items.itm_0000000000000000000000000a.profiles.private",
+                "items.itm_0000000000000000000000000a.profiles.private-2",
+                "screens.stories.placements.radio.behaviours.profiles.private",
+                "screens.stories.placements.radio.behaviours.profiles.private-2",
+            ]
+        );
+    }
+
+    /// A key the map has already, as `private` (which no profile may be keyed by, but documents not valid yet may
+    /// write), is not written over: a hidden profile's entry beside it takes the next number.
+    #[test]
+    fn a_hidden_profile_s_entry_beside_a_key_private_takes_another() {
+        let (shown, paths) = withheld(
+            json!({ "screens": { "stories": { "behaviours": { "profiles": {
+                "dad": { "core.label": "D" }, "private": { "core.label": "P" },
+            } } } } }),
+            &["dad"],
+        );
+        assert_eq!(
+            shown["screens"]["stories"]["behaviours"]["profiles"],
+            json!({ "private": { "core.label": "P" }, "private-2": { "core.label": "D" } })
+        );
+        assert_eq!(paths, ["screens.stories.behaviours.profiles.private-2"]);
+    }
+
+    /// A told profile's key is left as written, and so is a key that names no profile: a template's parameter. A map
+    /// `profiles` that is not keyed by profiles, as a screen keyed `profiles`, is another thing's.
+    #[test]
+    fn a_told_profile_s_entry_is_left_alone() {
+        let document = json!({
+            "screens": {
+                "stories": { "behaviours": { "profiles": { "mia": { "core.label": "M" }, "$profile": {} } } },
+                "profiles": { "name": "Profiles", "placements": { "dad": { "label": "Dad" } } },
+            },
+        });
+        let (shown, paths) = withheld(document.clone(), &["dad", "$profile"]);
+        assert_eq!(shown, document);
+        assert!(paths.is_empty(), "{paths:?}");
+        assert!(stand_in("private") && stand_in("private-2") && stand_in("private-13"));
+        for key in [
+            "private-1",
+            "private-02",
+            "private-",
+            "private-x",
+            "privates",
+        ] {
+            assert!(!stand_in(key), "{key}");
+        }
+    }
+
+    /// Where a value within such an entry is written is said by the path the caller is shown.
+    #[test]
+    fn an_origin_within_a_hidden_profile_s_entry_is_said_as_shown() {
+        let Value::Object(mut document) = json!({ "screens": { "stories": { "behaviours": { "profiles": {
+            "dad": { "core.label": "D" },
+        } } } } }) else {
+            unreachable!()
+        };
+        let renamed = withhold(&mut document, &["dad".to_owned()].into(), &mut Vec::new());
+        let path = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        let mut origins = vec![jukelet_api::config::Origin {
+            path: path(&[
+                "screens",
+                "stories",
+                "behaviours",
+                "profiles",
+                "dad",
+                "core.label",
+            ]),
+            layer: "files".into(),
+            document: "/home/made-up/jukelet/home.yaml".into(),
+            line: Some(4),
+            column: Some(7),
+        }];
+        rename_origins(&mut origins, &renamed);
+        assert_eq!(
+            origins[0].path,
+            path(&[
+                "screens",
+                "stories",
+                "behaviours",
+                "profiles",
+                "private",
+                "core.label"
+            ])
+        );
+    }
+
+    fn map(value: Value) -> Map<String, Value> {
+        match value {
+            Value::Object(map) => map,
+            _ => panic!("a document is a map"),
+        }
+    }
+
+    /// The map written back as it was shown puts back the keys it stands for, and keeps the hidden entries; changing or
+    /// dropping one, by its key shown or as written, or adding one, changes what is withheld.
+    #[test]
+    fn a_hidden_profile_s_entry_is_kept_by_its_key() {
+        let withholding = Withholding {
+            hidden: ["dad".to_owned(), "mum".to_owned()].into(),
+        };
+        let before = map(json!({
+            "profiles": { "dad": {}, "mum": {}, "mia": {} },
+            "screens": { "stories": { "behaviours": { "profiles": {
+                "dad": { "core.label": "D" }, "mum": { "core.label": "M" }, "mia": { "core.label": "Mia" },
+            } } } },
+        }));
+        let behaviours = ["screens", "stories", "behaviours"]
+            .map(String::from)
+            .to_vec();
+        let at_private = |keys: &[&str]| {
+            let mut path = behaviours.clone();
+            path.push("profiles".into());
+            path.extend(keys.iter().map(|key| (*key).to_owned()));
+            path
+        };
+        let as_shown = json!({ "profiles": {
+            "private": { "core.label": "D" }, "private-2": { "core.label": "M" }, "mia": { "core.label": "Mine" },
+        } });
+        let unmasked = withholding.unmasked(
+            &before,
+            &[Edit::Set {
+                path: behaviours.clone(),
+                value: as_shown,
+            }],
+        );
+        let Edit::Set { value, .. } = &unmasked[0] else {
+            panic!("{unmasked:?}")
+        };
+        assert_eq!(
+            value["profiles"],
+            json!({ "dad": { "core.label": "D" }, "mum": { "core.label": "M" }, "mia": { "core.label": "Mine" } })
+        );
+        // A path through a key shown is put back to the key it stands for.
+        let unmasked = withholding.unmasked(
+            &before,
+            &[Edit::Drop {
+                path: at_private(&["private-2"]),
+            }],
+        );
+        assert_eq!(
+            unmasked,
+            [Edit::Drop {
+                path: at_private(&["mum"])
+            }]
+        );
+        let place = |_: &[String]| Some("home.yaml".to_owned());
+        let after = |edit: &dyn Fn(&mut Map<String, Value>)| {
+            let mut after = before.clone();
+            edit(&mut after);
+            after
+        };
+        let entries = |document: &mut Map<String, Value>| -> Map<String, Value> {
+            map(document["screens"]["stories"]["behaviours"]["profiles"].take())
+        };
+        let with_entries = |document: &mut Map<String, Value>, entries: Map<String, Value>| {
+            document["screens"]["stories"]["behaviours"]["profiles"] = Value::Object(entries);
+        };
+        let kept = after(&|document| {
+            let mut kept = entries(document);
+            kept["mia"] = json!({ "core.label": "Mine" });
+            with_entries(document, kept);
+        });
+        assert!(withholding.keeps(&before, &kept, &place, &place).is_ok());
+        let changed = after(&|document| {
+            let mut changed = entries(document);
+            changed["dad"] = json!({ "core.label": "Other" });
+            with_entries(document, changed);
+        });
+        let dropped = after(&|document| {
+            let mut dropped = entries(document);
+            dropped.remove("mum");
+            with_entries(document, dropped);
+        });
+        for after in [changed, dropped] {
+            let refused = withholding
+                .keeps(&before, &after, &place, &place)
+                .unwrap_err();
+            assert_eq!(refused.reason.as_deref(), Some("withheld"));
+        }
+        // An entry added under a hidden profile's key, or a key no profile has, is written anew, alike.
+        for key in ["dad", "nobody"] {
+            let mut without = before.clone();
+            let mut gone = entries(&mut without);
+            gone.remove("dad");
+            with_entries(&mut without, gone);
+            let mut added = without.clone();
+            let mut more = entries(&mut added);
+            more.insert(key.into(), json!({ "core.label": "New" }));
+            with_entries(&mut added, more);
+            let written = withholding.written(&without, &added);
+            assert_eq!(
+                written,
+                [WrittenKey {
+                    path: at_private(&[key]),
+                    key: key.into(),
+                    entry: true,
+                }]
+            );
+            let swapped = swapping(&added, &written, &|key| format!("{key}-0"));
+            assert_eq!(
+                swapped,
+                [
+                    Edit::Drop {
+                        path: at_private(&[key])
+                    },
+                    Edit::Set {
+                        path: at_private(&[&format!("{key}-0")]),
+                        value: json!({ "core.label": "New" }),
+                    },
+                ]
+            );
+        }
+        // An entry that was there is not written anew: it is kept as it was.
+        assert!(withholding.written(&before, &kept).is_empty());
     }
 }

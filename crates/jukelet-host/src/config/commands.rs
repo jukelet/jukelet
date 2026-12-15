@@ -7,7 +7,7 @@
 //! and written into the household's documents in place. This module only reads and answers edits; it neither reads
 //! files nor validates more than it needs to say what it would change.
 
-use crate::config::withheld::{PRIVATE, profiles_named};
+use crate::config::withheld::{PRIVATE, keyed_by_profiles, profiles_named, stand_in};
 use jukelet_api::behaviour::BehaviourPlace;
 use jukelet_api::config::Edit;
 use jukelet_api::error::{Error, ErrorKind};
@@ -1234,13 +1234,7 @@ pub fn no_such_behaviour(behaviour: &str) -> Error {
 pub fn profiles_on_path(edit: &Edit) -> Vec<&str> {
     let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
     (1..path.len())
-        .filter(|at| path[at - 1] == "profiles")
-        .filter(|at| {
-            let before = &path[..at - 1];
-            before.is_empty()
-                || before.last().is_some_and(|key| key == "behaviours")
-                || (before.len() == 2 && before[0] == "items")
-        })
+        .filter(|at| path[..*at] == ["profiles"] || keyed_by_profiles(&path[..*at]))
         .map(|at| path[at].as_str())
         .collect()
 }
@@ -1565,7 +1559,8 @@ pub fn screen_details(
             let mut named = BTreeSet::new();
             profiles_named(&Value::Object(placement.clone()), &mut named);
             let named: BTreeSet<String> = (named.into_iter())
-                .map(|profile| match hidden(&profile) {
+                // An entry's key shown in place of a hidden profile's, as `private-2`, is one such profile.
+                .map(|profile| match hidden(&profile) || stand_in(&profile) {
                     true => PRIVATE.to_owned(),
                     false => profile,
                 })
