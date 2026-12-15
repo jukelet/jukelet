@@ -2219,3 +2219,34 @@ fn the_undo_of_a_removal_edits_the_lists_as_config_change_does() {
     );
     assert_eq!(home(&folder), before);
 }
+
+/// A label is a text the household chose: one that is the key of a profile the caller may not be told of names nobody
+/// (D610), so a change with it is answered as with any other label, its patch shown, and tells nothing of the profile.
+#[test]
+fn a_label_that_is_a_hidden_profile_s_key_tells_nothing() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+    );
+    let folder = folder("label-of-a-profile");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let answered = |node: &mut Node, label: &str| {
+        let mut command = add("music", at_source("tune"), Some(label));
+        command.tile = Some(key("kx"));
+        command.dry_run = true;
+        serde_json::to_string(&node.tile_add(&member, &command).unwrap()).unwrap()
+    };
+    let (dad, other) = (answered(&mut node, "dad"), answered(&mut node, "zzz"));
+    assert!(dad.contains("label: dad"), "{dad}");
+    assert_eq!(dad.replace("dad", "zzz"), other);
+    assert_eq!(home(&folder), written);
+}

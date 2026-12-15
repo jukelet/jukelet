@@ -1632,3 +1632,37 @@ fn an_assistant_adds_a_tile_with_a_preview_and_takes_it_back_over_http() {
         HOUSEHOLD
     );
 }
+
+/// A label is a text the household chose: one that is a private profile's key names nobody (D610), so the answer of a
+/// change with it is the answer with any other label, the patch and the profiles it names alike, and tells nothing of
+/// whether such a profile is there.
+#[test]
+fn a_label_that_is_a_private_profile_s_key_tells_nothing_over_http() {
+    let server = serve_files("label-of-a-profile", household_with_dad());
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control", "administration"]));
+    let added = |id: u64, label: &str| -> String {
+        let arguments = json!({
+            "screen": "stories",
+            "tile": "kx",
+            "content": { "item": { "source": "catalogue", "path": "trojka" } },
+            "label": label,
+            "dry-run": true,
+        });
+        let answer = call(
+            at,
+            &secret,
+            modern(
+                id,
+                "tools/call",
+                json!({ "name": "tile_add", "arguments": arguments }),
+            ),
+        )
+        .json();
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        answer["result"]["content"].to_string()
+    };
+    let (dad, other) = (added(1, "dad"), added(2, "zzz"));
+    assert!(dad.contains("label: dad"), "{dad}");
+    assert_eq!(dad.replace("dad", "zzz"), other);
+}

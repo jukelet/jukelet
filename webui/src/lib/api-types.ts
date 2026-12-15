@@ -2752,12 +2752,13 @@ export interface components {
              */
             patch: string;
             /**
-             * @description Whether the patch is withheld: its lines name a profile the caller may not be told of, or hold what can grant
-             *     access, as an address with a password, which `config.get` leaves out. The change is made all the same, and
-             *     `config.undo` takes it back.
+             * @description Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration
+             *     takes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines
+             *     hold what can grant access, as an address with a password, which `config.get` leaves out. The change is made all
+             *     the same, and `config.undo` takes it back.
              */
             "patch-withheld"?: boolean;
-            /** @description The household's profiles that the patch's lines name, of those the caller may be told of. */
+            /** @description The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of. */
             profiles?: string[];
             /**
              * @description The step of the configuration's history the change is, which `config.undo` takes back; nothing for a dry run

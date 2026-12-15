@@ -217,7 +217,7 @@ impl Node {
             .map_err(|refused| in_the_list(&key, edit, &hidden, refused))?;
         }
         let answer = |made: bool, step: Option<String>, patch: String| {
-            let named = named_by(&edits, &patch, &profiles, &hidden);
+            let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
             // A line that holds what can grant access, as an address with a password, withholds the patch: a line of
             // a document is not scrubbed in place, as what it says around the address is the household's.
@@ -791,16 +791,16 @@ fn names_hidden(edit: &Edit, hidden: &BTreeSet<String>) -> bool {
     named.iter().any(|profile| hidden.contains(profile))
 }
 
-/// The profiles a change names: those its edits' values name, as [`profiles_named`] reads them; the keys after
-/// `profiles` in the edits' paths; and, of the household's `profiles` and the `hidden` ones, those a line of the patch
-/// has as a word, as what it adds or takes away. A tile the change reaches names no profile by itself: its key and
-/// label are shown as `config.get` shows them, and only a profile's key is withheld.
-fn named_by(
-    edits: &[Edit],
-    patch: &str,
-    profiles: &BTreeSet<String>,
-    hidden: &BTreeSet<String>,
-) -> BTreeSet<String> {
+/// The profiles a change names, read only where the configuration takes a profile's key ([`profiles_named`]) and
+/// never from the words of a text the household chose, as a label (D610): the profiles the edits' values name, the
+/// keys after `profiles` in the edits' paths, and those that what each edit replaces or takes away names in `merged`,
+/// the configuration as written before it, as a whole tile that `tile.remove` takes away. A label that is a profile's
+/// key names nobody, so the answer to it is the answer to any other label.
+fn named_by(edits: &[Edit], merged: &Written) -> BTreeSet<String> {
+    let at = |path: &[String]| -> Option<&Value> {
+        let (first, rest) = path.split_first()?;
+        (rest.iter()).try_fold(merged.get(first)?, |value, key| value.get(key))
+    };
     let mut named = BTreeSet::new();
     for edit in edits {
         let path = match edit {
@@ -815,18 +815,11 @@ fn named_by(
         {
             named.insert(profile.clone());
         }
-    }
-    let lines = (patch.lines())
-        .filter(|line| !line.starts_with("+++") && !line.starts_with("---"))
-        .filter(|line| line.starts_with('+') || line.starts_with('-'));
-    for line in lines {
-        let words =
-            line[1..].split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
-        named.extend(
-            words
-                .filter(|word| profiles.contains(*word) || hidden.contains(*word))
-                .map(str::to_owned),
-        );
+        // Read as the member it is, so that a value at `…, profile` names that profile.
+        if let (Some(member), Some(before)) = (path.last(), at(path)) {
+            let replaced = serde_json::Map::from_iter([(member.clone(), before.clone())]);
+            profiles_named(&Value::Object(replaced), &mut named);
+        }
     }
     named
 }
