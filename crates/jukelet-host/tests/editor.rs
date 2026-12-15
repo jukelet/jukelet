@@ -2160,3 +2160,37 @@ fn behaviours_of_hidden_profiles_on_a_pack_s_screen_are_kept_as_shown() {
         })
     );
 }
+
+/// A step through the key a hidden profile's entry is shown by, `private`, is kept in the history by the paths as
+/// written, `dad`'s, as undo and the journal's `Paths:` read them; and the caller's undo takes it back.
+#[test]
+fn a_step_through_a_stand_in_key_is_kept_by_the_key_as_written() {
+    use jukelet_api::config::Undo;
+    let (mut node, folder) = dads_behaviours("change-behaviours-step-paths");
+    let before = home_yaml(&folder);
+    let profiles = ["screens", "stories", "behaviours", "profiles"];
+    let at = |profile: &'static str| {
+        let mut path = profiles.to_vec();
+        path.extend([profile, "core.next"]);
+        path
+    };
+    node.change_configuration(
+        &member(),
+        &change(&[
+            set(&at("private"), json!("group")),
+            set(&at("family"), json!("group")),
+        ]),
+    )
+    .unwrap();
+    assert_ne!(home_yaml(&folder), before);
+    let entries = Journal::of(&folder).entries().unwrap();
+    let step = entries.last().unwrap();
+    let written: Vec<Vec<String>> = [at("dad"), at("family")]
+        .iter()
+        .map(|path| path.iter().map(|key| (*key).to_owned()).collect())
+        .collect();
+    assert_eq!(step.paths, written);
+    node.config_undo(&member(), &Undo { session: None })
+        .unwrap();
+    assert_eq!(home_yaml(&folder), before);
+}

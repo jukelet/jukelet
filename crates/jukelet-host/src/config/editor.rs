@@ -238,7 +238,9 @@ impl Editor {
         };
         let after = self.edited(&layers, &current, &edits)?;
         self.keeps_withheld(&layers, &after, withholding.as_ref())?;
-        let paths = (change.edits.iter())
+        // The paths as written, a hidden profile's key in place of the one the caller is shown, as undo and the
+        // journal read them.
+        let paths = (edits.iter())
             .map(|edit| match edit {
                 Edit::Set { path, .. } | Edit::Drop { path } => path.clone(),
             })
