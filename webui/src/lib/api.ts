@@ -4,9 +4,19 @@
 // (`schemas/openapi.json`) with `npm run api`. A change to the API therefore fails this page's type check
 // instead of failing in a browser.
 
-import type { components } from "./api-types";
+import type { components, paths } from "./api-types";
 
 type Schemas = components["schemas"];
+
+/** The name of an operation whose route is `Prefix` and the name. */
+type Named<Path, Prefix extends string> = Path extends `${Prefix}${infer Name}` ? Name : never;
+/**
+ * The queries and the commands of the API, by name, as its published document lists them: the one list of operations
+ * the node serves and an assistant's tools are made from (F-MCP-1). The page calls the node only with these, so an
+ * action of the page that is not an operation of the API fails its type check.
+ */
+export type QueryName = Named<keyof paths, `${typeof BASE}/queries/`>;
+export type CommandName = Named<keyof paths, `${typeof BASE}/commands/`>;
 
 export type Live = Schemas["Live"];
 export type Key = Schemas["Key"];
@@ -99,7 +109,7 @@ async function answer<T>(response: Response): Promise<T> {
 }
 
 function query<T>(
-  name: string,
+  name: QueryName,
   parameters: Record<string, string> = {},
 ): Promise<T> {
   const search = new URLSearchParams(parameters).toString();
@@ -108,7 +118,7 @@ function query<T>(
   );
 }
 
-function send<T>(name: string, body: unknown): Promise<T> {
+function send<T>(name: CommandName, body: unknown): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (antiForgery) {
     headers["jukelet-anti-forgery"] = antiForgery;
@@ -130,7 +140,7 @@ const staleToken = (error: unknown): boolean =>
  * someone else's or nobody's, the command is not sent again and the page is told; if the node refuses it again, the
  * page is told that it has no session, and shows the sign-in.
  */
-async function command<T = void>(name: string, body: unknown): Promise<T> {
+async function command<T = void>(name: CommandName, body: unknown): Promise<T> {
   try {
     return await send<T>(name, body);
   } catch (error) {
