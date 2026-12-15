@@ -416,10 +416,11 @@ pub struct Edited {
     /// where it is withheld.
     pub patch: String,
     /// Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration
-    /// takes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines
-    /// show the key of such a profile's entry beside one it changes in a map by profile, as behaviours on one line, or
-    /// they hold what can grant access, as an address with a password, which `config.get` leaves out. The change is
-    /// made all the same, and `config.undo` takes it back.
+    /// takes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or it writes
+    /// at, above or within behaviours by profile that hold such a profile's entry, or within the screen, tile,
+    /// collection or item they belong to, whose lines may show that key, or its lines hold what can grant access, as an
+    /// address with a password, which `config.get` leaves out. The change is made all the same, and `config.undo` takes
+    /// it back.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub patch_withheld: bool,
     /// The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of.

@@ -258,7 +258,7 @@ fn document_name(document: &str, folder: Option<&std::path::Path>) -> String {
 /// being a run of letters `a` to `z` and digits, in any case, and every other character, a space or an apostrophe
 /// too, lying between two. So `dad.yaml`, `Dad screens.yaml`, `dad's.yaml` and `profiles/big-sister/home.yaml` name
 /// `dad` and `big-sister`, and `/home/jana/household.yaml` does not name `ana`.
-pub(crate) fn names(document: &str, key: &str) -> bool {
+fn names(document: &str, key: &str) -> bool {
     let words = |text: &str| -> Vec<String> {
         let text = text.to_lowercase();
         (text.split(|letter: char| !(letter.is_ascii_lowercase() || letter.is_ascii_digit())))

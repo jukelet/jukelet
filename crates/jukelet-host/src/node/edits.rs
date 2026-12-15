@@ -221,10 +221,10 @@ impl Node {
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
-            // A line of an entry beside the one an edit reaches in a map keyed by profiles, as a flow map written on
-            // one line (`profiles: { dad: { … }, mia: { … } }`), shows the key of a hidden profile's entry.
+            // An edit that reaches what holds a hidden profile's entry in a map by profile may rewrite lines that show its
+            // key, as a flow map on one line does: judged by where the edits write, never by the patch's words.
             let (patch, patch_withheld) =
-                match shows_a_hidden_key(&patch, &beside(&edits, &written.merged, &hidden)) {
+                match reaches_hidden_entries(&edits, &written.merged, &hidden) {
                     true => (String::new(), true),
                     false => (patch, patch_withheld),
                 };
@@ -936,43 +936,67 @@ fn named_by(edits: &[Edit], merged: &Written) -> BTreeSet<String> {
     named
 }
 
-/// The keys of `hidden` that key an entry of a map keyed by profiles ([`keyed_by_profiles`]) that an edit reaches
-/// into, or sets or takes away an entry of, in `merged`, the configuration as written before the change: the entries
-/// beside what the edits change, whose lines a patch may show.
+/// Whether an edit of `edits` reaches what holds an entry of a profile in `hidden` in a map keyed by profiles
+/// ([`keyed_by_profiles`]), in `merged`, the configuration as written before the change, or as the edits leave it: an
+/// edit at, above or within such a map, or within what the map belongs to (a screen, a tile, a collection or an item),
+/// but for the tiles of a screen, which are their own. Its lines may show the entry's key, as when the tile's behaviours
+/// are a flow map on the tile's line. It is judged by the paths and the documents' structure alone, never by the words
+/// of the patch, so that a label that is a hidden profile's key is answered as any other label.
 ///
 /// [`keyed_by_profiles`]: crate::config::withheld::keyed_by_profiles
-fn beside(edits: &[Edit], merged: &Written, hidden: &BTreeSet<String>) -> BTreeSet<String> {
-    let mut beside = BTreeSet::new();
-    for edit in edits {
-        let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
-        for length in 1..path.len() {
-            let map = &path[..length];
-            if !crate::config::withheld::keyed_by_profiles(map) {
-                continue;
-            }
-            let mut found = merged.get(&map[0]);
-            for key in &map[1..] {
-                found = found.and_then(|value| value.get(key));
-            }
-            let keys = found.and_then(Value::as_object).map(|map| map.keys());
-            beside.extend(
-                (keys.into_iter().flatten())
-                    .filter(|key| hidden.contains(*key))
-                    .cloned(),
-            );
+fn reaches_hidden_entries(edits: &[Edit], merged: &Written, hidden: &BTreeSet<String>) -> bool {
+    fn maps(
+        value: &Value,
+        path: &mut Vec<String>,
+        hidden: &BTreeSet<String>,
+        found: &mut Vec<Vec<String>>,
+    ) {
+        let Value::Object(map) = value else {
+            return;
+        };
+        if crate::config::withheld::keyed_by_profiles(path)
+            && map.keys().any(|key| hidden.contains(key))
+        {
+            found.push(path.clone());
+        }
+        for (key, value) in map {
+            path.push(key.clone());
+            maps(value, path, hidden, found);
+            path.pop();
         }
     }
-    beside
-}
-
-/// Whether a line `patch` makes or takes away names one of `keys` as a word ([`names`]).
-///
-/// [`names`]: crate::config::withheld::names
-fn shows_a_hidden_key(patch: &str, keys: &BTreeSet<String>) -> bool {
-    !keys.is_empty()
-        && (patch.lines())
-            .filter(|line| line.starts_with(['+', '-']))
-            .any(|line| (keys.iter()).any(|key| crate::config::withheld::names(&line[1..], key)))
+    if hidden.is_empty() {
+        return false;
+    }
+    let before = Value::Object(merged.clone());
+    let mut after = before.clone();
+    for edit in edits {
+        match edit {
+            Edit::Set { path, value } => put(&mut after, path, value),
+            Edit::Drop { path } => take(&mut after, path),
+        }
+    }
+    let mut found = Vec::new();
+    for document in [&before, &after] {
+        maps(document, &mut Vec::new(), hidden, &mut found);
+    }
+    let reaches = |path: &[String], map: &[String]| {
+        // What the map belongs to: the screen, tile or collection of `…, behaviours, profiles`, the item of
+        // `items, <item>, profiles`.
+        let owner = match map {
+            [owner @ .., behaviours, _] if behaviours == "behaviours" => owner,
+            [owner @ .., _] => owner,
+            [] => map,
+        };
+        path.starts_with(map)
+            || map.starts_with(path)
+            || (path.starts_with(owner)
+                && path.get(owner.len()).is_some_and(|key| key != "placements"))
+    };
+    (edits.iter()).any(|edit| {
+        let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+        found.iter().any(|map| reaches(path, map))
+    })
 }
 
 /// A patch as a caller is given it: withheld where the change names a profile `hidden` says the caller may not be
@@ -1053,4 +1077,79 @@ fn grants_access_in(patch: &str) -> bool {
 fn waits(refused: &Error) -> bool {
     refused.kind == ErrorKind::Permission
         && refused.reason.as_deref() == Some(crate::permissions::CONFIRMATION_NEEDED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn path(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| (*key).to_owned()).collect()
+    }
+
+    /// An edit reaches a hidden profile's behaviours where it writes at, above or within the map that holds them, or
+    /// within what the map belongs to; a tile of the screen is its own.
+    #[test]
+    fn what_reaches_a_hidden_profile_s_entry_is_judged_by_its_path() {
+        let Value::Object(merged) = json!({ "screens": { "stories": {
+            "name": "Stories",
+            "behaviours": { "profiles": { "dad": { "core.next": "group" }, "family": { "core.next": "artist" } } },
+            "placements": { "album": { "label": "Albums" } },
+        } } }) else {
+            unreachable!()
+        };
+        let hidden: BTreeSet<String> = ["dad".to_owned()].into();
+        let set = |keys: &[&str], value: Value| Edit::Set {
+            path: path(keys),
+            value,
+        };
+        // The behaviours set whole, written back as shown with the family's changed.
+        let as_shown = json!({ "profiles": { "private": { "core.next": "group" }, "family": { "core.next": "group" } } });
+        for edit in [
+            set(&["screens", "stories", "behaviours"], as_shown),
+            set(
+                &[
+                    "screens",
+                    "stories",
+                    "behaviours",
+                    "profiles",
+                    "family",
+                    "core.next",
+                ],
+                json!("group"),
+            ),
+            set(
+                &["screens", "stories", "behaviours", "core.next"],
+                json!("group"),
+            ),
+            set(&["screens", "stories", "name"], json!("Bajki")),
+            Edit::Drop {
+                path: path(&["screens", "stories"]),
+            },
+        ] {
+            assert!(
+                reaches_hidden_entries(core::slice::from_ref(&edit), &merged, &hidden),
+                "{edit:?}"
+            );
+        }
+        for edit in [
+            set(
+                &["screens", "stories", "placements", "album", "label"],
+                json!("Dad"),
+            ),
+            set(&["screens", "music"], json!({ "name": "Music" })),
+        ] {
+            assert!(
+                !reaches_hidden_entries(core::slice::from_ref(&edit), &merged, &hidden),
+                "{edit:?}"
+            );
+        }
+        let edit = set(&["screens", "stories", "name"], json!("Bajki"));
+        assert!(!reaches_hidden_entries(
+            core::slice::from_ref(&edit),
+            &merged,
+            &BTreeSet::new()
+        ));
+    }
 }
