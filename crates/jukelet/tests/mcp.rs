@@ -787,7 +787,7 @@ fn an_assistant_is_not_told_about_a_private_profile() {
     let (dads, failed) = spoken.tool(5);
     assert!(failed, "{dads}");
     assert_eq!(spoken.tool(6), (dads.clone(), true));
-    assert!(!dads.contains("dad") && !dads.contains("Dad"), "{dads}");
+    assert!(!names(&dads, "dad") && !names(&dads, "Dad"), "{dads}");
     assert_eq!(answer(7)["profile"], "mia");
     // Nor is its history, which is answered as that of a key that is no profile.
     let (history, failed) = spoken.tool(9);
@@ -891,7 +891,7 @@ fn an_assistant_is_not_told_about_a_private_profile() {
         .chain(&gone.messages)
     {
         let text = message.to_string();
-        assert!(!text.contains("\"dad\"") && !text.contains("Dad"), "{text}");
+        assert!(!text.contains("\"dad\"") && !names(&text, "Dad"), "{text}");
         assert!(!text.contains("Made-up Radio"), "{text}");
     }
 }
@@ -1361,7 +1361,7 @@ fn an_assistant_is_told_when_what_plays_changes() {
         assert_eq!(change["params"]["uri"], tab);
         let text = change.to_string();
         assert!(
-            !text.contains("dad") && !text.contains("Dad") && !text.contains("Radio"),
+            !names(&text, "dad") && !names(&text, "Dad") && !text.contains("Radio"),
             "{text}"
         );
     }
@@ -1949,4 +1949,14 @@ fn an_assistant_adds_a_tile_and_takes_it_back() {
         HOUSEHOLD
     );
     server.stop();
+}
+
+/// Whether `text` holds `word` as a word of its own: not within a longer run of letters and digits, as an identifier
+/// of a revision or a step may hold it by chance (`35fd5b00a2dad9…`).
+fn names(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
 }

@@ -1372,7 +1372,7 @@ fn a_tile_a_private_profile_hides_is_removed_without_telling_of_it() {
     for dry_run in [true, false] {
         let answer = node.tile_remove(&member, &remove(dry_run)).unwrap();
         let told = serde_json::to_string(&answer).unwrap();
-        assert!(!told.contains("dad"), "{told}");
+        assert!(!names(&told, "dad"), "{told}");
         assert!(answer.patch_withheld, "{told}");
     }
     let home = home(&folder);
@@ -1503,7 +1503,7 @@ fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
     .unwrap();
     let told = |answer: &Edited| {
         let told = serde_json::to_string(answer).unwrap();
-        assert!(told.contains("papa") && !told.contains("dad"), "{told}");
+        assert!(told.contains("papa") && !names(&told, "dad"), "{told}");
         assert!(
             answer.edits_withheld == 0 && !answer.patch_withheld,
             "{told}"
@@ -2365,7 +2365,7 @@ fn a_document_named_after_a_hidden_profile_is_withheld_in_the_patch() {
         shown.patch
     );
     assert!(
-        !shown.patch.contains("dad") && shown.patch.contains("label: Z"),
+        !names(&shown.patch, "dad") && shown.patch.contains("label: Z"),
         "{}",
         shown.patch
     );

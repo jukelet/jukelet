@@ -213,13 +213,13 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
         assert_eq!(profiles.selectable.len(), 2);
         assert_eq!(owner(&home, &caller), Some(key("private")));
         let refused = home.node.explain(&caller, &explain(None)).unwrap_err();
-        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert!(!names(&refused.message, "dad"), "{}", refused.message);
         assert_eq!(
             reason(refused),
             (ErrorKind::Permission, "private-profile".into())
         );
         let refused = home.node.search(&caller, &search(None)).unwrap_err();
-        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert!(!names(&refused.message, "dad"), "{}", refused.message);
         assert_eq!(
             reason(refused),
             (ErrorKind::Permission, "private-profile".into())
@@ -235,7 +235,7 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
             (unknown.kind, unknown.reason.as_deref())
         );
         let refused = home.node.list_tree(&caller, &tree(None)).unwrap_err();
-        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert!(!names(&refused.message, "dad"), "{}", refused.message);
         assert_eq!(
             reason(refused),
             (ErrorKind::Permission, "private-profile".into())

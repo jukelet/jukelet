@@ -915,7 +915,7 @@ fn the_configuration_is_a_resource_over_http() {
     let text = answer["result"]["contents"][0]["text"]
         .as_str()
         .unwrap_or_else(|| panic!("{answer}"));
-    assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+    assert!(!names(text, "dad") && !names(text, "Dad"), "{text}");
     assert!(!text.contains("made-up-0123456789"), "{text}");
     let given: Value = serde_json::from_str(text).unwrap();
     let sections: Vec<&String> = given["configuration"].as_object().unwrap().keys().collect();
@@ -926,7 +926,7 @@ fn the_configuration_is_a_resource_over_http() {
         "jukelet://queries/config.get?section=profiles",
     );
     assert!(profiles["error"].is_object(), "{profiles}");
-    assert!(!profiles.to_string().contains("Dad"), "{profiles}");
+    assert!(!names(&profiles.to_string(), "Dad"), "{profiles}");
     let schema = read(&administrator, 4, "jukelet://queries/config.schema");
     assert!(
         schema["result"]["contents"][0]["text"].is_string(),
@@ -1067,7 +1067,7 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
         let text = answer["result"]["contents"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("{answer}"));
-        assert!(!text.contains("dad") && !text.contains("Dad"), "{text}");
+        assert!(!names(text, "dad") && !names(text, "Dad"), "{text}");
         assert!(!text.contains("made-up-0123456789"), "{text}");
         let given: Value = serde_json::from_str(text).unwrap();
         let profiles: Vec<&String> = (given["configuration"]["profiles"].as_object().unwrap())
@@ -1107,7 +1107,7 @@ fn the_configuration_reaches_a_local_assistant_without_a_private_profile() {
             .as_str()
             .unwrap_or_else(|| panic!("{answer}"));
         assert!(
-            !text.contains("dad") && !text.contains("Dad"),
+            !names(text, "dad") && !names(text, "Dad"),
             "{section}: {text}"
         );
         if section == "rules" {
@@ -1712,7 +1712,7 @@ fn a_command_for_an_assistant_is_judged_as_config_get_judges_one() {
         patch.starts_with("--- a/[withheld]\n+++ b/[withheld]\n"),
         "{given}"
     );
-    assert!(!text.contains("dad"), "{given}");
+    assert!(!names(text, "dad"), "{given}");
     assert_eq!(given["judged-for-assistant"], true, "{given}");
 
     let bearer = format!("Authorization: Bearer {secret}");
