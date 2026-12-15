@@ -1753,6 +1753,12 @@ fn a_rule_of_a_profile_keyed_private_is_shown_to_an_administrator() {
 /// The household with Dad's private profile and behaviours for him and for the family: on the screen, written as a
 /// block, and on a tile, written as a flow map on the tile's line.
 fn dads_behaviours(name: &str) -> (Node, PathBuf) {
+    dads_behaviours_with(name, None)
+}
+
+/// [`dads_behaviours`] with the pack `tales` whose `screens.yaml` is `pack`, and `household` put in place of the
+/// household's screen `stories`'s line.
+fn dads_behaviours_with(name: &str, pack: Option<(&str, &str)>) -> (Node, PathBuf) {
     let household = written()
         .replace(
             "  family: { name: Rodzina, home: stories }\n",
@@ -1768,11 +1774,30 @@ fn dads_behaviours(name: &str) -> (Node, PathBuf) {
             "label: \"Radio\" }",
             "label: \"Radio\", behaviours: { profiles: { dad: { core.next: group }, family: { core.next: group } } } }",
         );
+    let household = match pack {
+        Some((_, screen)) => household.replace("screens:\n", &format!("screens:\n{screen}")),
+        None => household,
+    };
     let folder = folder(name, &household);
-    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let packs = folder.with_extension("packs");
+    let _ = std::fs::remove_dir_all(&packs);
+    if let Some((screens, _)) = pack {
+        let tales = packs.join("tales");
+        std::fs::create_dir_all(&tales).unwrap();
+        std::fs::write(
+            tales.join("pack.yaml"),
+            "schema: 1\nid: tales\nname: { en: Tales }\nversion: 1.0.0\n",
+        )
+        .unwrap();
+        std::fs::write(tales.join("screens.yaml"), screens).unwrap();
+    }
+    let config = Layers::read_with_packs(&folder, Some(&packs))
+        .unwrap()
+        .config()
+        .unwrap();
     let plugins = Simulators::default();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
-    let mut editor = Editor::new(&folder);
+    let mut editor = Editor::new(&folder).with_packs(&packs);
     editor.start(config.configuration_history).unwrap();
     node.set_configuration(Box::new(Kept { editor, plugins }));
     (node, folder)
@@ -2060,4 +2085,66 @@ fn a_new_entry_naming_another_hidden_profile_is_answered_as_an_unknown_one() {
     assert_eq!(answers[0], answers[1], "{answers:#?}");
     assert_eq!(answers[0].1.as_deref(), Some("invalid-configuration"));
     assert_eq!(home_yaml(&folder), before);
+}
+
+/// Hidden profiles' behaviours the household writes on a pack's screen, beside the pack's own behaviours, are shown as
+/// `private` and `private-2` by `config.get`, numbered from the layers merged as written, as the editor reads what is
+/// written back: the behaviours written back as shown, with the family's changed, are made, and keep each entry as
+/// written. A pack names no household's profile, nor do the defaults, and a section's key is in one household
+/// document, so every entry of a map by profile is the household's: the numbering is the same in both.
+#[test]
+fn behaviours_of_hidden_profiles_on_a_pack_s_screen_are_kept_as_shown() {
+    use jukelet_api::config::Get;
+    let (mut node, folder) = dads_behaviours_with(
+        "change-behaviours-pack",
+        Some((
+            "schema: 1\nscreens:\n  stories:\n    name: Tales\n    behaviours: { core.next: artist }\n",
+            "  tales/stories:\n    behaviours:\n      profiles:\n        grandma: { core.next: group }\n        \
+             family: { core.next: artist }\n        dad: { core.next: artist }\n",
+        )),
+    );
+    let behaviours = ["screens", "tales/stories", "behaviours"];
+    let tales = node
+        .config_get(
+            &Caller::local(),
+            &Get {
+                section: Some("screens".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        tales.configuration["screens"]["tales/stories"]["behaviours"]["core.next"],
+        "artist"
+    );
+    let shown = node
+        .config_get(
+            &member(),
+            &Get {
+                section: Some("screens".into()),
+            },
+        )
+        .unwrap();
+    let mut as_shown = shown.configuration["screens"]["tales/stories"]["behaviours"].clone();
+    assert_eq!(
+        as_shown["profiles"],
+        json!({
+            "family": { "core.next": "artist" },
+            "private": { "core.next": "artist" },
+            "private-2": { "core.next": "group" },
+        })
+    );
+    as_shown["profiles"]["family"]["core.next"] = json!("group");
+    node.change_configuration(&member(), &change(&[set(&behaviours, as_shown)]))
+        .unwrap();
+    let layers = Layers::read_with_packs(&folder, Some(&folder.with_extension("packs"))).unwrap();
+    let written =
+        layers.effective().unwrap().document()["screens"]["tales/stories"]["behaviours"].clone();
+    assert_eq!(
+        written["profiles"],
+        json!({
+            "dad": { "core.next": "artist" },
+            "family": { "core.next": "group" },
+            "grandma": { "core.next": "group" },
+        })
+    );
 }

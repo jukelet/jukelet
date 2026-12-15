@@ -555,6 +555,18 @@ struct Hidden {
 type Kept = (Option<Value>, Vec<(Vec<String>, Option<String>)>);
 
 impl Withholding {
+    /// `document`, the household's layers merged as written, as the caller is shown it: [`withhold`] with the profiles
+    /// it may not be told of. `config.get` shows the documents so, and [`Withholding::unmasked`] reads what a caller
+    /// writes back against the same, so that each entry's stand-in key, numbered in its map's order, stands for the
+    /// same profile in both.
+    pub fn show(
+        &self,
+        document: &mut Map<String, Value>,
+        withheld: &mut Vec<Vec<String>>,
+    ) -> Renamed {
+        withhold(document, &self.hidden, withheld)
+    }
+
     /// The document as the caller is shown it, as far as profiles go: their keys read `private`; with what was
     /// withheld so, and the entries whose keys were renamed.
     fn shown(&self, document: &Map<String, Value>) -> (Map<String, Value>, Hidden, Renamed) {
@@ -564,7 +576,7 @@ impl Withholding {
         let (secrets, _) = withheld_values(document, &|_| true);
         let told = |key: &str| !self.hidden.contains(key);
         let (masked, _) = withheld_values(&shown, &told);
-        let renamed = withhold(&mut shown, &self.hidden, &mut Vec::new());
+        let renamed = self.show(&mut shown, &mut Vec::new());
         for path in masked.into_iter().filter(|path| !secrets.contains(path)) {
             match outermost_list(document, &path) {
                 Some((list, index)) => drop(hidden.lists.entry(list).or_default().insert(index)),
