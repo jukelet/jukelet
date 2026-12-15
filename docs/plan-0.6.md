@@ -1321,12 +1321,14 @@ flowchart LR
   some profile the caller cannot edit holds the screen, not which. They are no references, so `config.undo` asks for
   them too (the eleventh review). What names the screen alone refuses it with `screen-in-use`, which says the kind: a
   profile's `home` (the profile unnamed where the caller may not be told of it), a mode's only screen (a mode without
-  screens shows the profile's), a tile of another screen that opens it (the tile unnamed where it is `private`) and a
-  rule started by a press on it. A jump is refused rather than its tile removed: taking away a key of another screen is
-  a change the household asks for itself (the eighth review). `tile.remove` of a tile that a rule is started by a press
-  on, `rules.*.when.press` or `modes.*.rules.*.when.press`, is refused with `tile-in-use`, which names the rule, rather
-  than failing the configuration's check (the ninth review). Taken as recommended, to be put to the owner. Reason: a
-  list of screens is the profile's, so who sees a tile is said where the configuration says it.
+  screens shows the profile's), a profile's only screen (an empty list is refused by the configuration, which needs the
+  home among it, so no valid list holds another screen alone; the twelfth review), a tile of another screen that opens
+  it (the tile unnamed where it is `private`) and a rule started by a press on it. A jump is refused rather than its
+  tile removed: taking away a key of another screen is a change the household asks for itself (the eighth review).
+  `tile.remove` of a tile that a rule is started by a press on, `rules.*.when.press` or `modes.*.rules.*.when.press`, is
+  refused with `tile-in-use`, which names the rule, rather than failing the configuration's check (the ninth review).
+  Taken as recommended, to be put to the owner. Reason: a list of screens is the profile's, so who sees a tile is said
+  where the configuration says it.
 - **D597**, **Where a behaviour is set (ADR 0010):** the household (`behaviours`), an item type of it or of a profile
   (`behaviours.<type>`), a profile, a screen, a tile, an item, each but the household's optionally for one profile; an
   item type with a screen or an item, a tile without its screen, and a screen with an item are refused with `malformed`.
