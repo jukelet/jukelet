@@ -101,9 +101,10 @@ async function answer<T>(response: Response): Promise<T> {
 function query<T>(
   name: string,
   parameters: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const search = new URLSearchParams(parameters).toString();
-  return fetch(`${BASE}/queries/${name}${search ? `?${search}` : ""}`).then(
+  return fetch(`${BASE}/queries/${name}${search ? `?${search}` : ""}`, ...(signal ? [{signal}] : [])).then(
     (response) => answer<T>(response),
   );
 }
@@ -262,3 +263,58 @@ export const confirmations = (): Promise<Confirmation[]> =>
 export const approve = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.approve", { id });
 /** Denies a call that waits: the node never makes it. */
 export const deny = (id: string): Promise<Confirmation> => command<Confirmation>("confirmation.deny", { id });
+
+export const transport = (action: "previous" | "next" | "pause" | "resume", output: string) =>
+  command("playback." + action, { output });
+export const volume = (output: string, percent: number) => command("playback.set-volume", { output, percent });
+export const current = () => query<Schemas["ConfigCurrent"]>("config.get");
+export const steps = (after?:string) => query<Schemas["ConfigSteps"]>("config.history",after ? {after} : {});
+export const revert = (step: string) => command("config.revert", { step });
+export const editScreen = (edits: Edit[], session: string, description?:string) =>
+  command("config.change", { edits, session, description });
+export const undo = (session: string) => command("config.undo", { session });
+export const search = (source:string, term:string, cursor?:string, signal?:AbortSignal, station?:string, profile?:string) =>
+  poll(() => query<Schemas["SearchPage"]>("source.search", {
+    source, query:term, ...(cursor ? {cursor} : {}), ...(station ? {station} : {}), ...(profile ? {profile} : {}),
+  },signal), page => page.state === "pending",signal);
+export const devices = (signal?:AbortSignal) =>
+  poll(() => query<Schemas["SeenDevices"]>("node.devices",{},signal), result => result.plugins.some(p => p.searching),signal);
+export const tokens = () => query<Schemas["TokenList"]>("token.list");
+export const revoke = (token:Schemas["Token"]) => command("token.revoke", {name:token.name,user:token.user});
+export const issue = (options:Schemas["MakeToken"]) => command<Schemas["MadeToken"]>("token.make",options);
+export const listening = (profile:string, from:string, to:string) =>
+  query<Schemas["StatisticsListened"]>("statistics.listening",{profile,from,to});
+export const schema = () => query<unknown>("config.schema");
+
+/** Pending reads use the same arguments on every attempt. Never retry a write here. */
+async function poll<T>(read:()=>Promise<T>, pending:(value:T)=>boolean, signal?:AbortSignal):Promise<T> {
+  const deadline = Date.now()+45000;
+  for (;;) {
+    signal?.throwIfAborted();
+    const value = await read();
+    if (!pending(value)) return value;
+    if (Date.now() >= deadline) throw new ApiError("unavailable","Search timed out","timeout");
+    await new Promise<void>(resolve => setTimeout(resolve,750));
+  }
+}
+
+export type Preview = Pick<Shown,"screen"|"columns"> & Partial<Pick<Shown,"rows"|"keys"|"page">> &
+  {empty?:number;station?:string};
+export const profiles = (station:string) => query<Schemas["Profiles"]>("station.profile",{station});
+
+export async function fullListening(profile:string, from:string, to:string, signal:AbortSignal) {
+  const result = await listening(profile,from,to);
+  let cursor = from;
+  while (result["more-from"]) {
+    signal.throwIfAborted();
+    const next = result["more-from"];
+    if (next <= cursor || next > to) throw new ApiError("unavailable","Invalid date cursor");
+    const page = await listening(profile,next,to);
+    result.days.push(...page.days);
+    result.all.plays += page.all.plays;
+    result.all["heard-ms"] += page.all["heard-ms"];
+    result["more-from"] = page["more-from"];
+    cursor = next;
+  }
+  return result;
+}

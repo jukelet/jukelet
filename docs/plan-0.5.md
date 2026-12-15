@@ -899,3 +899,14 @@ Of history and backups:
   later that day (see their rows).
 - The full texts of `plan-0.3.md` and `plan-0.4.md`, the Embedded store, and MCP.
 - Nothing was built or run.
+
+## WebUI implementation in progress (2026-12-14)
+
+The panel uses W1 for screen order and labels, profiles, series and station setup. The client checks the revision
+before writing. A concurrent change can still land between requests. W3 feeds the station wizard. The network demo
+uses a fresh folder and the normal file-backed node. The original loopback demo still uses an in-memory configuration.
+
+Still open for F-WEB-1 through F-WEB-5 are W2 browsing, full plugin and rule forms, a rendered preview of an arbitrary
+screen, Spotify onboarding, complete translations, reporting and diagnostics, installability and accessibility review.
+The phone layout test uses Chromium with stubbed configuration queries. A separate local Chromium trial on the LAN
+demo reordered a tile and created a station with a second simulated output. No physical device or phone was tested.

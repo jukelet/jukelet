@@ -14,11 +14,11 @@
 
 # Use
 
-- [Getting started]()
+- [Getting started](use/getting-started.md)
 - [Everyday use](use/everyday.md)
 - [When something needs attention](use/needs-attention.md)
 - [Confirm what an assistant asks](use/confirm.md)
-- [The panel]()
+- [The panel](use/panel.md)
 - [When something does not work]()
 
 # Devices and services

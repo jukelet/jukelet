@@ -1,31 +1,97 @@
-/* The household theme of the panel follows the tiles: dark by default (ADR 0022). */
 :root {
-  color-scheme: dark light;
-  --background: #12151d;
-  --surface: #1b1f2a;
-  --text: #f2f2f2;
-  --muted: #a9b0c0;
-  --accent: #3db8f5;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  color-scheme: light;
+  --background: #f0ede4;
+  --surface: #fffcf5;
+  --text: #25251f;
+  --muted: #625f56;
+  --accent: #aa370e;
+  --orange: #fb6226;
+  --line: color-mix(in srgb, var(--text) 17%, transparent);
+  --shade: 0 6px 24px #2519010b;
+  font: 100%/1.5 system-ui, sans-serif;
 }
-
-@media (prefers-color-scheme: light) {
-  :root {
-    --background: #f4f5f7;
-    --surface: #ffffff;
-    --text: #12151d;
-    --muted: #4c5568;
-    --accent: #0b6fa8;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #191917;
+  --surface: #2a2a27;
+  --text: #fffaf0;
+  --muted: #c6c2b9;
+  --accent: #ff9266;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #191917;
+    --surface: #2a2a27;
+    --text: #fffaf0;
+    --muted: #c6c2b9;
+    --accent: #ff9266;
   }
 }
-
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--text);
+body { margin:0; background:var(--background); color:var(--text); overflow-wrap:anywhere; }
+a { color:var(--accent); }
+h2,h3 { letter-spacing:-.04em; }
+button,select,input {
+  font:inherit;
+  box-sizing:border-box;
+  min-width:0;
+  max-width:100%;
+  min-height:44px;
+  padding:.55rem .85rem;
+  color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:.8rem;
+  accent-color:var(--accent);
 }
-
-a {
-  color: var(--accent);
+button,select { cursor:pointer; font-weight:550; }
+button:disabled { opacity:.55; cursor:default; }
+button:enabled:hover { border-color:var(--accent); }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+.studio,.controls { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
+section.studio, form.studio, main > article {
+  padding:clamp(.85rem,2vw,1.5rem);
+  border-radius:1.2rem;
+  background:var(--surface);
+  box-shadow:var(--shade);
+  margin-block:1rem;
 }
+.studio button,.studio input,.studio select { background:var(--background); }
+.studio button:enabled:hover { color:var(--accent); }
+.engraved { color:var(--muted); font:600 .75rem/1.5 ui-monospace,monospace; text-transform:uppercase; letter-spacing:.09em; }
+.deck-frame { container-type:inline-size; min-width:0; }
+.deck {
+  display:grid;
+  grid-template-columns:repeat(var(--columns),minmax(0,1fr));
+  padding:4%;
+  gap:clamp(10px,2.4cqw,20px);
+  border-radius:clamp(16px,4cqw,32px);
+  background:linear-gradient(150deg,#40413d,#1d1e1b 80%);
+  box-shadow:inset 0 2px 2px #ffffff42,0 6px #10110f,0 17px 30px #0003;
+  margin-bottom:1.75rem;
+}
+.deck button {
+  aspect-ratio:1;
+  min-height:0;
+  padding:0;
+  border:0;
+  border-radius:13%;
+  overflow:hidden;
+  color:white;
+  background:linear-gradient(145deg,#282927,#111210);
+  box-shadow:inset 0 1px 2px #ffffff42,0 0 0 4px #0e0e0d,0 5px 3px #0008;
+}
+.deck button:focus-visible { outline:3px solid #ffab7b; outline-offset:2px; }
+.deck button:active { transform:translateY(2px); }
+.deck button[aria-pressed=true], .deck button.playing { outline:3px solid var(--orange); outline-offset:1px; }
+.deck button[aria-pressed=true]:focus-visible,.deck button.playing:focus-visible { outline-color:white; }
+.halves { display:none; }
+@container (max-width: 580px) {
+  .halves { display:flex; gap:4px; background:var(--line); padding:4px; border-radius:1rem; margin-bottom:1rem; }
+  .halves button { flex:1; padding:.25rem; font-size:.875rem; background:transparent; border:none; }
+  .halves button[aria-pressed=true] { background:var(--surface); }
+  .deck.split { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .deck.split:not(.right) > :is(:nth-child(8n+5),:nth-child(8n+6),:nth-child(8n+7),:nth-child(8n+8)),
+  .deck.split.right > :is(:nth-child(8n+1),:nth-child(8n+2),:nth-child(8n+3),:nth-child(8n+4)) { display:none; }
+}
+html { scrollbar-gutter:stable; }

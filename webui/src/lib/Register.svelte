@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   // How a household registers its app at a service, step by step: the address to give as the app's Redirect URI,
   // which is the one the source uses, usually the project's relay page, and the app's Client ID, which the node keeps
   // as a setting of the source when it keeps changes of its configuration.
@@ -32,13 +33,13 @@
     const clipboard = navigator.clipboard as Clipboard | undefined;
     const selectIt = (): void => {
       address?.select();
-      copied = "Press Ctrl+C, or ⌘C on a Mac, to copy it.";
+      copied = t("copy-help");
     };
     if (!clipboard) {
       selectIt();
       return;
     }
-    clipboard.writeText(redirect).then(() => (copied = "Copied."), selectIt);
+    clipboard.writeText(redirect).then(() => (copied = t("copied")), selectIt);
   }
 
   function save(event: SubmitEvent): void {
@@ -48,7 +49,7 @@
     api.change([{ set: { path: ["sources", source, "settings", "client-id"], value: clientId.trim() } }]).then(
       () => {
         saving = false;
-        saved = "Saved. The source uses the app from now on.";
+        saved = t("saved-client");
         onchanged();
       },
       (error: unknown) => {
@@ -60,14 +61,14 @@
 </script>
 
 <details {open}>
-  <summary>Register the app at {app.service}</summary>
+  <summary>{t("register-app")} {app.service}</summary>
   <ol>
     <li>
       Open <a href={app.dashboard} target="_blank" rel="noreferrer">{app.service}'s developer dashboard</a>, sign in,
       and create an app. Its name is what {app.service}'s sign-in page shows.
     </li>
     <li>
-      <label for={`redirect-${source}`}>Give this address as its Redirect URI, exactly so:</label>
+      <label for={`redirect-${source}`}>{t("redirect-address")}</label>
       <span class="copy">
         <input
           id={`redirect-${source}`}
@@ -77,7 +78,7 @@
           spellcheck="false"
           onfocus={(event) => event.currentTarget.select()}
         />
-        <button type="button" onclick={copy}>Copy</button>
+        <button type="button" onclick={copy}>{t("copy")}</button>
       </span>
       {#if copied}<span class="small muted" role="status">{copied}</span>{/if}
       <span class="small muted">
@@ -94,10 +95,10 @@
       {#if keeps}
         <form onsubmit={save}>
           <label>
-            The app's settings show its Client ID. Give it here:
+            {t("client-id")}
             <span class="copy">
               <input bind:value={clientId} name="client-id" autocomplete="off" spellcheck="false" required />
-              <button type="submit" disabled={saving}>Save</button>
+              <button type="submit" disabled={saving}>{t("save")}</button>
             </span>
           </label>
         </form>

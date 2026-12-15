@@ -243,6 +243,14 @@ python3 tools/check-docs-site.py
 `docs/SUMMARY.md` is its table of contents. A new document is added there; the check fails for a document that
 is not listed and for a link between pages that leads nowhere.
 
+### Try the panel from a phone
+
+With the WebUI built, run `cargo demo --lan --dir ../panel-demo --port 7917` on a trusted home network.
+Use a new folder. The demo creates a configuration with simulated devices and keeps its history and accounts.
+Open the computer's local network address on port 7917 from your phone. Use the setup code from the terminal.
+To reopen the same demo, run
+`cargo run -p jukeletd -- run ../panel-demo/demo.yaml --state ../panel-demo/state --port 7917`.
+
 ## Rules for code
 
 - The portable crates (`jukelet-domain`, `jukelet-core`, `jukelet-render`, `jukelet-api`, `jukelet-plugin-api`)

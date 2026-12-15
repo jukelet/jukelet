@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   // A control surface in the browser: the keys of a device as buttons. The images are the tiles the node
   // rendered for the device, so the page looks as the device does (ADR 0022); the texts make the same keys
   // usable without the images.
@@ -11,6 +12,9 @@
   // a press at once. The page says which gesture it means, so the node acts at once. A gesture formed over a while is
   // dropped if the surface turned to another screen or page meanwhile, as the node drops it for a device.
   import { tileUrl, type Gesture, type Shown } from "./api";
+
+  import Halves from "./Halves.svelte";
+  let right = $state(false);
 
   interface Props {
     shown: Shown;
@@ -117,14 +121,16 @@
   }
 </script>
 
-<div class="surface" style:--columns={shown.columns} role="group" aria-label="Control surface">
+<div class="deck-frame">
+{#if shown.columns === 8}<Halves bind:right />{/if}
+<div class="deck surface" class:split={shown.columns === 8} class:right style:--columns={shown.columns} role="group" aria-label={t("control-surface")}>
   {#each shown.keys as key, index (index)}
     <button
       type="button"
       class="key {key.live}"
       class:waiting={waiting?.key === index}
       class:given={key["artwork-as-given"]}
-      aria-label={key.text || "Empty key"}
+      aria-label={key.text || t("empty-key")}
       aria-busy={key.live === "starting" ? "true" : undefined}
       onpointerdown={(event) => down(event, index)}
       onpointerup={up}
@@ -137,37 +143,17 @@
     </button>
   {/each}
 </div>
+</div>
 {#if shown.pages > 1}
-  <p class="page">Page {shown.page + 1} of {shown.pages}</p>
+  <p class="page">{t("page-key")} {shown.page + 1} {t("of")} {shown.pages}</p>
 {/if}
 
 <style>
-  .surface {
-    display: grid;
-    grid-template-columns: repeat(var(--columns), minmax(0, 7.5rem));
-    gap: 0.75rem;
-    justify-content: center;
-    padding: 1rem;
-    background: #05070b;
-    border-radius: 1rem;
-  }
-
   .key {
-    aspect-ratio: 1;
-    padding: 0;
-    border: 0;
-    border-radius: 0.6rem;
-    overflow: hidden;
-    background: none;
-    cursor: pointer;
-    touch-action: manipulation;
-    -webkit-touch-callout: none;
-    user-select: none;
-  }
-
-  .key:focus-visible {
-    outline: 3px solid var(--accent);
-    outline-offset: 2px;
+    cursor:pointer;
+    touch-action:manipulation;
+    -webkit-touch-callout:none;
+    user-select:none;
   }
 
   .key.waiting img {

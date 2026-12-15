@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   // The people who sign in to this Jukelet, for an administrator: who they are and in what role, a new one with a
   // first password, another role, a new password, or none of them any more. The node keeps one administrator at
   // least, and says so when a change would leave it without.
@@ -13,11 +14,11 @@
 
   let { me }: Props = $props();
 
-  const ROLES: { role: api.Role; name: string }[] = [
-    { role: "administrator", name: "Administrator" },
-    { role: "member", name: "Member" },
-    { role: "guest", name: "Guest" },
-  ];
+  const ROLES = $derived([
+    { role: "administrator", name: t("role-admin") },
+    { role: "member", name: t("role-member") },
+    { role: "guest", name: t("role-guest") },
+  ] as const);
 
   let users: api.User[] = $state([]);
   let problem: string | undefined = $state();
@@ -54,7 +55,7 @@
     addProblem = undefined;
     said = undefined;
     if (password !== again) {
-      addProblem = "The two passwords differ.";
+      addProblem = t("pass-diff");
       return;
     }
     adding = true;
@@ -97,10 +98,9 @@
 </script>
 
 <section aria-labelledby="people-title">
-  <h2 id="people-title">People</h2>
+  <h2 id="people-title">{t("people")}</h2>
   <p class="muted">
-    An administrator changes everything here. A member plays, edits screens, cards and limits, and uses its own
-    profiles. A guest only plays.
+    {t("role-help")}
   </p>
 
   {#if problem}
@@ -110,13 +110,14 @@
     <p class="said" role="status">{said}</p>
   {/if}
 
+  {#if !users.length && !problem}<p>{t("empty")}</p>{/if}
   <ul class="panel">
     {#each users as user (user.name)}
       <li>
         <div class="user">
-          <span class="name">{user.name}{user.name === me ? " (you)" : ""}</span>
+          <span class="name">{user.name}{user.name === me ? " ("+t("you")+")" : ""}</span>
           <label>
-            <span class="hidden">Role of {user.name}</span>
+            <span class="hidden">{t("role-of")} {user.name}</span>
             <select value={user.role} onchange={(event) => changeRole(user, event.currentTarget)}>
               {#each ROLES as each (each.role)}
                 <option value={each.role}>{each.name}</option>
@@ -128,17 +129,17 @@
             aria-expanded={setting === user.name}
             onclick={() => (setting = setting === user.name ? undefined : user.name)}
           >
-            {user.name === me ? "Change your password" : "Set a password"}
+            {user.name === me ? t("change-pass") : t("set-pass")}
           </button>
           {#if removing === user.name}
             <span class="confirm">
-              <span>Remove {user.name}?</span>
-              <button type="button" onclick={() => remove(user)}>Remove</button>
-              <button type="button" onclick={() => (removing = undefined)}>Keep</button>
+              <span>{t("remove")} {user.name}?</span>
+              <button type="button" onclick={() => remove(user)}>{t("remove")}</button>
+              <button type="button" onclick={() => (removing = undefined)}>{t("keep")}</button>
             </span>
           {:else}
-            <button type="button" onclick={() => (removing = user.name)} aria-label={`Remove ${user.name}`}>
-              Remove
+            <button type="button" onclick={() => (removing = user.name)} aria-label={`${t("remove")} ${user.name}`}>
+              {t("remove")}
             </button>
           {/if}
         </div>
@@ -152,9 +153,9 @@
   </ul>
 
   <form class="panel" onsubmit={add} aria-labelledby="add-title">
-    <h3 id="add-title">Add someone</h3>
+    <h3 id="add-title">{t("add-user")}</h3>
     <label>
-      Name
+      {t("name")}
       <input
         bind:value={name}
         autocomplete="off"
@@ -163,10 +164,10 @@
         aria-describedby="name-rule"
         required
       />
-      <span id="name-rule" class="muted small">Lower-case letters, digits and hyphens, starting with a letter.</span>
+      <span id="name-rule" class="muted small">{t("name-rule")}</span>
     </label>
     <label>
-      Role
+      {t("role")}
       <select bind:value={role}>
         {#each ROLES as each (each.role)}
           <option value={each.role}>{each.name}</option>
@@ -174,17 +175,17 @@
       </select>
     </label>
     <label>
-      Password
+      {t("pass")}
       <input bind:value={password} type="password" autocomplete="new-password" minlength="8" maxlength="128" required />
     </label>
     <label>
-      Password again
+      {t("pass-repeat")}
       <input bind:value={again} type="password" autocomplete="new-password" required />
     </label>
     {#if addProblem}
       <p class="problem" role="alert">{addProblem}</p>
     {/if}
-    <button type="submit" disabled={adding}>Add</button>
+    <button type="submit" disabled={adding}>{t("add-person")}</button>
   </form>
 </section>
 

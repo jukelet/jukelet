@@ -30,5 +30,8 @@
     "typescript": "5.9.3",
     "vite": "8.4.0",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@fluent/bundle": "^0.19.1"
   }
 }
