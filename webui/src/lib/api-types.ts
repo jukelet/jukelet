@@ -5014,8 +5014,9 @@ export interface components {
              */
             order: number;
             /**
-             * @description The profiles it names, as a key that switches to one does, or its behaviours for one. A tile that names a
-             *     profile the caller may not be told of is shown as `private`, with nothing of what it is or does.
+             * @description The profiles it names, as a key that switches to one does, or its behaviours for one. A profile the caller may
+             *     not be told of reads `private`, here and wherever the tile names it, as `config.get` shows it; the tile is
+             *     listed under its own key.
              */
             profiles?: string[];
             tile: string;

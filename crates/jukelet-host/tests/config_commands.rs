@@ -1125,11 +1125,11 @@ fn a_key_a_pack_has_is_not_given_to_something_new() {
     );
 }
 
-/// A tile that has behaviours of a private profile is not told of to a member who may not see the profile: `screen.get`
-/// shows it as `private`, with its order alone, and the patch of a change of it is withheld, made as it is. Whoever
-/// may see the profile is told of both.
+/// A tile that has behaviours of a private profile is shown to a member who may not see the profile as `config.get`
+/// lists it: under its key, with its label and content, the profile's key read `private` among the profiles it names.
+/// A change of its label is answered with its patch, which names no profile. Whoever may see the profile is told of it.
 #[test]
-fn a_tile_of_a_private_profile_is_not_told_of() {
+fn a_tile_of_a_private_profile_is_listed_with_the_profile_private() {
     let written = WRITTEN
         .replace(
             "  leo:\n",
@@ -1160,8 +1160,9 @@ fn a_tile_of_a_private_profile_is_not_told_of() {
     };
 
     let shown = node.screen_get(&member, &music).unwrap();
-    let tile = serde_json::to_value(&shown.tiles[1]).unwrap();
-    assert_eq!(tile, json!({ "tile": "private", "order": 15 }));
+    assert_eq!(shown.tiles[1].tile.to_string(), "dad");
+    assert_eq!(shown.tiles[1].label.as_deref(), Some("Dad"));
+    assert_eq!(shown.tiles[1].profiles, ["private"]);
     let seen = node.screen_get(&Caller::local(), &music).unwrap();
     assert_eq!(seen.tiles[1].tile.to_string(), "dad");
     assert_eq!(seen.tiles[1].label.as_deref(), Some("Dad"));
@@ -1178,13 +1179,11 @@ fn a_tile_of_a_private_profile_is_not_told_of() {
         session: None,
         description: None,
     };
-    let answer = node.tile_update(&member, &relabel).unwrap();
-    assert_eq!((answer.patch.as_str(), answer.patch_withheld), ("", true));
-    assert!(answer.profiles.is_empty());
-    let answer = node.tile_update(&Caller::local(), &relabel).unwrap();
-    assert!(answer.patch.contains("Daddy"), "{}", answer.patch);
-    assert!(!answer.patch_withheld);
-    assert_eq!(answer.profiles, ["dad"]);
+    for caller in [&member, &Caller::local()] {
+        let answer = node.tile_update(caller, &relabel).unwrap();
+        assert!(answer.patch.contains("Daddy"), "{}", answer.patch);
+        assert!(!answer.patch_withheld && answer.profiles.is_empty());
+    }
     let made = node
         .tile_update(
             &member,
@@ -1194,7 +1193,7 @@ fn a_tile_of_a_private_profile_is_not_told_of() {
             },
         )
         .unwrap();
-    assert_eq!((made.patch.as_str(), made.patch_withheld), ("", true));
+    assert!(made.patch.contains("Daddy") && !made.patch_withheld);
     assert!(made.step.is_some());
     assert!(home(&folder).contains("label: Daddy"));
 }
@@ -1472,11 +1471,11 @@ fn a_private_profile_is_answered_as_one_there_is_not() {
     assert_eq!(home(&folder), written);
 }
 
-/// A tile `screen.get` shows as `private` is not told of by the edits of another change that reach it: the renumbering
-/// of a move, and the variants of a screen made fixed. Those edits are left out of the answer and counted, and the
-/// patch is withheld; the change is made all the same.
+/// The edits of a change that reach a tile naming a profile the caller may not be told of, the renumbering of a move
+/// and the variants of a screen made fixed, are answered as they are, the tile under its key: only the profile's key
+/// is withheld, and no line of the patch names it.
 #[test]
-fn the_edits_of_a_change_do_not_tell_of_a_private_tile() {
+fn the_edits_of_a_change_name_a_tile_of_a_hidden_profile_by_its_key() {
     let written = WRITTEN
         .replace(
             "  leo:\n",
@@ -1504,8 +1503,11 @@ fn the_edits_of_a_change_do_not_tell_of_a_private_tile() {
     .unwrap();
     let told = |answer: &Edited| {
         let told = serde_json::to_string(answer).unwrap();
-        assert!(!told.contains("papa") && !told.contains("dad"), "{told}");
-        assert!(answer.edits_withheld > 0 && answer.patch_withheld, "{told}");
+        assert!(told.contains("papa") && !told.contains("dad"), "{told}");
+        assert!(
+            answer.edits_withheld == 0 && !answer.patch_withheld,
+            "{told}"
+        );
     };
 
     // Zebra goes after tune, where there is no room before the private tile: every tile is numbered anew.
@@ -1525,7 +1527,7 @@ fn the_edits_of_a_change_do_not_tell_of_a_private_tile() {
     told(&moved);
     assert!(home(&folder).contains("order: 30"), "{}", home(&folder));
 
-    // The music screen made fixed is given a variant with every tile in it, the private one too.
+    // The music screen made fixed is given a variant with every tile in it, this one too.
     let fixed = node
         .screen_update(
             &member,
@@ -1588,11 +1590,12 @@ fn a_tile_put_first_free_leaves_the_paging_keys() {
     assert!(six.cells.is_empty(), "{:?}", six.cells);
 }
 
-/// A refusal does not tell of a tile `screen.get` shows as `private`: a cell it takes is taken by "a tile", a place
-/// before or after it is answered as one before or after a tile there is not, and its key is in use without saying
-/// whose. Asked with the token of a member who may not see the profile.
+/// A tile that names a profile the caller may not be told of is the tile it is to every command, as `config.get` lists
+/// it under its key with only the profile's key read `private` (D610): a cell it takes is taken by it, a place before
+/// or after it is found, its key is in use as any other's, and a behaviour is set on it and cleared. Asked with the
+/// token of a member who may not see the profile, whose steps keep what is withheld from it as C7 holds them.
 #[test]
-fn a_refusal_does_not_tell_of_a_private_tile() {
+fn a_tile_that_names_a_hidden_profile_is_the_tile_it_is() {
     let written = WRITTEN
         .replace(
             "  leo:\n",
@@ -1635,11 +1638,15 @@ fn a_refusal_does_not_tell_of_a_private_tile() {
             with: None,
         }))
     };
-    let refused = |node: &mut Node, at: Option<TilePosition>, tile: Option<&str>| {
+    let added = |node: &mut Node, at: Option<TilePosition>, tile: Option<&str>| {
         let mut add = add("grid", time(), Some("Time"));
         add.at = at;
         add.tile = tile.map(key);
-        node.tile_add(&token, &add).unwrap_err()
+        add.dry_run = true;
+        node.tile_add(&token, &add)
+    };
+    let refused = |node: &mut Node, at: Option<TilePosition>, tile: Option<&str>| {
+        added(node, at, tile).unwrap_err()
     };
 
     let taken = refused(
@@ -1654,31 +1661,22 @@ fn a_refusal_does_not_tell_of_a_private_tile() {
     assert_eq!(taken.reason.as_deref(), Some("cell-taken"));
     assert_eq!(
         taken.message,
-        "a tile is at row 1, column 2 of the variant 3x2"
+        "the tile 'papa' is at row 1, column 2 of the variant 3x2"
     );
 
-    // The key the caller gave is said back, as of a tile there is not.
-    let after_private = refused(&mut node, Some(TilePosition::After(key("papa"))), None);
+    // A place after it is found; after a tile there is not, refused.
+    added(&mut node, Some(TilePosition::After(key("papa"))), None).unwrap();
     let after_missing = refused(&mut node, Some(TilePosition::After(key("ghost"))), None);
-    assert_eq!(
-        (
-            after_private.kind,
-            after_private.reason,
-            after_private.message
-        ),
-        (
-            after_missing.kind,
-            after_missing.reason,
-            after_missing.message.replace("ghost", "papa")
-        )
-    );
+    assert_eq!(after_missing.reason.as_deref(), Some("no-such-tile"));
 
     let key_taken = refused(&mut node, None, Some("papa"));
     assert_eq!(key_taken.reason.as_deref(), Some("key-taken"));
-    assert_eq!(key_taken.message, "this key is in use; choose another");
+    assert_eq!(
+        key_taken.message,
+        "the screen 'grid' has a tile 'papa' already"
+    );
 
-    // A behaviour is not set on a screen or a tile there is not, which would make it blank, nor on a private tile,
-    // which is answered as one there is not.
+    // A behaviour is not set on a screen or a tile there is not, which would make it blank; on the tile, it is.
     let behaviour = |node: &mut Node, screen: &str, tile: Option<&str>| {
         let set = SetBehaviour {
             behaviour: "core.next".into(),
@@ -1712,17 +1710,28 @@ fn a_refusal_does_not_tell_of_a_private_tile() {
     assert_eq!(no_screen.reason.as_deref(), Some("no-such-screen"));
     let no_screen = behaviour(&mut node, "ghost", Some("one"));
     assert_eq!(no_screen.reason.as_deref(), Some("no-such-screen"));
-    let private = behaviour(&mut node, "grid", Some("papa"));
     let missing = behaviour(&mut node, "grid", Some("ghost"));
     assert_eq!(missing.reason.as_deref(), Some("no-such-tile"));
-    assert_eq!(
-        (private.kind, private.reason, private.message),
-        (
-            missing.kind,
-            missing.reason,
-            missing.message.replace("ghost", "papa")
-        )
+    let set = SetBehaviour {
+        behaviour: "core.next".into(),
+        value: json!("none"),
+        profile: None,
+        item_type: None,
+        screen: Some(key("grid")),
+        tile: Some(key("papa")),
+        item: None,
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    let made = node.behaviour_set(&token, &set).unwrap();
+    assert!(made.step.is_some(), "{made:?}");
+    assert!(
+        home(&folder).contains("core.next: none"),
+        "{}",
+        home(&folder)
     );
+    node.config_undo(&token, &Undo { session: None }).unwrap();
     assert_eq!(home(&folder), written);
 }
 

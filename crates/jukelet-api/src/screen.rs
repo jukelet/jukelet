@@ -126,8 +126,9 @@ pub struct TileDetails {
     /// Where the variants of a fixed layout put it, by the grid, as `[row, column]` counted from 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<TileCell>,
-    /// The profiles it names, as a key that switches to one does, or its behaviours for one. A tile that names a
-    /// profile the caller may not be told of is shown as `private`, with nothing of what it is or does.
+    /// The profiles it names, as a key that switches to one does, or its behaviours for one. A profile the caller may
+    /// not be told of reads `private`, here and wherever the tile names it, as `config.get` shows it; the tile is
+    /// listed under its own key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<String>,
 }

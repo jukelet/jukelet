@@ -48,9 +48,6 @@ pub struct Context<'a> {
     pub below: &'a Written,
     /// The grids of the surfaces the node has attached, each once: those a fixed layout is first written for.
     pub grids: &'a [Grid],
-    /// Whether a tile of a screen, by the screen's key and its own, is one the caller is shown as `private`
-    /// ([`private_tiles`]): a refusal does not name it, nor tell it from a tile there is not.
-    pub private: &'a dyn Fn(&str, &str) -> bool,
     /// Whether a profile, by its key, is one the caller may not be told of: a refusal does not name it.
     pub hidden: &'a dyn Fn(&str) -> bool,
 }
@@ -170,7 +167,7 @@ fn tile<'a>(
         .ok_or_else(|| no_such_tile(screen_key, key))
 }
 
-/// The refusal of a tile there is not, and of one the caller is shown as `private`, which is refused the same.
+/// The refusal of a tile there is not.
 pub fn no_such_tile(screen_key: &str, key: &str) -> Error {
     refused(
         "no-such-tile",
@@ -417,10 +414,7 @@ fn place(
                     format!("the tile '{moving}' cannot go before or after itself"),
                 ));
             }
-            // A private tile is answered as one there is not.
-            let found = (others.iter()).position(|tile| {
-                tile.key == key.as_str() && !(context.private)(screen_key, &tile.key)
-            });
+            let found = (others.iter()).position(|tile| tile.key == key.as_str());
             let found = found.ok_or_else(|| no_such_tile(screen_key, key.as_str()))?;
             match at {
                 TilePosition::After(_) => found + 1,
@@ -464,14 +458,10 @@ fn place(
             if let Some((other, _)) =
                 (taken_cells(&variant, moving).into_iter()).find(|(_, taken)| *taken == position)
             {
-                let what = match (context.private)(screen_key, &other) {
-                    true => "a tile".to_owned(),
-                    false => format!("the tile '{other}'"),
-                };
                 return Err(refused(
                     "cell-taken",
                     format!(
-                        "{what} is at row {}, column {} of the variant {grid}",
+                        "the tile '{other}' is at row {}, column {} of the variant {grid}",
                         cell.row, cell.column
                     ),
                 ));
@@ -788,10 +778,9 @@ pub fn remove_screen(
             .flatten();
         for (tile, placed) in tiles.filter(|_| *other != key) {
             if placed.get("screen").and_then(Value::as_str) == Some(&key) {
-                return Err(in_use(match (context.private)(other, tile) {
-                    true => format!("a tile of the screen '{other}' opens it"),
-                    false => format!("the tile '{tile}' of the screen '{other}' opens it"),
-                }));
+                return Err(in_use(format!(
+                    "the tile '{tile}' of the screen '{other}' opens it"
+                )));
             }
         }
     }
@@ -853,13 +842,6 @@ pub fn add_tile(
         |key: &str| under(context.below, &["screens", &screen_key, "placements", key]).is_some();
     let exists = |key: &str| here(key) || below(key);
     let key = match &command.tile {
-        // A private tile's key is in use as any other's, but the refusal says no more than that: not whose it is.
-        Some(key) if here(key.as_str()) && (context.private)(&screen_key, key.as_str()) => {
-            return Err(refused(
-                "key-taken",
-                "this key is in use; choose another".into(),
-            ));
-        }
         Some(key) if here(key.as_str()) => {
             return Err(refused(
                 "key-taken",
@@ -1328,18 +1310,11 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
 }
 
 /// Refuses a place of a behaviour whose screen, or the tile of it, there is not, rather than make it blank where the
-/// value is written; a tile the caller is shown as `private` is one there is not.
-fn place_is_there(
-    written: &Written,
-    place: &BehaviourPlace,
-    context: &Context,
-) -> Result<(), Error> {
+/// value is written.
+fn place_is_there(written: &Written, place: &BehaviourPlace) -> Result<(), Error> {
     if let Some(screen_key) = &place.screen {
         let screen_key = screen_key.to_string();
         match &place.tile {
-            Some(key) if (context.private)(&screen_key, key.as_str()) => {
-                return Err(no_such_tile(&screen_key, key.as_str()));
-            }
             Some(key) => tile(written, &screen_key, key.as_str()).map(|_| ())?,
             None => screen(written, &screen_key).map(|_| ())?,
         };
@@ -1435,7 +1410,7 @@ pub fn set_behaviour(
     context: &Context,
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
-    place_is_there(written, place, context)?;
+    place_is_there(written, place)?;
     // A map is put over what the defaults or a pack say there with the marker on each key of theirs it lacks, so that
     // nothing of theirs is merged into it (D594).
     let keys: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -1452,10 +1427,9 @@ pub fn clear_behaviour(
     written: &Written,
     behaviour: &str,
     place: &BehaviourPlace,
-    context: &Context,
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
-    place_is_there(written, place, context)?;
+    place_is_there(written, place)?;
     let edits = match at(written, &path) {
         Some(_) => vec![Edit::Set {
             path,
@@ -1527,39 +1501,9 @@ fn content_of(placement: &Map<String, Value>) -> Option<TileContent> {
     Some(content)
 }
 
-/// `screen.get`: a screen of the library and its tiles as written, in the screen's order. A tile that names a profile
-/// `hidden` says the caller may not be told of is shown as `private`, with its order and nothing else of it: its key,
-/// label and icon would be the profile's as often as not.
-/// Whether a tile names a profile `hidden` says the caller may not be told of: such a tile is shown as `private`.
-fn is_private(placement: &Map<String, Value>, hidden: &dyn Fn(&str) -> bool) -> bool {
-    let mut named = BTreeSet::new();
-    profiles_named(&Value::Object(placement.clone()), &mut named);
-    named.iter().any(|profile| hidden(profile))
-}
-
-/// The tiles of every screen, by the screen's key and the tile's, that [`screen_details`] shows as `private` to a
-/// caller who may not be told of the profiles `hidden` says.
-pub fn private_tiles(
-    written: &Written,
-    hidden: &dyn Fn(&str) -> bool,
-) -> BTreeSet<(String, String)> {
-    let mut private = BTreeSet::new();
-    for (screen_key, screen) in screens(written).into_iter().flatten() {
-        let Some(screen) = screen.as_object() else {
-            continue;
-        };
-        for (tile, placement) in placements(screen).into_iter().flatten() {
-            if placement
-                .as_object()
-                .is_some_and(|placement| is_private(placement, hidden))
-            {
-                private.insert((screen_key.clone(), tile.clone()));
-            }
-        }
-    }
-    private
-}
-
+/// `screen.get`: a screen of the library and its tiles as written, in the screen's order, each under its key. `written`
+/// is the configuration as the caller is shown it, a hidden profile's key read `private` where a value names it, as
+/// `config.get` shows it; a tile's `profiles` read so too, by `hidden`.
 pub fn screen_details(
     written: &Written,
     key: &str,
@@ -1587,18 +1531,12 @@ pub fn screen_details(
                 .collect();
             let mut named = BTreeSet::new();
             profiles_named(&Value::Object(placement.clone()), &mut named);
-            if is_private(placement, hidden) {
-                return Some(TileDetails {
-                    tile: PRIVATE.parse().ok()?,
-                    order: tile.order,
-                    label: None,
-                    icon: None,
-                    content: None,
-                    bound: Vec::new(),
-                    cells: Vec::new(),
-                    profiles: Vec::new(),
-                });
-            }
+            let named: BTreeSet<String> = (named.into_iter())
+                .map(|profile| match hidden(&profile) {
+                    true => PRIVATE.to_owned(),
+                    false => profile,
+                })
+                .collect();
             Some(TileDetails {
                 profiles: named.into_iter().collect(),
                 tile: tile.key.parse().ok()?,
@@ -1670,7 +1608,6 @@ mod tests {
             slot_takes: &first_key,
             below: &below,
             grids: &grids,
-            private: &|_, _| false,
             hidden: &|_| false,
         };
         assert_eq!(
@@ -1705,7 +1642,6 @@ mod tests {
             slot_takes: &no_slot,
             below: &below,
             grids: &[],
-            private: &|_, _| false,
             hidden: &|_| false,
         };
         let at = |position: TilePosition| {
@@ -1751,7 +1687,6 @@ mod tests {
             slot_takes: &no_slot,
             below: &below,
             grids: &[],
-            private: &|_, _| false,
             hidden: &|_| false,
         };
         let place = BehaviourPlace {
