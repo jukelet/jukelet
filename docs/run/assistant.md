@@ -185,6 +185,18 @@ what it does, and the profile's key reads `private` in it, as in the configurati
 household chose and that names someone shows. A person who may not see a private profile is answered so by the node
 too.
 
+In the same way it changes profiles, items, collections and rules, one thing at a time. It makes a profile with its
+name, home screen and screens, and changes its name, icon, language, voice, loudest volume, history, statistics and
+when it goes back to the station's profile; it gives a profile a screen or takes one away, makes another its home, and
+removes a profile no station, rule or tile names any more. It names an item, gives it an icon or hides it, for the
+household or for one profile. It makes a list of items, a collection, adds to it, moves and takes out items, and removes
+it while no tile opens it. It adds a rule from one of the rules the program brings (so many items or minutes a day,
+quiet hours, a lower volume at some hours, an item at a time, going back to a profile at a time, a sleep timer) for the
+household, a profile, a station or a speaker, or for a mode, and changes or removes such a rule. Rules written by hand,
+and a profile's privacy, PIN and who may unlock it, stay a person's. Every change of a profile or of a rule, and
+removing a collection, waits for a person, as above; a look at it first does not. A profile it makes is not offered by
+a station yet, so the assistant does not see it until a person lets a station offer it.
+
 The rest is not offered, whatever the token may: writing the configuration's documents directly, reading what it
 overrides, setting the node up, managing or listing users, reading the audit trail, signing accounts in, switching
 profiles without their PIN, answering a confirmation. An assistant that asks for one, or for a tool its token may not
