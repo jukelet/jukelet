@@ -1923,3 +1923,45 @@ fn a_listed_screen_is_removed_and_undone_and_a_home_screen_is_refused() {
     node.config_undo(&token, &Undo { session: None }).unwrap();
     assert_eq!(home(&folder), written);
 }
+
+/// A word the configuration takes in place of a profile's key names no profile: a step `play` for `active` or
+/// `household`, the favourites of `profile`, a parameter as `$profile`. A command that writes one is not refused as
+/// naming a profile there is not, but by what the configuration says of it; a key of a profile there is not still is.
+#[test]
+fn a_word_for_a_profile_names_none() {
+    let (mut node, folder) = start("words-for-profiles");
+    let local = Caller::local();
+    let set = |value: Value| SetBehaviour {
+        behaviour: "core.gesture.long-press".into(),
+        value,
+        profile: None,
+        item_type: None,
+        screen: Some(key("music")),
+        tile: Some(key("tune")),
+        item: None,
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    for value in [
+        json!({ "do": "play", "with": { "item": "radio", "profile": "active" } }),
+        json!({ "do": "play", "with": { "item": "radio", "profile": "household" } }),
+        json!({ "favourites-of": "profile" }),
+        json!({ "profile": "$profile" }),
+    ] {
+        let refused = node.behaviour_set(&local, &set(value.clone())).unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("invalid-configuration"),
+            "{value}: {refused:?}"
+        );
+    }
+    let refused = node
+        .behaviour_set(
+            &local,
+            &set(json!({ "do": "play", "with": { "item": "radio", "profile": "nobody" } })),
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
+    assert_eq!(home(&folder), WRITTEN);
+}

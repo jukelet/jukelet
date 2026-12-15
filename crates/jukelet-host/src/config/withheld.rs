@@ -220,19 +220,33 @@ const NAMES_A_PROFILE: [&str; 5] = [
     "favourites-of",
 ];
 
+/// Whether `text`, the value of `member` (`play` within what a rule's or a key's step `play` is given), names a
+/// profile of the household's: `member` is one of [`NAMES_A_PROFILE`], and `text` is neither a parameter of a rule's
+/// template, as `$profile`, which names no profile yet, nor a word the configuration takes in place of a key there
+/// ([`reserved`]). [`withhold`] and [`profiles_named`] both ask it, so that what one reads as a profile the other does.
+fn names_a_profile(member: &str, play: bool, text: &str) -> bool {
+    NAMES_A_PROFILE.contains(&member) && !text.starts_with('$') && !reserved(member, play, text)
+}
+
+/// Whether the members of `map`, at `key`, are within what a step `play` is given (`{ do: play, with: { … } }`).
+fn plays(map: &Map<String, Value>, key: &str) -> bool {
+    key == "with" && map.get("do").and_then(Value::as_str) == Some("play")
+}
+
 /// The profiles a value of the configuration names, at any depth, by the rules [`withhold`] reads them with: a text
-/// of a member of [`NAMES_A_PROFILE`], or of a list of one, and the keys of a map `profiles`, as a screen's or a
+/// that names one ([`names_a_profile`]), or a list of such, and the keys of a map `profiles`, as a screen's or a
 /// tile's behaviours for a profile are written.
 pub fn profiles_named(value: &Value, named: &mut BTreeSet<String>) {
-    fn walk(value: &Value, member: Option<&str>, named: &mut BTreeSet<String>) {
-        let names = member.is_some_and(|member| NAMES_A_PROFILE.contains(&member));
+    fn walk(value: &Value, member: Option<&str>, play: bool, named: &mut BTreeSet<String>) {
         match value {
-            Value::String(text) if names => {
+            Value::String(text)
+                if member.is_some_and(|member| names_a_profile(member, play, text)) =>
+            {
                 named.insert(text.clone());
             }
             Value::Array(values) => {
                 for value in values {
-                    walk(value, member, named);
+                    walk(value, member, play, named);
                 }
             }
             Value::Object(map) => {
@@ -240,13 +254,13 @@ pub fn profiles_named(value: &Value, named: &mut BTreeSet<String>) {
                     named.extend(map.keys().cloned());
                 }
                 for (key, value) in map {
-                    walk(value, Some(key), named);
+                    walk(value, Some(key), play || plays(map, key), named);
                 }
             }
             _ => {}
         }
     }
-    walk(value, None, named);
+    walk(value, None, false, named);
 }
 
 /// Whether `path` leads to the free-form settings of a plugin's instance, or into them: the only maps whose members
@@ -347,11 +361,8 @@ impl Walk<'_> {
             }
             Value::String(text) => {
                 let member = within.member.as_deref().unwrap_or_default();
-                let profile = NAMES_A_PROFILE.contains(&member);
-                let untold = text != PRIVATE
-                    && !text.starts_with('$')
-                    && !reserved(member, within.play, text)
-                    && !(self.told)(text);
+                let profile = names_a_profile(member, within.play, text);
+                let untold = text != PRIVATE && !(self.told)(text);
                 let shown = match profile && untold {
                     true => PRIVATE.to_owned(),
                     false => log::text(text),
@@ -1104,5 +1115,36 @@ mod tests {
         let (shown, paths) = withheld(document.clone(), &["ola"]);
         assert_eq!(shown, document);
         assert!(paths.is_empty());
+    }
+
+    /// A word the configuration takes in place of a profile's key, or a parameter of a rule's template, names no
+    /// profile to [`profiles_named`], and is shown as written by [`withhold`] where a profile of that key is hidden:
+    /// both read profiles by the one rule.
+    #[test]
+    fn a_word_for_a_profile_names_none() {
+        let words = json!({ "rules": { "r": { "then": [
+            { "do": "play", "with": { "item": "radio", "profile": "active" } },
+            { "do": "play", "with": { "item": "radio", "profile": "household" } },
+            { "do": "profile.switch", "with": { "profile": "$profile" } },
+        ] } }, "collections": { "mine": { "smart": { "favourites-of": "profile" } } } });
+        let mut named = BTreeSet::new();
+        profiles_named(&words, &mut named);
+        assert_eq!(named, BTreeSet::new());
+        let hidden = ["active", "household", "profile", "$profile"];
+        assert_eq!(withheld(words.clone(), &hidden), (words, Vec::new()));
+
+        // Outside a step `play`, `active` is a profile's key as any other.
+        let switch = json!({ "rules": { "r": { "then": [
+            { "do": "profile.switch", "with": { "profile": "active" } },
+        ] } } });
+        let mut named = BTreeSet::new();
+        profiles_named(&switch, &mut named);
+        assert_eq!(named, BTreeSet::from(["active".to_owned()]));
+        let (shown, paths) = withheld(switch, &["active"]);
+        assert_eq!(
+            shown["rules"]["r"]["then"][0]["with"]["profile"],
+            json!(PRIVATE)
+        );
+        assert_eq!(paths.len(), 1);
     }
 }
