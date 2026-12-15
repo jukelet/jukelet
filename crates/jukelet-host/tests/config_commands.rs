@@ -1916,10 +1916,29 @@ fn a_listed_screen_is_removed_and_undone_and_a_home_screen_is_refused() {
     );
     assert_eq!(home(&folder), written);
 
+    // A screen a private profile lists: its list is edited as `config.change` edits it, which the member may not,
+    // and the refusal names the list without the profile.
     let arguments = json!({ "screen": "extra" });
     let target = node.target(&token, "screen.remove", &arguments);
     let confirmed = (token.clone().confirmed_by(&member).unwrap()).confirming(target);
-    let removed = node.screen_remove(&confirmed, &remove("extra")).unwrap();
+    for caller in [&confirmed, &member] {
+        let refused = node.screen_remove(caller, &remove("extra")).unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("profile-management-needed"),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.message,
+            "'extra' is in the screens of a profile, and an edit of 'profiles' needs the permission to manage every \
+             profile, private ones too"
+        );
+    }
+    assert_eq!(home(&folder), written);
+
+    // Who may edit every list removes it, and the lists give it up; undone, they have it again.
+    let owner = Caller::local();
+    node.screen_remove(&owner, &remove("extra")).unwrap();
     let after = home(&folder);
     assert!(!after.contains("extra"), "{after}");
     assert!(after.contains(r#"screens: ["music","grid"]"#), "{after}");
@@ -1928,13 +1947,7 @@ fn a_listed_screen_is_removed_and_undone_and_a_home_screen_is_refused() {
         after.contains(r#"night: { name: Night, screens: ["music"] }"#),
         "{after}"
     );
-    // The private profile's list is changed, and not told of.
-    assert!(
-        !removed.patch.contains("dad") && !removed.patch.contains("den"),
-        "{removed:?}"
-    );
-
-    node.config_undo(&token, &Undo { session: None }).unwrap();
+    node.config_undo(&owner, &Undo { session: None }).unwrap();
     assert_eq!(home(&folder), written);
 }
 
@@ -2138,4 +2151,72 @@ fn a_token_s_key_that_runs_a_guarded_scene_waits() {
     assert_eq!(home(&folder), written);
     let made = node.tile_bind(&token, &bind("calm")).unwrap();
     assert!(made.step.is_some(), "{made:?}");
+}
+
+/// `config.undo` of a removal of a screen asks for the lists it gives the screen back to as `config.change` would:
+/// once the profile whose list held it is private, a member who manages public profiles cannot take the removal back,
+/// and the refusal says why; nothing is written.
+#[test]
+fn the_undo_of_a_removal_edits_the_lists_as_config_change_does() {
+    use jukelet_api::config::{Change, Edit};
+    let written = WRITTEN.replace(
+        "    screens: [music, grid]\n",
+        "    screens: [music, grid, extra]\n",
+    );
+    let written = written.replace(
+        "screens:\n  music:\n",
+        "screens:\n  extra:\n    name: Extra\n    placements:\n      x: { order: 10, label: X, action: say.time }\n  music:\n",
+    );
+    let folder = folder("screen-undo-lists");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let removed = node
+        .screen_remove(
+            &member,
+            &RemoveScreen {
+                screen: key("extra"),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    assert!(removed.step.is_some(), "{removed:?}");
+    let set = |path: &[&str], value: Value| Edit::Set {
+        path: path.iter().map(|part| (*part).to_owned()).collect(),
+        value,
+    };
+    node.change_configuration(
+        &Caller::local(),
+        &Change {
+            edits: vec![
+                set(
+                    &["stations", "demo", "selectable-profiles"],
+                    json!(["family"]),
+                ),
+                set(&["profiles", "leo", "visibility"], json!("private")),
+            ],
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
+    let before = home(&folder);
+    let refused = node
+        .config_undo(&member, &Undo { session: None })
+        .unwrap_err();
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("profile-management-needed"),
+        "{refused:?}"
+    );
+    assert_eq!(home(&folder), before);
 }

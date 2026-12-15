@@ -1302,24 +1302,26 @@ flowchart LR
   among `hidden-placements` of its screen; a profile without a list sees every screen, those made later too, and the
   configuration writes the tiles it hides only in that list, so it is refused with `screens-list-needed` rather than
   given a list of today's screens (the eighth review); one that does not see the screen is refused with
-  `screen-not-attached`. `tile.remove` also takes the tile out of the
-  variants of a fixed layout and out of every profile's `hidden-placements`, which the configuration would refuse
-  otherwise. These edits of profiles need the permission to manage profiles, and a token's need a person's confirmation,
-  as `config.change`'s do; `tile.remove`'s, which only take away a reference to the tile removed, are part of its step
-  without either, and its answer leaves out those of a profile the caller may not be told of (the third review). Their
-  paths are kept with the step (a `References` line of the journal), and `config.undo` asks of its caller for the step's
-  other paths only, so that it puts back what the removal took away as the removal took it (the sixth review).
-  `screen.remove` takes the screen out of `profiles.*.screens`, an entry with `hidden-placements` too, and
-  `modes.*.screens` the same way, as references kept with the step. What names the screen alone refuses it with
-  `screen-in-use`, which says the kind: a profile's `home` (the profile unnamed where the caller may not be told of
-  it), a mode's only screen (a mode without screens shows the profile's), a tile of another screen that opens it (the
-  tile unnamed where it is `private`) and a rule started by a press on it. A jump is refused rather than its tile
-  removed: taking away a key of another screen is a change the household asks for itself (the eighth review).
-  `tile.remove` of a tile that a rule is started by a press on, `rules.*.when.press` or `modes.*.rules.*.when.press`,
-  is refused with `tile-in-use`, which names the rule, rather than failing the configuration's check (the ninth
-  review). Taken as
-  recommended, to be put to the owner. Reason: a list of screens is the profile's, so who sees a tile is said where the
-  configuration says it.
+  `screen-not-attached`. `tile.remove` also takes the tile out of the variants of a fixed layout and out of every
+  profile's `hidden-placements`, which the configuration would refuse otherwise. These edits of profiles need the
+  permission to manage profiles, and a token's need a person's confirmation, as `config.change`'s do; `tile.remove`'s,
+  which only take away a reference to the tile removed, are part of its step without either, and its answer leaves out
+  those of a profile the caller may not be told of (the third review). Their paths are kept with the step (a
+  `References` line of the journal), and `config.undo` asks of its caller for the step's other paths only, so that it
+  puts back what the removal took away as the removal took it (the sixth review). `screen.remove` takes the screen out
+  of `profiles.*.screens`, an entry with `hidden-placements` too, and `modes.*.screens` the same way, in its step.
+  Unlike `tile.remove`'s, these edits change what a mode or a profile shows, so they need what `config.change`'s edits
+  of them need, the permission to edit rules for a mode's list and to manage the profile (every profile, for a private
+  one) for a profile's, with a token's confirmed by a person; a refusal names the list, `'extra' is in the screens of
+  the mode 'night', and …`, a profile the caller may not be told of as "a profile". They are no references, so
+  `config.undo` asks for them too (the eleventh review). What names the screen alone refuses it with `screen-in-use`,
+  which says the kind: a profile's `home` (the profile unnamed where the caller may not be told of it), a mode's only
+  screen (a mode without screens shows the profile's), a tile of another screen that opens it (the tile unnamed where it
+  is `private`) and a rule started by a press on it. A jump is refused rather than its tile removed: taking away a key
+  of another screen is a change the household asks for itself (the eighth review). `tile.remove` of a tile that a rule
+  is started by a press on, `rules.*.when.press` or `modes.*.rules.*.when.press`, is refused with `tile-in-use`, which
+  names the rule, rather than failing the configuration's check (the ninth review). Taken as recommended, to be put to
+  the owner. Reason: a list of screens is the profile's, so who sees a tile is said where the configuration says it.
 - **D597**, **Where a behaviour is set (ADR 0010):** the household (`behaviours`), an item type of it or of a profile
   (`behaviours.<type>`), a profile, a screen, a tile, an item, each but the household's optionally for one profile; an
   item type with a screen or an item, a tile without its screen, and a screen with an item are refused with `malformed`.
