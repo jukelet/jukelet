@@ -552,7 +552,9 @@ fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
                 if let Edit::Set { value, .. } = edit {
                     let mut steps = Vec::new();
                     steps_of(value, "", &mut steps);
-                    if let Some(action) = steps.iter().find_map(|(_, action, _)| guarded(action)) {
+                    if let Some(action) = (steps.iter())
+                        .find_map(|(_, action, with)| does_guarded(action, with.as_ref(), merged))
+                    {
                         return Some(action);
                     }
                 }
@@ -578,11 +580,51 @@ fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
         }
         steps_of(&then, "", &mut after);
         let new = (after.iter()).filter(|step| !before.contains(step));
-        if let Some(action) = new.into_iter().find_map(|(_, action, _)| guarded(action)) {
+        if let Some(action) = new
+            .into_iter()
+            .find_map(|(_, action, with)| does_guarded(action, with.as_ref(), merged))
+        {
             return Some(action);
         }
     }
     None
+}
+
+/// The guarded action a step does, `action` with `with`: its own, or, for `scene.run`, the first a step of the scene
+/// does, at any depth of the scenes it runs, as a press runs them ([`Config::requests_on_keys`] reads a scene's
+/// steps so). A scene is followed once, so that scenes that run each other end.
+///
+/// [`Config::requests_on_keys`]: jukelet_core::config::Config::requests_on_keys
+fn does_guarded(action: &str, with: Option<&Value>, merged: &Written) -> Option<&'static str> {
+    fn scene(key: &str, merged: &Written, followed: &mut BTreeSet<String>) -> Option<&'static str> {
+        if !followed.insert(key.to_owned()) {
+            return None;
+        }
+        let steps = (merged.get("scenes"))
+            .and_then(|scenes| scenes.get(key))
+            .and_then(|scene| scene.get("steps"))?;
+        let mut done = Vec::new();
+        steps_of(steps, "", &mut done);
+        done.iter().find_map(|(_, action, with)| {
+            guarded(action).or_else(|| {
+                let next = (with.as_ref())
+                    .and_then(|with| with.get("scene"))
+                    .and_then(Value::as_str)
+                    .filter(|_| action == "scene.run")?;
+                scene(next, merged, followed)
+            })
+        })
+    }
+    if let Some(found) = guarded(action) {
+        return Some(found);
+    }
+    let run = with
+        .and_then(|with| with.get("scene"))
+        .and_then(Value::as_str);
+    match (action, run) {
+        ("scene.run", Some(key)) => scene(key, merged, &mut BTreeSet::new()),
+        _ => None,
+    }
 }
 
 /// The guarded action `action` is, if it is one.

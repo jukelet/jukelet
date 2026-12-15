@@ -78,7 +78,7 @@
       },
       "AddTile": {
         "additionalProperties": false,
-        "description": "`tile.add`: put a new tile on a screen of the library, standing for an item (as `source.search` found it), a\ncollection, a series or its entries, another screen, a node of a source's tree, or a bare action. It goes where\n`at` says, or at the end. Without `tile`, its key is made from its label or what it stands for, and the answer\nsays it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of\nthe configuration's history, which `config.undo` takes back. A change the configuration would not take is refused\nwith the path and the reason, and nothing is changed.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
+        "description": "`tile.add`: put a new tile on a screen of the library, standing for an item (as `source.search` found it), a\ncollection, a series or its entries, another screen, a node of a source's tree, or a bare action. It goes where\n`at` says, or at the end. Without `tile`, its key is made from its label or what it stands for, and the answer\nsays it.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the tile is added as one step of\nthe configuration's history, which `config.undo` takes back. A change the configuration would not take is refused\nwith the path and the reason, and nothing is changed.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request`, or run a scene\nthat does one, at any depth of the scenes it runs, waits for a signed-in person to confirm it, and nothing is changed\nuntil then.",
         "properties": {
           "at": {
             "anyOf": [
@@ -955,7 +955,7 @@
       },
       "BindTile": {
         "additionalProperties": false,
-        "description": "`tile.bind`: what a gesture on a tile does (F-ACT-7, F-ACT-15): one action, or a list of steps done in their order,\nin place of what the gesture did before. The step `tile.default` does what the tile does without the binding. A\npress, a long press and a double press can be bound.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
+        "description": "`tile.bind`: what a gesture on a tile does (F-ACT-7, F-ACT-15): one action, or a list of steps done in their order,\nin place of what the gesture did before. The step `tile.default` does what the tile does without the binding. A\npress, a long press and a double press can be bound.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request`, or run a scene\nthat does one, at any depth of the scenes it runs, waits for a signed-in person to confirm it, and nothing is changed\nuntil then.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/Binding"
@@ -8114,7 +8114,7 @@
       },
       "UpdateTile": {
         "additionalProperties": false,
-        "description": "`tile.update`: change a tile's label, icon or what it stands for, or take them away with `unset`. What is not\ngiven stays as it is.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request` waits for a\nsigned-in person to confirm it, and nothing is changed until then.",
+        "description": "`tile.update`: change a tile's label, icon or what it stands for, or take them away with `unset`. What is not\ngiven stays as it is.\n\nWith `dry-run` the node answers what would change and changes nothing; without it the change is one step of the\nconfiguration's history, which `config.undo` takes back.\n\nA token's call that makes a key do `profile.switch`, `mode.start`, `mode.stop` or `http.request`, or run a scene\nthat does one, at any depth of the scenes it runs, waits for a signed-in person to confirm it, and nothing is changed\nuntil then.",
         "properties": {
           "content": {
             "anyOf": [
