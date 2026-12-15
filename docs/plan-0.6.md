@@ -1496,29 +1496,31 @@ flowchart LR
   assistant may do.
 
 - **D670**, **A new profile's key, and the profiles a command names:** `profile.create` takes `profile`, a key, or makes
-  one from the name as stage 1 makes a tile's (D592). A key any profile has, written or run by the node (the
-  household's own profile, which the core makes where the documents write none), one a pack or the defaults keep, and
-  the words taken in place of a profile's key (`private`, `household`, `active`, `profile`), is refused with one
-  `key-taken` text whoever has it, so that the refusal does not tell a hidden profile from a visible
-  one; a key made from the name passes over every profile's key. The residue, accepted: a caller learns that some
-  profile has a key it tried, or, from the number a made key is given, that the name's key was taken. The new key is
-  no profile the caller names, so it is left out of the check of the arguments' and the edits' profiles
-  (`Compiled::creates`) and, for an assistant, of MCP's guard (`Rule::Creates`); every other profile it names is
-  checked as stage 1 checks them. The command takes `name`, `home` and `screens` (the home first among them, added if
-  missing), `icon`, `language`, `voice`, `volume-max`, `history`, `statistics` and `return`. Taken as recommended, to
-  be put to the owner.
+  one from the name as stage 1 makes a tile's (D592). A key any profile has, written or run by the node (the household's
+  own profile, which the core makes where the documents write none), one a pack or the defaults keep, and the words
+  taken in place of a profile's key (`household`, `active`, `profile`, and `private` and `private-` with a number, which
+  stand for a hidden profile's key), is refused with one `key-taken` text whoever has it, so that the refusal does not
+  tell a hidden profile from a visible one; a key made from the name passes over every profile's key. A name whose key
+  would stand for a hidden profile's, as "Private", is given `profile-2` and on. The residue, accepted: a caller learns
+  that some profile has a key it tried, or, from the number a made key is given, that the name's key was taken. The new
+  key is no profile the caller names, so it is left out of the check of the arguments' and the edits' profiles
+  (`Compiled::creates`) and, for an assistant, of MCP's guard (`Rule::Creates`); every other profile it names is checked
+  as stage 1 checks them. The command takes `name`, `home` and `screens` (the home first among them, added if missing),
+  `icon`, `language`, `voice`, `volume-max`, `history`, `statistics` and `return`. Taken as recommended, to be put to
+  the owner.
 - **D671**, **What `profile.update` changes:** the same fields, each set where given and taken away by `unset`, a map
   (`icon`, `return`) put over a pack's with the marker as D594 does. A profile's visibility, PIN, layout template and
   exploration stay `config.change`'s, a person's, as they decide who sees and unlocks the profile; the proposal's
   explicit content and progress are not fields of the configuration, so they are not built. Taken as recommended, to
   be put to the owner.
 - **D672**, **`profile.remove`:** the profile's own values elsewhere, the `profiles.<key>` of a screen's, a tile's, an
-  item's, a mode's or a collection's behaviours, go with it in the step, checked as `config.change` checks them (stage
-  1's `detached`, D596). Anything else that names it, read as `withheld::profiles_named` reads profiles, refuses the
-  removal with `profile-in-use`, which names the first such entity: a station, a rule, a screen, a scene, a mode, a
-  collection, another profile ("a profile" where it is hidden from the caller) or the household's settings. What the
-  profile listened to is kept in the node's state, as `history.delete` is its own command. Taken as recommended, to be
-  put to the owner.
+  item's, a mode's or a collection's behaviours (the maps `withheld::keyed_by_profiles` takes as keyed by profiles), go
+  with it in the step, while a hidden profile's entries beside them stay and are withheld from the answer, checked as
+  `config.change` checks them (stage 1's `detached`, D596). Anything else that names it, read as
+  `withheld::profiles_named` reads profiles, refuses the removal with `profile-in-use`, which names the first such
+  entity: a station, a rule, a screen, a scene, a mode, a collection, another profile ("a profile" where it is hidden
+  from the caller) or the household's settings. What the profile listened to is kept in the node's state, as
+  `history.delete` is its own command. Taken as recommended, to be put to the owner.
 - **D673**, **A profile's screens:** `profile.attach-screen` on a profile without a list, which sees every screen, or
   of a screen it lists already, changes nothing and makes no step; `profile.detach-screen` refuses the home screen
   (`screen-in-use`) and a profile without a list (`screens-list-needed`, as `tile.hide-for` does), and changes nothing
@@ -1542,12 +1544,12 @@ flowchart LR
   away; it does not change the template. A rule written by hand or made from a template of the household's own is
   refused with `not-from-a-template`, and stays a person's, as do the templates. `rule.remove` refuses a rule whose
   counter another rule counts with (`rule-in-use`): a condition names a counter by its name, which only a household's
-  rule keeps (a mode's reads the household's, D157), so a mode's rule is in use by no condition, and a household's
-  only by one on the name of its own counter, read as the core reads the rule. The commands read the rules as written, before templates make
-  them (`Layered::as_written`), since the configuration they check makes each such rule into the rule it stands for.
-  A rule whose scope or values name a profile hidden from the caller is the rule it is; changing or taking away what
-  names that profile is refused as C7 refuses it (`withheld`), with a dry run as without. Taken as recommended, to be
-  put to the owner.
+  rule keeps (a mode's reads the household's, D157), so a mode's rule is in use by no condition, and a household's only
+  by one on the name of its own counter, read as the core reads the rule. The commands read the rules as written, before
+  templates make them (`Layered::as_written`), since the configuration they check makes each such rule into the rule it
+  stands for. A rule whose scope or values name a profile hidden from the caller is the rule it is; changing or taking
+  away what names that profile is refused as C7 refuses it (`withheld`), with a dry run as without. Taken as
+  recommended, to be put to the owner.
 - **D677**, **What waits for a person:** with a token, every change of a profile and of a rule waits, as
   `config.change`'s edits of the profiles' and the rules' sections wait, stricter than the proposal for
   `profile.update`'s other fields, `profile.attach-screen`, `profile.detach-screen` and `profile.set-home`;

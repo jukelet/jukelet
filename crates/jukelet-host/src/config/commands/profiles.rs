@@ -1,21 +1,21 @@
 //! `profile.*`: a profile's settings and its screens, each made into the edits of `config.change`.
 
 use super::{
-    Compiled, Context, Written, free_key, icon_value, no_such_profile, profile_screens, refused,
-    remove, replacing, screen, set, under,
+    Compiled, Context, Written, free_key, icon_value, key_from, no_such_profile, profile_screens,
+    refused, remove, replacing, screen, set, under,
 };
-use crate::config::withheld::profiles_named;
+use crate::config::withheld::{keyed_by_profiles, profiles_named, stand_in};
 use jukelet_api::error::Error;
 use jukelet_api::profile::{
     AttachScreen, CreateProfile, DetachScreen, ProfilePart, ProfileReturn, RemoveProfile, SetHome,
     UpdateProfile,
 };
-use jukelet_core::profile::{HOUSEHOLD, PRIVATE};
+use jukelet_core::profile::HOUSEHOLD;
 
-/// The words the configuration or the node takes in place of a profile's key, which no profile is made with: what
-/// answers say for a private profile, the household's own profile, the active profile of `play`, and the active
-/// profile of `favourites-of`.
-const RESERVED: [&str; 4] = [PRIVATE, HOUSEHOLD, "active", "profile"];
+/// The words the configuration or the node takes in place of a profile's key, which no profile is made with: the
+/// household's own profile, the active profile of `play`, and the active profile of `favourites-of`. What stands for a
+/// private profile's key, `private` and `private-` with a number, is refused by the configuration ([`stand_in`]).
+const RESERVED: [&str; 3] = [HOUSEHOLD, "active", "profile"];
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
@@ -66,6 +66,7 @@ pub fn create_profile(
     // profile's key.
     let taken = |key: &str| {
         RESERVED.contains(&key)
+            || stand_in(key)
             || (context.runs)(key)
             || profiles(written).is_some_and(|profiles| profiles.contains_key(key))
             || under(context.below, &["profiles", key]).is_some()
@@ -73,7 +74,13 @@ pub fn create_profile(
     let key = match &command.profile {
         Some(key) if taken(&key.to_string()) => return Err(key_taken(&key.to_string())),
         Some(key) => key.to_string(),
-        None => free_key(Some(&command.name), "profile", taken),
+        // A name whose key would stand for a private profile's, as "Private", which every number after it does too, is
+        // given a key of its own kind: `profile-2` and on.
+        None => {
+            let name = (key_from(&command.name).is_none_or(|key| !stand_in(&key)))
+                .then_some(command.name.as_str());
+            free_key(name, "profile", taken)
+        }
     };
     let home = command.home.to_string();
     screen(written, &home)?;
@@ -238,8 +245,7 @@ fn keyed_by(value: &Value, path: &mut Vec<String>, profile: &str, found: &mut Ve
     };
     for (key, inner) in map {
         path.push(key.clone());
-        if key == "profiles"
-            && path.len() > 1
+        if keyed_by_profiles(path)
             && let Some(keyed) = inner.as_object()
             && keyed.contains_key(profile)
         {
