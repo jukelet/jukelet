@@ -87,11 +87,11 @@ pub struct Document {
     #[serde(default)]
     pub stations: BTreeMap<ConfigKey, StationDocument>,
     /// The profiles, by their keys; none is keyed `private`, the word that answers and devices say in place of a
-    /// private profile they do not name.
+    /// private profile they do not name, or `private-2` and the like, which they say for a second one.
     #[serde(default)]
     #[cfg_attr(
         feature = "schema",
-        schemars(extend("propertyNames" = { "not": { "const": crate::profile::PRIVATE } }))
+        schemars(extend("propertyNames" = { "not": { "pattern": crate::profile::STAND_IN_PATTERN } }))
     )]
     pub profiles: BTreeMap<ConfigKey, ProfileDocument>,
     #[serde(default)]
@@ -4163,12 +4163,12 @@ pub fn validate_with(
     let history = history_settings(document.household.as_ref(), &mut problem);
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
-        if key.namespace().is_none() && key.name().to_string() == crate::profile::PRIVATE {
+        if key.namespace().is_none() && crate::profile::stands_in(&key.name().to_string()) {
             problem(
                 format!("profiles.{key}"),
                 format!(
                     "the key '{key}' is what answers and devices say in place of a private profile they do not \
-                     name, so no profile is keyed so"
+                     name, as are 'private' and 'private-' with a number, so no profile is keyed so"
                 ),
             );
         }

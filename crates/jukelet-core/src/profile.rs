@@ -258,6 +258,19 @@ pub const PRIVATE_RETURN_AFTER: u32 = 30 * 60;
 /// household's profiles, which the configuration refuses, so that the word never stands for a profile it could name.
 pub const PRIVATE: &str = "private";
 
+/// The keys no profile has, as JSON Schema's `pattern` writes them: [`PRIVATE`], and `private-` with a number after
+/// it, as `private-2`, which stand for several private profiles where an answer lists them under their keys.
+pub const STAND_IN_PATTERN: &str = "^private(-[0-9]+)?$";
+
+/// Whether `key` is one of the keys no profile has ([`STAND_IN_PATTERN`]): what answers say in place of a private
+/// profile's key.
+pub fn stands_in(key: &str) -> bool {
+    key == PRIVATE
+        || key.strip_prefix("private-").is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+        })
+}
+
 /// The key of the household's profile where the household names none: a profile of the household's own so keyed is
 /// it, as its key says, and without one the core makes it ([`Profile::household`]). The two share whatever the node
 /// keeps by the key, as progress and favourites.

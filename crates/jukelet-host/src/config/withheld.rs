@@ -178,16 +178,11 @@ pub fn keyed_by_profiles(path: &[String]) -> bool {
 }
 
 /// Whether `key` is what stands for a profile's key as the key of an entry ([`withhold`]): `private`, or `private-2`,
-/// `private-3` and on. Such a key is not taken for a profile's, as `private` is not where a value names one: it was
-/// withheld already, or names no profile, as validation refuses a profile keyed so.
+/// `private-3` and on. Such a key is not taken for a profile's, as `private` is not where a value names one: validation
+/// refuses a profile keyed `private` or `private-` with a number ([`jukelet_core::profile::stands_in`]), so it was
+/// withheld already, or names no profile.
 pub fn stand_in(key: &str) -> bool {
-    key == PRIVATE
-        || key.strip_prefix("private-").is_some_and(|number| {
-            !number.is_empty()
-                && number.bytes().all(|digit| digit.is_ascii_digit())
-                && !number.starts_with('0')
-                && number != "1"
-        })
+    jukelet_core::profile::stands_in(key)
 }
 
 /// Whether the value `value` set at `path` of the configuration holds what [`withhold`] leaves out of what a caller is
@@ -1508,13 +1503,7 @@ mod tests {
         assert_eq!(shown, document);
         assert!(paths.is_empty(), "{paths:?}");
         assert!(stand_in("private") && stand_in("private-2") && stand_in("private-13"));
-        for key in [
-            "private-1",
-            "private-02",
-            "private-",
-            "private-x",
-            "privates",
-        ] {
+        for key in ["private-", "private-x", "privates", "private-eye"] {
             assert!(!stand_in(key), "{key}");
         }
     }
