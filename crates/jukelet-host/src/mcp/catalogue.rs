@@ -830,6 +830,12 @@ mod tests {
     #[test]
     fn every_operation_is_offered_or_refused_for_a_reason() {
         let every = every_operation();
+        // The tools are made from the one list of the API's operations, which the node serves and checks callers by.
+        let names: Vec<(&str, Kind)> = every
+            .iter()
+            .map(|tool| (tool.operation, tool.kind))
+            .collect();
+        assert_eq!(names, jukelet_api::document::names());
         let listed = |list: &[(&str, &str)], operation: &str| {
             list.iter().any(|(name, _)| *name == operation)
         };
@@ -839,10 +845,32 @@ mod tests {
                 listed(OFFERED_COMMANDS, tool.operation),
                 listed(REFUSED, tool.operation),
             ];
+            let on = lists.iter().filter(|on| **on).count();
+            assert!(
+                on != 0,
+                "`{}` is an operation of the API that MCP neither offers nor refuses (F-MCP-1). In \
+                 crates/jukelet-host/src/mcp/catalogue.rs, add it to {} with why an assistant may call it{}, or to \
+                 REFUSED with the reason an assistant is told; then write docs/reference/mcp-tools.md again with \
+                 JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet-host --lib page_of_the_tools",
+                tool.operation,
+                match tool.kind {
+                    Kind::Query => "OFFERED_QUERIES",
+                    Kind::Command => "OFFERED_COMMANDS",
+                },
+                match tool.kind {
+                    Kind::Query => "",
+                    Kind::Command => " and to EFFECTS with what it does to the household",
+                },
+            );
             assert_eq!(
-                lists.iter().filter(|on| **on).count(),
-                1,
+                on, 1,
                 "{} is to be on exactly one of OFFERED_QUERIES, OFFERED_COMMANDS and REFUSED, with a reason",
+                tool.operation
+            );
+            // What a token never makes is a person's (ADR 0023): no assistant is offered it, with a token or without.
+            assert!(
+                !(offered(tool.operation, tool.kind) && tool.by_token == ByToken::Never),
+                "{} is never made with a token, and is to be in REFUSED",
                 tool.operation
             );
             assert_eq!(
