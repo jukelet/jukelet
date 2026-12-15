@@ -402,16 +402,22 @@ impl Withholding {
         edits
     }
 
-    /// The values a step that takes the documents from `before` to `after` writes anew that name a profile the caller
-    /// may not be told of, by their paths, each with that profile's key: where a value is not as it was, and within a
-    /// list, an element that the list had not before, wherever it stood. A caller that writes such a key is answered as
-    /// for a key no profile has, so that what it may write tells it nothing of which hidden profiles there are.
+    /// The values a step that takes the documents from `before` to `after` writes anew where a profile is named that
+    /// name no profile the caller may be told of, by their paths, each with the key written: a profile's it may not be
+    /// told of, and a key no profile has; where a value is not as it was, and within a list, an element that the list
+    /// had not before, wherever it stood. Both are answered alike ([`super::Editor`] judges them with a key nowhere in
+    /// the documents in their place), so that what the caller may write tells it nothing of which hidden profiles there
+    /// are, also where the configuration does not check that a profile is named, as a plugin's setting `profile`.
     pub fn written(
         &self,
         before: &Map<String, Value>,
         after: &Map<String, Value>,
     ) -> Vec<(Vec<String>, String)> {
-        let told = |key: &str| !self.hidden.contains(key);
+        let profiles: BTreeSet<&str> = (after.get("profiles").and_then(Value::as_object))
+            .into_iter()
+            .flat_map(|profiles| profiles.keys().map(String::as_str))
+            .collect();
+        let told = |key: &str| profiles.contains(key) && !self.hidden.contains(key);
         let secrets = withheld_values(after, &|_| true);
         let mut written = Vec::new();
         for path in withheld_values(after, &told) {
@@ -421,9 +427,6 @@ impl Withholding {
             let Some(key) = at(after, &path).and_then(Value::as_str) else {
                 continue;
             };
-            if !self.hidden.contains(key) {
-                continue;
-            }
             let new = match outermost_list(after, &path) {
                 Some((list, index)) => {
                     let element = |document: &Map<String, Value>, index: usize| {

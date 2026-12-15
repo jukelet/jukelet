@@ -1531,6 +1531,49 @@ fn a_hidden_profile_s_key_is_refused_as_an_unknown_one() {
     );
 }
 
+/// Where the configuration takes any text as a profile's, as a plugin's setting `profile`, a caller that writes the key
+/// of a profile it may not be told of is answered as one that writes a key no profile has: both are refused
+/// `withheld`, so that neither the answer nor what it would read after tells it the profile is there.
+#[test]
+fn a_hidden_profile_s_key_is_refused_as_an_unknown_one_where_any_key_is_taken() {
+    use jukelet_api::token::Scope;
+    use jukelet_host::caller::{Grants, Role};
+    use std::collections::BTreeSet;
+
+    let (mut node, folder) = olas_household("withheld-probe-settings");
+    // A token of an administrator is shown the screens alone, no private profile among them.
+    let administrator = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let limit = Grants::of_token(&[Scope::Administration], None, &BTreeSet::new());
+    // The token's call as its administrator confirmed it: a plugin's settings are the node's to administer.
+    let member = (administrator.clone().with_token("panel", &limit).unwrap())
+        .confirmed_by(&administrator)
+        .unwrap();
+    let before = home_yaml(&folder);
+    let path = ["outputs", "browser", "settings", "profile"];
+    let answers: Vec<_> = ["ola", "nobody"]
+        .into_iter()
+        .map(|key| {
+            let refused = node
+                .change_configuration(&member, &change(&[set(&path, json!(key))]))
+                .unwrap_err();
+            (refused.kind, refused.reason, refused.message)
+        })
+        .collect();
+    assert_eq!(answers[0], answers[1], "{answers:#?}");
+    assert_eq!(answers[0].1.as_deref(), Some("withheld"));
+    assert_eq!(home_yaml(&folder), before);
+    // The local caller, shown every profile, writes a key no profile has there.
+    node.change_configuration(&Caller::local(), &change(&[set(&path, json!("nobody"))]))
+        .unwrap();
+}
+
 /// That `error` refuses a step as one that would change a value the caller is shown as `private`.
 fn assert_withheld(error: &jukelet_api::error::Error) {
     assert_eq!(
