@@ -2017,3 +2017,68 @@ fn a_tile_a_rule_is_pressed_on_is_refused() {
     )
     .unwrap();
 }
+
+/// A behaviour's key that reaches a rung's map of profiles, as `profiles.dad` would reach the values a screen has for a
+/// private profile, is no behaviour: it is refused as a behaviour the node does not have, word for word as one for a
+/// profile there is not and as any unknown behaviour, set or cleared, and nothing is written.
+#[test]
+fn a_behaviour_that_reaches_a_profile_s_values_is_none() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+    );
+    let folder = folder("behaviour-profiles");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let mut node = start_in(&folder);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let answers = |node: &mut Node, behaviour: &str| {
+        let set = SetBehaviour {
+            behaviour: behaviour.into(),
+            value: json!({ "core.next": "group" }),
+            profile: None,
+            item_type: None,
+            screen: Some(key("music")),
+            tile: None,
+            item: None,
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        let set = node.behaviour_set(&member, &set).unwrap_err();
+        let clear = ClearBehaviour {
+            behaviour: behaviour.into(),
+            profile: None,
+            item_type: None,
+            screen: Some(key("music")),
+            tile: None,
+            item: None,
+            dry_run: false,
+            session: None,
+            description: None,
+        };
+        let clear = node.behaviour_clear(&member, &clear).unwrap_err();
+        [set, clear].map(|refused| {
+            let reason = refused.reason.unwrap_or_default();
+            (reason, refused.message.replace(behaviour, "<behaviour>"))
+        })
+    };
+    let dad = answers(&mut node, "profiles.dad");
+    assert_eq!(
+        dad[0],
+        (
+            "no-such-behaviour".to_owned(),
+            "there is no behaviour '<behaviour>'".to_owned()
+        )
+    );
+    assert_eq!(dad, answers(&mut node, "profiles.ghost"));
+    assert_eq!(dad, answers(&mut node, "profiles.leo"));
+    assert_eq!(dad, answers(&mut node, "core.nonsense"));
+    assert_eq!(home(&folder), written);
+}

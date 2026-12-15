@@ -1213,6 +1213,34 @@ pub fn no_such_profile(profile: &str) -> Error {
     )
 }
 
+/// A behaviour the node does not have, as `behaviour.explain` refuses one: a key that reaches a rung's own map, as
+/// `profiles.dad` would reach the values a screen has for one profile, is no behaviour either, and is refused alike,
+/// whatever profile it names.
+pub fn no_such_behaviour(behaviour: &str) -> Error {
+    refused(
+        "no-such-behaviour",
+        format!("there is no behaviour '{behaviour}'"),
+    )
+}
+
+/// The keys an edit's path reaches through a map of profiles: the household's `profiles`, and a rung's values for one
+/// profile, `behaviours.profiles` of a screen, a tile or a mode and `items.<item>.profiles` ("Behaviours as built"):
+/// the profiles it names by where it writes, which a command's arguments may not say. A key `profiles` elsewhere, as a
+/// screen's, is another thing's.
+pub fn profiles_on_path(edit: &Edit) -> Vec<&str> {
+    let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+    (1..path.len())
+        .filter(|at| path[at - 1] == "profiles")
+        .filter(|at| {
+            let before = &path[..at - 1];
+            before.is_empty()
+                || before.last().is_some_and(|key| key == "behaviours")
+                || (before.len() == 2 && before[0] == "items")
+        })
+        .map(|at| path[at].as_str())
+        .collect()
+}
+
 /// A profile's list of screens as written, or, for a profile without one, the list of every screen of the library,
 /// which it has now.
 fn profile_screens(written: &Written, profile: &str) -> Result<(Vec<Value>, bool), Error> {
@@ -1813,5 +1841,35 @@ mod tests {
             malformed(place(None, Some("album"), Some("music"), None)).as_deref(),
             Some("malformed")
         );
+    }
+
+    /// An edit's path names the profiles it goes through a map `profiles` to, at any depth, and no other key.
+    #[test]
+    fn an_edit_names_the_profiles_its_path_goes_through() {
+        let at = |path: &[&str]| Edit::Drop {
+            path: path.iter().map(|key| (*key).to_owned()).collect(),
+        };
+        let screen = at(&[
+            "screens",
+            "music",
+            "behaviours",
+            "profiles",
+            "dad",
+            "core.next",
+        ]);
+        assert_eq!(profiles_on_path(&screen), ["dad"]);
+        assert_eq!(
+            profiles_on_path(&at(&["profiles", "leo", "screens"])),
+            ["leo"]
+        );
+        assert_eq!(
+            profiles_on_path(&at(&["items", "radio:1", "profiles", "mia", "core.label"])),
+            ["mia"]
+        );
+        // A screen or a tile whose key is `profiles` is no map of profiles.
+        assert!(
+            profiles_on_path(&at(&["screens", "profiles", "placements", "profiles"])).is_empty()
+        );
+        assert!(profiles_on_path(&at(&["screens", "music", "behaviours", "core.next"])).is_empty());
     }
 }

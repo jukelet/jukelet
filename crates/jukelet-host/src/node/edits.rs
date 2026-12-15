@@ -176,6 +176,15 @@ impl Node {
             edits: checked,
             cleanup,
         } = compile(&written.merged, &context)?;
+        // What an edit writes under a profile's key is a profile it names, as its arguments are (a cleanup only takes a
+        // reference away, which the caller does not name): one hidden from the caller is one there is not.
+        let reached = (checked.iter()).flat_map(commands::profiles_on_path);
+        if let Some(profile) = reached
+            .into_iter()
+            .find(|profile| hidden.contains(*profile) || !profiles.contains(*profile))
+        {
+            return Err(commands::no_such_profile(profile));
+        }
         // The paths of the edits that only take a reference away, kept with the step for `config.undo`.
         let references: Vec<Vec<String>> = (cleanup.iter())
             .map(|edit| match edit {
@@ -402,7 +411,11 @@ impl Node {
         caller: &Caller,
         command: &SetBehaviour,
     ) -> Result<Edited, Error> {
+        let known = self.knows_behaviour(&command.behaviour);
         self.edit::<SetBehaviour>(caller, command, asked!(command), |written, context| {
+            if !known {
+                return Err(commands::no_such_behaviour(&command.behaviour));
+            }
             commands::set_behaviour(
                 written,
                 &command.behaviour,
@@ -419,8 +432,28 @@ impl Node {
         caller: &Caller,
         command: &ClearBehaviour,
     ) -> Result<Edited, Error> {
+        let known = self.knows_behaviour(&command.behaviour);
         self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, context| {
+            if !known {
+                return Err(commands::no_such_behaviour(&command.behaviour));
+            }
             commands::clear_behaviour(written, &command.behaviour, &command.place(), context)
+        })
+    }
+}
+
+impl Node {
+    /// Whether the node has the behaviour `behaviour`, as the configuration's check knows its behaviours.
+    fn knows_behaviour(&self, behaviour: &str) -> bool {
+        (behaviour
+            .parse::<jukelet_core::behaviour::BehaviourKey>()
+            .ok())
+        .is_some_and(|key| {
+            self.config
+                .behaviours
+                .definitions()
+                .get(key.as_str())
+                .is_some()
         })
     }
 }
