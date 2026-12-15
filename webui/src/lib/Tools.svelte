@@ -76,6 +76,9 @@
     <button disabled={busy} onclick={() => run(async () => {devices = await api.devices(signal);})}>{t("devices")}</button>
     {#each devices?.plugins ?? [] as plugin}
       <article><strong>{t(plugin.plugin)}</strong>
+        {#if plugin.reason}
+          <details><summary>{t("discovery-info")}</summary><p lang="en">{plugin.reason}</p></details>
+        {/if}
         {#each plugin.devices as device}
           <p>{device.name} · {device.model ?? ""} · {t(device.state)}</p>
         {:else}<p>{t("empty")}</p>{/each}

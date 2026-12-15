@@ -135,7 +135,8 @@
   function caption(key:string) {
     const item = map(map(tiles[key]).item);
     const path = String(item.path ?? item.uri ?? "");
-    if (liveKey(key)?.label) return liveKey(key)!.label;
+    const live = liveKey(key);
+    if (live?.label || live?.text) return live.label || live.text;
     if (destination(key)) return label(key) || title(destination(key));
     return label(key) || (key.startsWith("tile-") && path ? path.split("/").pop() || path : key);
   }

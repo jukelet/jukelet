@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   // The accounts of the node's sources at their services, for an administrator: whether each is signed in, what the
   // node has to say about it, and a button that signs it in. The button opens the service's sign-in page; the service
   // sends the browser through the project's relay page back to `/accounts/finish` on this node, which completes the
@@ -111,7 +112,7 @@
       };
       return;
     }
-    outcome = { done: false, text: "Completing the sign-in…" };
+    outcome = { done: false, text: t("signing") };
     try {
       await settle(() => api.completeSignIn(brought));
     } catch (error) {
@@ -178,7 +179,7 @@
     const { source, account } = byHand;
     const address = pasted.trim();
     finishing = true;
-    outcome = { done: false, text: "Finishing the sign-in…" };
+    outcome = { done: false, text: t("finishing") };
     try {
       const signedIn = await settle(() =>
         api.finishSignIn(source, account, address).then((finished) => ({ ...finished, source, account })),
@@ -223,10 +224,9 @@
 </script>
 
 <section aria-labelledby="accounts-title">
-  <h2 id="accounts-title">Accounts</h2>
+  <h2 id="accounts-title">{t("accounts")}</h2>
   <p class="muted">
-    Music services that Jukelet plays from need an account signed in. Signing in opens the service's own page; after
-    you agree there, it comes back here.
+    {t("accounts-help")}
   </p>
 
   {#if outcome}
@@ -237,7 +237,7 @@
   {/if}
 
   {#if read && sources.length === 0}
-    <p class="muted">No source of this Jukelet has accounts.</p>
+    <p class="muted">{t("no-accounts")}</p>
   {/if}
 
   {#each sources as source (source.source)}
@@ -263,15 +263,15 @@
             <div class="account">
               <span class="label">{account.label}</span>
               <span class={{ signed: account["signed-in"] }}>
-                {account.known ? (account["signed-in"] ? "Signed in" : "Not signed in") : "Not one of the source's"}
+                {account.known ? (account["signed-in"] ? t("signed") : t("not-signed")) : t("unknown-account")}
               </span>
               <button
                 type="button"
                 onclick={() => begin(source, account)}
                 disabled={!account.known || beginning !== undefined}
-                aria-label={`Sign in ${account.label}`}
+                aria-label={`${t("sign-in")} ${account.label}`}
               >
-                {account["signed-in"] ? "Sign in again" : "Sign in"}
+                {account["signed-in"] ? t("sign-again") : t("sign-in")}
               </button>
             </div>
             {#each noticesOf(source.source, account.account) as notice, index (index)}
@@ -299,7 +299,7 @@
                   </li>
                   <li>
                     <label for={`pasted-${source.source}-${account.account}`}>
-                      Paste the address your browser ended at:
+                      {t("paste-address")}
                     </label>
                     <span class="paste">
                       <input
@@ -309,7 +309,7 @@
                         spellcheck="false"
                         required
                       />
-                      <button type="submit" disabled={finishing}>Finish</button>
+                      <button type="submit" disabled={finishing}>{t("finish")}</button>
                     </span>
                   </li>
                 </ol>
@@ -323,7 +323,7 @@
 
   {#if others.length > 0}
     <section class="panel" aria-labelledby="kept-title">
-      <h3 id="kept-title">Kept sign-ins</h3>
+      <h3 id="kept-title">{t("kept-signins")}</h3>
       {#each others as notice, index (index)}
         <p class="small">{noticeText(notice)}</p>
       {/each}

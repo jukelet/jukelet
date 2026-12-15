@@ -123,7 +123,7 @@
           <select required bind:value={output}>
             <option value="">{t("speaker")}</option>
             {#if simulator}<option value={id+"/browser"}>{t("browser")}</option>{/if}
-            {#each outputs as o}<option value={o.device.output}>{o.device.name} · {o.plugin.plugin}</option>{/each}
+            {#each outputs as o}<option value={o.device.output}>{o.device.name} · {t(o.plugin.plugin)}</option>{/each}
           </select>
         </label>
         <button type="button" disabled={busy} onclick={async () => {await begin(); step = 2;}}>{t("devices")}</button>

@@ -43,7 +43,7 @@
       surface = choices[0]?.name ?? node.surfaces[0];
       keeps = node["keeps-changes"] ?? false;
       if (!surface) {
-        problem = "This node has no control surface to show.";
+        problem = t("no-surface");
       }
     }, say);
     return () => { left = true; };
@@ -170,9 +170,9 @@
     {#if problem}
       {problem}
     {:else if status === "open"}
-      Connected to the node at {window.location.host}.
+      {t("connected")} {window.location.host}.
     {:else}
-      Connecting to the node…
+      {t("connecting")}
     {/if}
   </p>
 </div>

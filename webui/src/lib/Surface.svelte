@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   // A control surface in the browser: the keys of a device as buttons. The images are the tiles the node
   // rendered for the device, so the page looks as the device does (ADR 0022); the texts make the same keys
   // usable without the images.
@@ -122,14 +123,14 @@
 
 <div class="deck-frame">
 {#if shown.columns === 8}<Halves bind:right />{/if}
-<div class="deck surface" class:split={shown.columns === 8} class:right style:--columns={shown.columns} role="group" aria-label="Control surface">
+<div class="deck surface" class:split={shown.columns === 8} class:right style:--columns={shown.columns} role="group" aria-label={t("control-surface")}>
   {#each shown.keys as key, index (index)}
     <button
       type="button"
       class="key {key.live}"
       class:waiting={waiting?.key === index}
       class:given={key["artwork-as-given"]}
-      aria-label={key.text || "Empty key"}
+      aria-label={key.text || t("empty-key")}
       aria-busy={key.live === "starting" ? "true" : undefined}
       onpointerdown={(event) => down(event, index)}
       onpointerup={up}
@@ -144,7 +145,7 @@
 </div>
 </div>
 {#if shown.pages > 1}
-  <p class="page">Page {shown.page + 1} of {shown.pages}</p>
+  <p class="page">{t("page-key")} {shown.page + 1} {t("of")} {shown.pages}</p>
 {/if}
 
 <style>
