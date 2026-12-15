@@ -293,30 +293,31 @@ as its are, one step each. Each takes `dry-run`, which answers the same without 
 the lines of the household's documents it adds and takes away, without the lines around them, with the profiles the
 change names. Where the change names a profile the caller may not be told of, in its edits or in what they replace or
 take away, read where the configuration takes a profile's key and not from a label or another text, the patch is
-withheld (`patch-withheld`) and the change is made all the same; a document whose name names such a profile, as
-`dad.yaml`, reads `[withheld]` in the patch's headers, as in `config.get`'s origins; asked for an assistant
-(`jukelet-via: mcp`), every profile no station offers counts so, as in `config.get`, and the answer says
-`judged-for-assistant`; the edits that name such a profile are left out and counted (`edits-withheld`). A profile a
-command names that the caller may not be told of, in its arguments or where its edits write, is answered as one there is
-not (`no-such-profile`). `screen.update` that changes the template and makes a screen without variants fixed is refused
-(`template-and-layout`): the template is changed first. `screen.get` shows each tile under its key with the profiles it
-names, as `config.get` shows the screen: a profile the caller may not be told of reads `private`, and a tile that names
-one is the tile it is to every command. `tile.hide-for` and `tile.show-for` change the profile's list of screens, which
-needs the permission to manage profiles; `tile.hide-for` for a profile without one is refused (`screens-list-needed`). A
-`tile.remove` of a tile that a profile hides takes it out of the profile's list as part of its step, which needs no more
-than the removal. A `screen.remove` takes the screen out of the profiles' and modes' lists of screens in its step, which
-needs what `config.change`'s edits of those lists need, a refusal naming the list, and so does its `config.undo`; a
-screen that is a profile's home, a mode's or a profile's only screen, opened by another screen's tile or pressed by a
-rule is refused (`screen-in-use`), and a tile pressed by a rule, the household's or a mode's, is refused
-(`tile-in-use`). A `cell` is a key of a fixed layout's variant, its grid written as `8x4`; on a screen laid out
-automatically it is refused (`not-fixed`). With a token, `screen.remove` and `tile.remove` wait for a signed-in person
-to confirm them (`confirmation-pending`), and so does a command that makes a key do `profile.switch`, `mode.start`,
-`mode.stop` or `http.request`, or run a scene that does one (at any depth of the scenes it runs), or lets a gesture
-reach such an action it did not (an unbound press does the tile's own action, and so does `tile.default`), or changes
-what such a key is given (as `tile.bind`, `tile.add` or `tile.update` may), or that changes a profile's own section, as
-a `tile.hide-for` or a behaviour at a profile's own place does, as `config.change`'s edit of it waits. A `dry-run` of
-any of them waits for no one and is answered at once. Approved, such a call is made only while its edits, and what they
-change as written, are what they were when it was kept; otherwise it fails as `changed`.
+withheld (`patch-withheld`) and the change is made all the same, as it is where a line it adds or takes away shows the
+key of such a profile's entry beside one it changes in a map by profile, as behaviours written on one line; a document
+whose name names such a profile, as `dad.yaml`, reads `[withheld]` in the patch's headers, as in `config.get`'s origins;
+asked for an assistant (`jukelet-via: mcp`), every profile no station offers counts so, as in `config.get`, and the
+answer says `judged-for-assistant`; the edits that name such a profile are left out and counted (`edits-withheld`). A
+profile a command names that the caller may not be told of, in its arguments or where its edits write, is answered as
+one there is not (`no-such-profile`). `screen.update` that changes the template and makes a screen without variants
+fixed is refused (`template-and-layout`): the template is changed first. `screen.get` shows each tile under its key with
+the profiles it names, as `config.get` shows the screen: a profile the caller may not be told of reads `private`, and a
+tile that names one is the tile it is to every command. `tile.hide-for` and `tile.show-for` change the profile's list of
+screens, which needs the permission to manage profiles; `tile.hide-for` for a profile without one is refused
+(`screens-list-needed`). A `tile.remove` of a tile that a profile hides takes it out of the profile's list as part of
+its step, which needs no more than the removal. A `screen.remove` takes the screen out of the profiles' and modes' lists
+of screens in its step, which needs what `config.change`'s edits of those lists need, a refusal naming the list, and so
+does its `config.undo`; a screen that is a profile's home, a mode's or a profile's only screen, opened by another
+screen's tile or pressed by a rule is refused (`screen-in-use`), and a tile pressed by a rule, the household's or a
+mode's, is refused (`tile-in-use`). A `cell` is a key of a fixed layout's variant, its grid written as `8x4`; on a
+screen laid out automatically it is refused (`not-fixed`). With a token, `screen.remove` and `tile.remove` wait for a
+signed-in person to confirm them (`confirmation-pending`), and so does a command that makes a key do `profile.switch`,
+`mode.start`, `mode.stop` or `http.request`, or run a scene that does one (at any depth of the scenes it runs), or lets
+a gesture reach such an action it did not (an unbound press does the tile's own action, and so does `tile.default`), or
+changes what such a key is given (as `tile.bind`, `tile.add` or `tile.update` may), or that changes a profile's own
+section, as a `tile.hide-for` or a behaviour at a profile's own place does, as `config.change`'s edit of it waits. A
+`dry-run` of any of them waits for no one and is answered at once. Approved, such a call is made only while its edits,
+and what they change as written, are what they were when it was kept; otherwise it fails as `changed`.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell

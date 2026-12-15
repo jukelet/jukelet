@@ -1946,3 +1946,37 @@ fn behaviours_of_a_hidden_profile_are_kept_as_written() {
     assert_eq!(home_yaml(&folder), before);
 }
 
+/// The patch of a command that changes the family's behaviour on a tile whose behaviours for Dad's private profile
+/// are written on the same line would show his key, so it is withheld from a caller who may not be told of him; one
+/// whose lines show only the family's is given.
+#[test]
+fn a_patch_beside_a_hidden_profile_s_behaviours_is_withheld() {
+    use jukelet_api::behaviour::SetBehaviour;
+    let (mut node, _) = dads_behaviours("patch-behaviours-private");
+    let next = |tile: Option<&str>, value: &str| SetBehaviour {
+        behaviour: "core.next".into(),
+        value: json!(value),
+        profile: Some("family".parse().unwrap()),
+        item_type: None,
+        screen: Some("stories".parse().unwrap()),
+        tile: tile.map(|tile| tile.parse().unwrap()),
+        item: None,
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    let on_the_tile = node
+        .behaviour_set(&member(), &next(Some("radio"), "artist"))
+        .unwrap();
+    assert!(on_the_tile.patch_withheld, "{on_the_tile:?}");
+    assert_eq!(on_the_tile.patch, "");
+    // The local caller, told of Dad, is given it.
+    let told = node
+        .behaviour_set(&Caller::local(), &next(Some("radio"), "artist"))
+        .unwrap();
+    assert!(names(&told.patch, "dad"), "{told:?}");
+    let on_the_screen = node.behaviour_set(&member(), &next(None, "group")).unwrap();
+    assert!(!on_the_screen.patch_withheld, "{on_the_screen:?}");
+    assert!(!on_the_screen.patch.is_empty(), "{on_the_screen:?}");
+    assert!(!names(&on_the_screen.patch, "dad"), "{on_the_screen:?}");
+}

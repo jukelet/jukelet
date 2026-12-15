@@ -2761,8 +2761,9 @@ export interface components {
             /**
              * @description Whether the patch is withheld: the change names a profile the caller may not be told of, where the configuration
              *     takes a profile's key (in its edits, or in what they replace or take away; a label names nobody), or its lines
-             *     hold what can grant access, as an address with a password, which `config.get` leaves out. The change is made all
-             *     the same, and `config.undo` takes it back.
+             *     show the key of such a profile's entry beside one it changes in a map by profile, as behaviours on one line, or
+             *     they hold what can grant access, as an address with a password, which `config.get` leaves out. The change is
+             *     made all the same, and `config.undo` takes it back.
              */
             "patch-withheld"?: boolean;
             /** @description The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of. */
