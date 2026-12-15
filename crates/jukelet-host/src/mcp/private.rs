@@ -145,8 +145,9 @@ pub enum Rule {
     /// their values are written; every other profile's key reads `private` where the configuration names one, by the
     /// node's own rule of what names a profile ([`crate::config::withheld`]), as if the caller might not be told of it.
     Configuration,
-    /// `screen.get`: a screen's tiles, each with the profiles it names, as a key that switches to one does; a tile that
-    /// names one that no station offers is shown as `private`, with its order alone.
+    /// `screen.get`: a screen's tiles, each with the profiles it names, as a key that switches to one does; the key of
+    /// a profile that no station offers reads `private` in a tile, which is listed under its own key as `config.get`
+    /// lists it.
     Tiles,
     /// A command that changes the configuration one thing at a time and answers its edits and the lines it changed.
     /// Its fields name no profile, or one that a station offers, at any depth: a `profile` and the keys of a map
@@ -496,14 +497,19 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
         }
         Rule::Configuration => configuration(&mut answer, offer, None),
         Rule::Tiles => {
+            // Each tile under its key, as the node shows it to a caller who may not be told of a profile: only the
+            // key of a profile no station offers reads `private`, in its `profiles` and wherever a value names it.
             let tiles = answer.get_mut("tiles").and_then(Value::as_array_mut);
+            let told = |key: &str| offer.offered.contains(key);
             for tile in tiles.into_iter().flatten() {
-                let names_unoffered = (tile.get("profiles").and_then(Value::as_array))
-                    .is_some_and(|profiles| profiles.iter().any(hidden));
-                if names_unoffered {
-                    // Its key, label and icon would be the profile's as often as not, as the node shows such a tile to
-                    // a caller who may not be told of the profile.
-                    *tile = json!({ "tile": PRIVATE, "order": tile["order"] });
+                if let Some(tile) = tile.as_object_mut() {
+                    crate::config::withheld::withhold_untold(tile, &told, &mut Vec::new());
+                }
+                let profiles = tile.get_mut("profiles").and_then(Value::as_array_mut);
+                for profile in profiles.into_iter().flatten() {
+                    if hidden(profile) {
+                        *profile = json!(PRIVATE);
+                    }
                 }
             }
         }
@@ -945,8 +951,8 @@ mod tests {
         );
     }
 
-    /// A tile that names a profile no station offers is shown with its order alone, and a change whose edits reach
-    /// such a profile is not answered, made or not.
+    /// A tile that names a profile no station offers is listed under its key, as the household wrote it, with the
+    /// profile's key read `private`; a change whose edits reach such a profile is not answered, made or not.
     #[test]
     fn a_tile_or_a_change_names_no_private_profile() {
         let switch = |profile: &str| {
@@ -955,7 +961,9 @@ mod tests {
         };
         let screen = json!({ "screen": "home", "tiles": [switch("dad"), switch("mia"), { "tile": "radio", "order": 30 }] });
         let given = after(Rule::Tiles, screen, &offered()).unwrap();
-        assert_eq!(given["tiles"][0], json!({ "tile": "private", "order": 10 }));
+        let masked = json!({ "tile": "dad", "order": 10, "label": "dad", "profiles": ["private"],
+                "content": { "action": { "do": "profile.switch", "with": { "profile": "private" } } } });
+        assert_eq!(given["tiles"][0], masked);
         assert_eq!(given["tiles"][1], switch("mia"));
         assert_eq!(given["tiles"][2], json!({ "tile": "radio", "order": 30 }));
 

@@ -286,13 +286,13 @@ The commands that change one thing of the screens or the behaviours (`screen.cre
 as its are, one step each. Each takes `dry-run`, which answers the same without changing anything, and `session` and
 `description` for the step. Each answers the key of what it changed, whether it was changed, the step, the edits, and
 the lines of the household's documents it adds and takes away, without the lines around them, with the profiles the
-change names. Where the change names a profile the caller may not be told of, in its edits, in the tile it changes or in
-a line of the patch, the patch is withheld (`patch-withheld`) and the change is made all the same; the edits that name
-such a profile, or a tile that names one, are left out and counted (`edits-withheld`). A profile a command names that
-the caller may not be told of is answered as one there is not (`no-such-profile`). `screen.update` that changes the
+change names. Where the change names a profile the caller may not be told of, in its edits or in a line of the patch,
+the patch is withheld (`patch-withheld`) and the change is made all the same; the edits that name such a profile are
+left out and counted (`edits-withheld`). A profile a command names that the caller may not be told of, in its arguments
+or where its edits write, is answered as one there is not (`no-such-profile`). `screen.update` that changes the
 template and makes a screen without variants fixed is refused (`template-and-layout`): the template is changed first.
-`screen.get` shows a tile that names such a profile, as its behaviours for one do, as `private` with its order alone,
-and each other tile with the profiles it names.
+`screen.get` shows each tile under its key with the profiles it names, as `config.get` shows the screen: a profile the
+caller may not be told of reads `private`, and a tile that names one is the tile it is to every command.
 `tile.hide-for` and `tile.show-for` change the profile's list of screens, which needs the permission to manage profiles;
 `tile.hide-for` for a profile without one is refused (`screens-list-needed`). A `tile.remove` of a tile that a profile
 hides takes it out of the profile's list as part of its step, which needs no more than the removal, and so does a

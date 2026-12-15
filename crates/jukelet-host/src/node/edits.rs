@@ -115,7 +115,6 @@ impl Node {
             slot_takes: &slot_takes,
             below: &written.below,
             grids: &grids,
-            private: &|_, _| false,
             hidden: &|_| false,
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
@@ -157,18 +156,11 @@ impl Node {
         let slot_takes =
             |screen: &str, grid: Grid, position: Position| self.slot_takes(screen, grid, position);
         let grids = self.grids();
-        // The tiles `screen.get` shows this caller as `private`: a refusal does not name one, and an edit that names
-        // one, as a renumbering of the order or a variant of a fixed layout does, is left out of the answer as an edit
-        // of a hidden profile is.
-        let private = commands::private_tiles(&written.merged, &|profile| hidden.contains(profile));
-        let is_private =
-            |screen: &str, tile: &str| private.contains(&(screen.to_owned(), tile.to_owned()));
         let context = Context {
             item: &item,
             slot_takes: &slot_takes,
             below: &written.below,
             grids: &grids,
-            private: &is_private,
             hidden: &|profile| hidden.contains(profile),
         };
         let Compiled {
@@ -212,7 +204,7 @@ impl Node {
         // caller may not see.
         crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
         let answer = |made: bool, step: Option<String>, patch: String| {
-            let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
+            let named = named_by(&edits, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
             // A line that holds what can grant access, as an address with a password, withholds the patch: a line of
             // a document is not scrubbed in place, as what it says around the address is the household's.
@@ -222,7 +214,6 @@ impl Node {
             };
             let (withheld, shown): (Vec<&Edit>, Vec<&Edit>) = (edits.iter()).partition(|edit| {
                 names_hidden(edit, &hidden)
-                    || tiles_of(edit).iter().any(|tile| private.contains(tile))
                     || matches!(edit, Edit::Set { path, value }
                         if crate::config::withheld::grants_access(path, value))
             });
@@ -308,9 +299,10 @@ impl Node {
         crate::permissions::check::<GetScreen>(caller, None)?;
         let written = self.written()?;
         let (_, hidden) = self.profiles_for(caller, &written.merged);
-        // What can grant access, as a password in an address, is shown as `config.get` shows it: left out.
+        // As `config.get` shows the configuration: what can grant access, as a password in an address, left out, and
+        // a hidden profile's key read `private` where a value names it.
         let mut shown = written.merged.clone();
-        crate::config::withheld::withhold(&mut shown, &BTreeSet::new(), &mut Vec::new());
+        crate::config::withheld::withhold(&mut shown, &hidden, &mut Vec::new());
         commands::screen_details(&shown, &query.screen.to_string(), &|profile| {
             hidden.contains(profile)
         })
@@ -433,11 +425,11 @@ impl Node {
         command: &ClearBehaviour,
     ) -> Result<Edited, Error> {
         let known = self.knows_behaviour(&command.behaviour);
-        self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, context| {
+        self.edit::<ClearBehaviour>(caller, command, asked!(command), |written, _| {
             if !known {
                 return Err(commands::no_such_behaviour(&command.behaviour));
             }
-            commands::clear_behaviour(written, &command.behaviour, &command.place(), context)
+            commands::clear_behaviour(written, &command.behaviour, &command.place())
         })
     }
 }
@@ -528,7 +520,7 @@ fn compile_named(
         }
         ClearBehaviour::NAME => {
             let clear: ClearBehaviour = read(arguments)?;
-            commands::clear_behaviour(written, &clear.behaviour, &clear.place(), context)
+            commands::clear_behaviour(written, &clear.behaviour, &clear.place())
         }
         _ => return None,
     })
@@ -672,31 +664,6 @@ fn is_marker(map: &serde_json::Map<String, Value>) -> bool {
     map.len() == 1 && map.get(jukelet_core::config::layers::REMOVE) == Some(&Value::Bool(true))
 }
 
-/// The tiles an edit names, by their screen's key and their own: in its path, as a field of a tile or its cell in a
-/// variant, and in its value, where it writes a screen, its placements, its layout or a variant whole.
-fn tiles_of(edit: &Edit) -> BTreeSet<(String, String)> {
-    let mut written = Value::Null;
-    match edit {
-        Edit::Set { path, value } => put(&mut written, path, value),
-        Edit::Drop { path } => put(&mut written, path, &Value::Null),
-    }
-    let mut tiles = BTreeSet::new();
-    let screens = written.get("screens").and_then(Value::as_object);
-    for (screen, value) in screens.into_iter().flatten() {
-        let placements = value.get("placements").and_then(Value::as_object);
-        let variants = (value.get("layout"))
-            .and_then(|layout| layout.get("variants"))
-            .and_then(Value::as_object);
-        let cells = (variants.into_iter().flatten())
-            .filter_map(|(_, variant)| variant.as_object())
-            .flat_map(|variant| variant.keys());
-        for tile in (placements.into_iter().flatten().map(|(tile, _)| tile)).chain(cells) {
-            tiles.insert((screen.clone(), tile.clone()));
-        }
-    }
-    tiles
-}
-
 /// Whether an edit names a profile `hidden` says the caller may not be told of, by its path or its value.
 fn names_hidden(edit: &Edit, hidden: &BTreeSet<String>) -> bool {
     let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
@@ -712,13 +679,12 @@ fn names_hidden(edit: &Edit, hidden: &BTreeSet<String>) -> bool {
     named.iter().any(|profile| hidden.contains(profile))
 }
 
-/// The profiles a change names: those its edits' values name and those the household's documents name in what the
-/// edits change, as [`profiles_named`] reads them, with the whole tile an edit inside one reaches, so that a change of a
-/// tile's label that switches to a profile names that profile; the keys after `profiles` in the edits' paths; and,
-/// of the household's `profiles` and the `hidden` ones, those a line of the patch has as a word.
+/// The profiles a change names: those its edits' values name, as [`profiles_named`] reads them; the keys after
+/// `profiles` in the edits' paths; and, of the household's `profiles` and the `hidden` ones, those a line of the patch
+/// has as a word, as what it adds or takes away. A tile the change reaches names no profile by itself: its key and
+/// label are shown as `config.get` shows them, and only a profile's key is withheld.
 fn named_by(
     edits: &[Edit],
-    merged: &Written,
     patch: &str,
     profiles: &BTreeSet<String>,
     hidden: &BTreeSet<String>,
@@ -736,24 +702,6 @@ fn named_by(
             && let Some(profile) = path.get(at + 1)
         {
             named.insert(profile.clone());
-        }
-        if let Some(value) = reached(path, merged) {
-            match path.as_slice() {
-                [section, profile] if section == "profiles" => {
-                    named.insert(profile.clone());
-                }
-                _ => profiles_named(value, &mut named),
-            }
-        }
-        // A tile an edit names elsewhere than in itself, as its cell in a variant, names what the tile names.
-        for (screen, tile) in tiles_of(edit) {
-            let placement = (merged.get("screens"))
-                .and_then(|screens| screens.get(&screen))
-                .and_then(|screen| screen.get("placements"))
-                .and_then(|placements| placements.get(&tile));
-            if let Some(placement) = placement {
-                profiles_named(placement, &mut named);
-            }
         }
     }
     let lines = (patch.lines())

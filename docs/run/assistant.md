@@ -179,9 +179,10 @@ it would change what it would have changed when it was asked: if a person change
 is not made, and the assistant is told so. A change whose words
 name a profile no station offers is refused before the node is asked; one that changes such a profile, as taking away
 a tile that it hides, is made, and the assistant is told only that its answer is not given. A change whose lines
-name such a profile, or that changes a tile that names one, is answered without its lines, and a tile that names one
-is shown as `private`, with nothing of it but its place in the screen's order: its key, label and icon are often the
-profile's. A person who may not see a private profile is answered so by the node too.
+name such a profile is answered without its lines. A tile that names one is shown under its key, with its label and
+what it does, and the profile's key reads `private` in it, as in the configuration; a key or a label that the
+household chose and that names someone shows. A person who may not see a private profile is answered so by the node
+too.
 
 The rest is not offered, whatever the token may: writing the configuration's documents directly, reading what it
 overrides, setting the node up, managing or listing users, reading the audit trail, signing accounts in, switching
