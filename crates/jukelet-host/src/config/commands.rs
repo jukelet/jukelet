@@ -99,6 +99,11 @@ pub struct Compiled {
     /// Edits that only take away a reference to what the command removes, as a profile's hiding of a removed tile:
     /// part of the same step, and not checked against what the caller may edit, as they give nothing and tell nothing.
     pub cleanup: Vec<Edit>,
+    /// Edits that detach what the command removes from the lists that attach it, as a removed screen from a mode's or
+    /// a profile's list of screens: part of the same step and checked against what the caller may edit, as
+    /// `config.change` checks them, as they change what a mode or a profile shows; a refusal names the list. They are
+    /// not the caller's to name, so the profiles their paths go through are not asked as the arguments' are.
+    pub detached: Vec<Edit>,
 }
 
 /// The fields of a placement that say what it stands for: one of them at most.
@@ -632,6 +637,7 @@ pub fn create_screen(
     }
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         edits: vec![set(&["screens", &key], Value::Object(value))],
         key,
     })
@@ -741,13 +747,14 @@ pub fn update_screen(
     }
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
 }
 
-/// `screen.remove`. The lists that attach the screen, a profile's `screens` and a mode's, give it up in the same step
-/// as cleanup, as `tile.remove` takes a tile out of the lists that hide it; what names it alone, a profile's `home`, a
+/// `screen.remove`. The lists that attach the screen, a profile's `screens` and a mode's, give it up in the same step,
+/// checked as edits of the modes and the profiles are ([`Compiled::detached`]); what names it alone, a profile's `home`, a
 /// mode's only screen, a tile of another screen that opens it, a rule started by a press on it, refuses the removal
 /// with `screen-in-use`, for the household to change first.
 pub fn remove_screen(
@@ -788,7 +795,7 @@ pub fn remove_screen(
     if let Some(rule) = pressed_rule(written, on_screen) {
         return Err(in_use(format!("{rule} is started by a press on it")));
     }
-    let mut cleanup = Vec::new();
+    let mut detached = Vec::new();
     for (mode, found) in section("modes").into_iter().flatten() {
         let Some(list) = found.get("screens").and_then(Value::as_array) else {
             continue;
@@ -804,7 +811,7 @@ pub fn remove_screen(
             )));
         }
         if kept.len() != list.len() {
-            cleanup.push(set(&["modes", mode, "screens"], Value::Array(kept)));
+            detached.push(set(&["modes", mode, "screens"], Value::Array(kept)));
         }
     }
     for (profile, found) in section("profiles").into_iter().flatten() {
@@ -819,11 +826,12 @@ pub fn remove_screen(
             .cloned()
             .collect();
         if kept.len() != list.len() {
-            cleanup.push(set(&["profiles", profile, "screens"], Value::Array(kept)));
+            detached.push(set(&["profiles", profile, "screens"], Value::Array(kept)));
         }
     }
     Ok(Compiled {
-        cleanup,
+        cleanup: Vec::new(),
+        detached,
         edits: vec![remove(&["screens", &key])],
         key,
     })
@@ -880,6 +888,7 @@ pub fn add_tile(
     placed_edits(&screen_key, &key, &placed, &mut edits);
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
@@ -965,6 +974,7 @@ pub fn update_tile(
     }
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
@@ -994,6 +1004,7 @@ pub fn move_tile(
     placed_edits(&screen_key, &key, &placed, &mut edits);
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
@@ -1106,6 +1117,7 @@ pub fn remove_tile(written: &Written, command: &RemoveTile) -> Result<Compiled, 
         key,
         edits,
         cleanup,
+        detached: Vec::new(),
     })
 }
 
@@ -1146,6 +1158,7 @@ pub fn bind_tile(written: &Written, command: &BindTile) -> Result<Compiled, Erro
     let gesture = gesture_word(command.gesture);
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         edits: vec![set(
             &[
                 "screens",
@@ -1182,6 +1195,7 @@ pub fn unbind_tile(written: &Written, command: &UnbindTile) -> Result<Compiled, 
     };
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
@@ -1278,6 +1292,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
     if hidden.iter().any(|hidden| hidden.as_str() == Some(&key)) {
         return Ok(Compiled {
             cleanup: Vec::new(),
+            detached: Vec::new(),
             key,
             edits: Vec::new(),
         });
@@ -1286,6 +1301,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
     *entry = json!({ "screen": screen_key, "hidden-placements": hidden });
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         edits: vec![set(&["profiles", &profile, "screens"], Value::Array(list))],
         key,
     })
@@ -1304,6 +1320,7 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
     };
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key,
         edits,
     })
@@ -1417,6 +1434,7 @@ pub fn set_behaviour(
     let value = replacing(under(context.below, &keys), value.clone());
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key: behaviour.to_owned(),
         edits: vec![Edit::Set { path, value }],
     })
@@ -1439,6 +1457,7 @@ pub fn clear_behaviour(
     };
     Ok(Compiled {
         cleanup: Vec::new(),
+        detached: Vec::new(),
         key: behaviour.to_owned(),
         edits,
     })

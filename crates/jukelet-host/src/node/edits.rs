@@ -119,6 +119,7 @@ impl Node {
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
         let mut edits = compiled.edits;
+        edits.extend(compiled.detached);
         edits.extend(compiled.cleanup);
         Some(fingerprint(&edits, &written.merged))
     }
@@ -167,6 +168,7 @@ impl Node {
             key,
             edits: checked,
             cleanup,
+            detached,
         } = compile(&written.merged, &context)?;
         // What an edit writes under a profile's key is a profile it names, as its arguments are (a cleanup only takes a
         // reference away, which the caller does not name): one hidden from the caller is one there is not.
@@ -184,6 +186,7 @@ impl Node {
             })
             .collect();
         let mut edits = checked.clone();
+        edits.extend(detached.iter().cloned());
         edits.extend(cleanup);
         // A call a person approved is made only while it does what it did when it was kept for the person (D584).
         if caller.confirmed()
@@ -203,6 +206,16 @@ impl Node {
         // what it removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the
         // caller may not see.
         crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
+        // Those that detach what it removes from a mode's or a profile's list are asked as `config.change` asks them,
+        // a refusal naming the list.
+        for edit in &detached {
+            crate::permissions::may_edit_granted(
+                caller,
+                core::slice::from_ref(edit),
+                self.private_for(caller),
+            )
+            .map_err(|refused| in_the_list(&key, edit, &hidden, refused))?;
+        }
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
@@ -238,6 +251,10 @@ impl Node {
         // What a person confirms first of a token's call: an edit outside the screens, and a key made to do what
         // only a person lets a token do.
         crate::permissions::edits_confirmed(caller, &checked)?;
+        for edit in &detached {
+            crate::permissions::edits_confirmed(caller, core::slice::from_ref(edit))
+                .map_err(|refused| in_the_list(&key, edit, &hidden, refused))?;
+        }
         if caller.token().is_some()
             && !caller.confirmed()
             && let Some(action) = guarded_action(&edits, &written.merged)
@@ -607,6 +624,27 @@ fn guarded_action(edits: &[Edit], merged: &Written) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// `refused`, a refusal of `edit`, which detaches `key` from a list of a mode or a profile ([`Compiled::detached`]),
+/// with the list named before why: `'kids' is in the screens of the mode 'night', and an edit of 'modes' needs …`. A
+/// profile hidden from the caller is named as "a profile", as nothing else tells of it.
+fn in_the_list(key: &str, edit: &Edit, hidden: &BTreeSet<String>, refused: Error) -> Error {
+    let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+    let holder = match (path.first().map(String::as_str), path.get(1)) {
+        (Some("modes"), Some(mode)) => format!("the mode '{mode}'"),
+        (Some("profiles"), Some(profile)) if hidden.contains(profile) => "a profile".into(),
+        (Some("profiles"), Some(profile)) => format!("the profile '{profile}'"),
+        _ => return refused,
+    };
+    let list = path.get(2).map_or("list", String::as_str);
+    Error {
+        message: format!(
+            "'{key}' is in the {list} of {holder}, and {}",
+            refused.message
+        ),
+        ..refused
+    }
 }
 
 /// The guarded action a step does, `action` with `with`: its own, or, for `scene.run`, the first a step of the scene
