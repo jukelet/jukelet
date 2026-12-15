@@ -258,9 +258,19 @@ impl Editor {
     /// What a change would change, nothing written: the lines of the household's documents it makes and takes away,
     /// as a unified diff without the lines around them, once the configuration that results is found valid as a whole.
     /// What only the node can refuse, as a plugin it cannot make, is not known before the change is made.
-    pub fn preview(&self, edits: &[Edit]) -> Result<String, Error> {
+    ///
+    /// What is withheld of the caller of the step `node` is making ([`Node::withholding`]) is judged as
+    /// [`Editor::change`] judges it, so that a change the step would refuse as one that changes what is withheld, or
+    /// as one that names a profile the caller may not be told of, is refused so here, word for word.
+    pub fn preview(&self, node: &Node, edits: &[Edit]) -> Result<String, Error> {
         let (layers, current) = self.read()?;
-        let after = self.edited(&layers, &current, edits)?;
+        let withholding = Self::withholding(node, &layers)?;
+        let edits = match &withholding {
+            Some((withholding, before)) => withholding.unmasked(before, edits),
+            None => edits.to_vec(),
+        };
+        let after = self.edited(&layers, &current, &edits)?;
+        self.keeps_withheld(&layers, &after, withholding.as_ref())?;
         let names: BTreeMap<String, String> = (after.iter())
             .map(|(path, text)| (self.name(path), text.clone()))
             .collect();

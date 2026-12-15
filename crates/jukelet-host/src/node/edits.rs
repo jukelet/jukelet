@@ -231,9 +231,7 @@ impl Node {
         if asked.dry_run {
             let patch = match edits.is_empty() {
                 true => String::new(),
-                false => self.with_configuration(|configuration, node| {
-                    configuration.preview(node, &edits)
-                })?,
+                false => self.previewed(caller, &edits)?,
             };
             return Ok(answer(false, None, patch));
         }
@@ -435,6 +433,27 @@ impl Node {
 }
 
 impl Node {
+    /// What `edits` would change, nothing written ([`Configuration::preview`]), judged for `caller` as the change
+    /// would be: the step is traced as being made for the caller, as [`Node::config_traced`] traces a change, so that
+    /// what is withheld from it is kept as the change keeps it. Nothing is applied, so nothing is written to the trail.
+    fn previewed(&mut self, caller: &Caller, edits: &[Edit]) -> Result<String, Error> {
+        let change = Change {
+            edits: edits.to_vec(),
+            session: None,
+            description: None,
+        };
+        let before = self.tracing.replace(audit::Tracing {
+            caller: caller.clone(),
+            what: audit::changed(&change),
+            written: None,
+            refused: None,
+        });
+        let previewed =
+            self.with_configuration(|configuration, node| configuration.preview(node, edits));
+        self.tracing = before;
+        previewed
+    }
+
     /// Whether the node has the behaviour `behaviour`, as the configuration's check knows its behaviours.
     fn knows_behaviour(&self, behaviour: &str) -> bool {
         (behaviour

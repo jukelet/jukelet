@@ -2815,3 +2815,74 @@ fn an_integration_is_told_no_text_of_the_host() {
         ]
     );
 }
+
+/// A dry run of a caller's edits judges what is withheld from the caller as the change does: edits that take away a
+/// value the caller is shown as `private`, here a rule for a private profile, are refused `withheld` by the preview
+/// with the words the change is refused with, and previewed as any other while the node makes a step of its own.
+#[test]
+fn a_preview_withholds_as_the_change_does() {
+    use crate::caller::Role;
+    use crate::config::editor::Editor;
+    use jukelet_api::config::{Change, Edit};
+    use std::collections::BTreeSet;
+
+    let scratch = scratch("preview-withheld");
+    let folder = &scratch.0;
+    let household = HOUSEHOLD.replace(
+        "profiles: { everyone: { name: Everyone, home: music } }\n",
+        "profiles:\n  everyone: { name: Everyone, home: music }\n  ola: { name: Ola, home: music, visibility: private }\n\
+         rules:\n  quiet:\n    scope: { profile: ola }\n    when: { time: \"07:00\" }\n    then: [{ do: volume.set, with: { percent: 20 } }]\n",
+    );
+    std::fs::write(folder.join("home.yaml"), &household).unwrap();
+    let plugins = Simulated::default();
+    let config = crate::config::Layers::read(folder)
+        .unwrap()
+        .config()
+        .unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let mut editor = Editor::new(folder);
+    editor.start(config.configuration_history).unwrap();
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let edits = vec![Edit::Drop {
+        path: vec!["rules".into(), "quiet".into()],
+    }];
+    let change = Change {
+        edits: edits.clone(),
+        session: None,
+        description: None,
+    };
+
+    // The node's own step is previewed; the member's is refused, as its change is.
+    editor.preview(&node, &edits).unwrap();
+    node.tracing = Some(audit::Tracing {
+        caller: member,
+        what: audit::changed(&change),
+        written: None,
+        refused: None,
+    });
+    let previewed = editor.preview(&node, &edits).unwrap_err();
+    assert_eq!(
+        previewed.reason.as_deref(),
+        Some("withheld"),
+        "{previewed:?}"
+    );
+    let refused = editor
+        .change_stepped(
+            &mut node,
+            &plugins,
+            &change,
+            Author {
+                who: None,
+                how: jukelet_api::config::StepKind::Change,
+                session: None,
+                description: None,
+                references: Vec::new(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(previewed, refused);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        household
+    );
+}
