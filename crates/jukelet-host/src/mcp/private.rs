@@ -434,6 +434,9 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
                 return Err(ACTIVE_IS_PRIVATE);
             }
         }
+        // The node judged the answer for an assistant, as it judges `config.get`'s: every profile no station offers
+        // is withheld already, its documents' names too, which the bridge cannot judge, so it is not judged again.
+        Rule::Edits if answer["judged-for-assistant"] == true => {}
         Rule::Edits => {
             let edits = answer.get("edits").and_then(Value::as_array);
             let names_hidden = (edits.into_iter().flatten()).any(|edit| {

@@ -1495,6 +1495,32 @@ impl Node {
         Ok(current)
     }
 
+    /// The profiles no station offers among those `profiles` names, as `config.get` hides them from an assistant.
+    pub(super) fn unoffered(&self, profiles: &BTreeSet<String>) -> BTreeSet<String> {
+        let offered: BTreeSet<String> = (self.config.stations.iter())
+            .flat_map(|station| station.profiles.selectable())
+            .map(|profile| profile.key.to_string())
+            .collect();
+        (profiles.iter())
+            .filter(|key| !offered.contains(*key))
+            .cloned()
+            .collect()
+    }
+
+    /// [`Self::hidden_in`] for the operation being made: for an assistant ([`Node::operate_as`]), every profile no
+    /// station offers is hidden too, as `config.get` hides it from one.
+    pub(super) fn hidden_for(
+        &self,
+        caller: &Caller,
+        configuration: &serde_json::Map<String, serde_json::Value>,
+    ) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
+        let (private, profiles, mut hidden) = self.hidden_in(caller, configuration);
+        if self.for_assistant {
+            hidden.extend(self.unoffered(&profiles));
+        }
+        (private, profiles, hidden)
+    }
+
     /// The profiles `configuration`, the household's documents as they are now, has or the node runs, and of them those
     /// `caller` may not be told of, with those the documents make private: a profile is private where the node runs it
     /// so or the documents now make it so, as an edit not applied yet; and one a file no longer has may still be named
@@ -1540,9 +1566,10 @@ impl Node {
     /// [`Self::withholding`] has nothing for it: one that may see every profile.
     #[cfg(feature = "native")]
     pub(crate) fn withholds_nothing(&self) -> bool {
-        (self.tracing.as_ref()).is_none_or(|tracing| {
-            tracing.caller.grants().see_profiles == crate::caller::Access::Every
-        })
+        !self.for_assistant
+            && (self.tracing.as_ref()).is_none_or(|tracing| {
+                tracing.caller.grants().see_profiles == crate::caller::Access::Every
+            })
     }
 
     /// Whether the step being made is a caller's, which [`Self::withholding`] is asked about.
@@ -1562,7 +1589,7 @@ impl Node {
         configuration: &serde_json::Map<String, serde_json::Value>,
     ) -> Option<crate::config::withheld::Withholding> {
         let caller = &self.tracing.as_ref()?.caller;
-        let (_, _, hidden) = self.hidden_in(caller, configuration);
+        let (_, _, hidden) = self.hidden_for(caller, configuration);
         (!hidden.is_empty()).then_some(crate::config::withheld::Withholding { hidden })
     }
 

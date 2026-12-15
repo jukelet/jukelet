@@ -2255,6 +2255,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "judged-for-assistant": {
+            "description": "Asked for an assistant, with `jukelet-via: mcp`: the node judged the answer as for one, as `config.get` judges\nits own, with every profile no station offers taken as one the caller may not be told of, in the patch, its\ndocuments' names, the edits and `profiles`, and as the step was made. Missing otherwise.",
+            "type": "boolean"
+          },
           "key": {
             "description": "The key of what the command made or changed: the screen's, the tile's or the behaviour's. A tile's key made\nfrom its label is said here.",
             "type": "string"

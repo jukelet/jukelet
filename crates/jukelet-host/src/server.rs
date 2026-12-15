@@ -294,8 +294,9 @@ enum Call {
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     /// An operation the node performs by its name, with its input as JSON: the commands that change the configuration
-    /// one thing at a time and the queries of screens they need ([`BY_NAME`]).
-    Operate(Kind, String, String, Reply),
+    /// one thing at a time and the queries of screens they need ([`BY_NAME`]), and whether it is asked for an
+    /// assistant over MCP ([`Node::operate_as`]).
+    Operate(Kind, String, String, bool, Reply),
     /// An operation of the setup or of the users.
     User(UserCall),
     /// The image of a tile, by its hash.
@@ -893,8 +894,8 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.statistics_unused(caller, &query).map(json)))
         }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
-        Call::Operate(kind, name, input, answer) => {
-            drop(answer.send(node.operate(caller, kind, &name, &input)))
+        Call::Operate(kind, name, input, assistant, answer) => {
+            drop(answer.send(node.operate_as(caller, kind, &name, &input, assistant)))
         }
         Call::NowPlaying(query, answer) => {
             drop(answer.send(node.now_playing(caller, &query).map(json)))
@@ -1575,8 +1576,9 @@ async fn perform_command(
             Ok(input) => {
                 let input = input.to_owned();
                 let name = name.to_owned();
+                let assistant = asked.assistant;
                 answer(api, caller, |reply| {
-                    Call::Operate(Kind::Command, name, input, reply)
+                    Call::Operate(Kind::Command, name, input, assistant, reply)
                 })
                 .await
                 .into_response_or_error()
@@ -1633,7 +1635,7 @@ async fn by_name<T: serde::Serialize>(
     })?;
     let name = name.to_owned();
     answer(api, caller, |reply| {
-        Call::Operate(Kind::Query, name, input, reply)
+        Call::Operate(Kind::Query, name, input, false, reply)
     })
     .await
 }

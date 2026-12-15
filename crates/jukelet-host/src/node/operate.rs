@@ -241,6 +241,24 @@ impl Node {
         (self.core.active_profile(station)).is_some_and(|profile| profile.private)
     }
 
+    /// [`Self::operate`], asked for an assistant over MCP where `assistant` says so (`jukelet-via: mcp`): a command
+    /// that edits the documents then withholds from its answer, and keeps as the step is made, what `config.get`
+    /// withholds from an assistant, every profile no station offers among the hidden ones, and says
+    /// `judged-for-assistant`.
+    pub fn operate_as(
+        &mut self,
+        caller: &Caller,
+        kind: Kind,
+        name: &str,
+        input: &str,
+        assistant: bool,
+    ) -> Result<Value, Error> {
+        let before = std::mem::replace(&mut self.for_assistant, assistant);
+        let answered = self.operate(caller, kind, name, input);
+        self.for_assistant = before;
+        answered
+    }
+
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;
     /// the answer is the operation's output as JSON, `null` for a command that returns nothing, or the API's error. A
     /// name the API does not have, or not of that kind, is refused as the HTTP server refuses it. The operations of

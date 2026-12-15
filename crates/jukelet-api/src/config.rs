@@ -424,4 +424,9 @@ pub struct Edited {
     /// The household's profiles the change names, as `patch-withheld` reads them, of those the caller may be told of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<String>,
+    /// Asked for an assistant, with `jukelet-via: mcp`: the node judged the answer as for one, as `config.get` judges
+    /// its own, with every profile no station offers taken as one the caller may not be told of, in the patch, its
+    /// documents' names, the edits and `profiles`, and as the step was made. Missing otherwise.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub judged_for_assistant: bool,
 }

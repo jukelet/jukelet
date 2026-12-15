@@ -1297,6 +1297,10 @@ pub struct Node {
     /// The change of the configuration a caller asked for, while the configuration makes it: written to the audit
     /// trail when the node is first asked to apply it (see [`Node::apply`]).
     tracing: Option<audit::Tracing>,
+    /// Whether the operation being made is asked for an assistant over MCP (`jukelet-via: mcp`): a command that edits
+    /// the documents then judges what it withholds as `config.get` does for one, every profile no station offers
+    /// hidden ([`Node::operate_as`]).
+    for_assistant: bool,
     sources: BTreeMap<ConfigKey, SourceInstance>,
     /// The output and surface instances, by a number that is never used twice: a plugin reports under its
     /// number, and what an instance that is gone still had to say is dropped.
@@ -1692,6 +1696,7 @@ impl Node {
             configuration: None,
             schema: crate::config::schema::typed(&plugins.declared_settings()),
             tracing: None,
+            for_assistant: false,
             sources,
             outputs,
             surfaces,
