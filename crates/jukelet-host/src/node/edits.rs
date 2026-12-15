@@ -221,6 +221,13 @@ impl Node {
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
+            // A line of an entry beside the one an edit reaches in a map keyed by profiles, as a flow map written on
+            // one line (`profiles: { dad: { … }, mia: { … } }`), shows the key of a hidden profile's entry.
+            let (patch, patch_withheld) =
+                match shows_a_hidden_key(&patch, &beside(&edits, &written.merged, &hidden)) {
+                    true => (String::new(), true),
+                    false => (patch, patch_withheld),
+                };
             let patch = documents_withheld(patch, &hidden, folder.as_deref());
             // A line that holds what can grant access, as an address with a password, withholds the patch: a line of
             // a document is not scrubbed in place, as what it says around the address is the household's.
@@ -927,6 +934,45 @@ fn named_by(edits: &[Edit], merged: &Written) -> BTreeSet<String> {
         }
     }
     named
+}
+
+/// The keys of `hidden` that key an entry of a map keyed by profiles ([`keyed_by_profiles`]) that an edit reaches
+/// into, or sets or takes away an entry of, in `merged`, the configuration as written before the change: the entries
+/// beside what the edits change, whose lines a patch may show.
+///
+/// [`keyed_by_profiles`]: crate::config::withheld::keyed_by_profiles
+fn beside(edits: &[Edit], merged: &Written, hidden: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut beside = BTreeSet::new();
+    for edit in edits {
+        let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+        for length in 1..path.len() {
+            let map = &path[..length];
+            if !crate::config::withheld::keyed_by_profiles(map) {
+                continue;
+            }
+            let mut found = merged.get(&map[0]);
+            for key in &map[1..] {
+                found = found.and_then(|value| value.get(key));
+            }
+            let keys = found.and_then(Value::as_object).map(|map| map.keys());
+            beside.extend(
+                (keys.into_iter().flatten())
+                    .filter(|key| hidden.contains(*key))
+                    .cloned(),
+            );
+        }
+    }
+    beside
+}
+
+/// Whether a line `patch` makes or takes away names one of `keys` as a word ([`names`]).
+///
+/// [`names`]: crate::config::withheld::names
+fn shows_a_hidden_key(patch: &str, keys: &BTreeSet<String>) -> bool {
+    !keys.is_empty()
+        && (patch.lines())
+            .filter(|line| line.starts_with(['+', '-']))
+            .any(|line| (keys.iter()).any(|key| crate::config::withheld::names(&line[1..], key)))
 }
 
 /// A patch as a caller is given it: withheld where the change names a profile `hidden` says the caller may not be
