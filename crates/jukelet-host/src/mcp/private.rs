@@ -1466,4 +1466,39 @@ mod tests {
         assert_eq!(answer(true), "/home/dad/jukelet/home.yaml");
         assert_eq!(answer(false), crate::config::withheld::WITHHELD_DOCUMENT);
     }
+
+    /// The arguments of a call held for a person name a profile no station offers, Grandma's, neither as the key of an
+    /// entry of a map `profiles`, as a tile's behaviours for her, nor in an edit's path through such a map.
+    #[test]
+    fn a_call_s_arguments_name_no_unoffered_profile_by_a_map_key() {
+        let mut arguments = json!({ "edits": [
+            { "set": {
+                "path": ["screens", "stories", "placements", "radio", "behaviours"],
+                "value": { "profiles": { "grandma": { "core.next": "group" }, "mia": { "core.next": "artist" } } },
+            } },
+            { "drop": { "path": ["screens", "stories", "behaviours", "profiles", "grandma", "core.next"] } },
+            { "drop": { "path": ["screens", "grandma", "name"] } },
+        ] });
+        masked(&mut arguments, false, &offered());
+        assert_eq!(
+            arguments["edits"][0]["set"]["value"]["profiles"],
+            json!({ "private": { "core.next": "group" }, "mia": { "core.next": "artist" } })
+        );
+        assert_eq!(
+            arguments["edits"][1]["drop"]["path"],
+            json!([
+                "screens",
+                "stories",
+                "behaviours",
+                "profiles",
+                "private",
+                "core.next"
+            ])
+        );
+        // A screen keyed as the profile is that screen's.
+        assert_eq!(
+            arguments["edits"][2]["drop"]["path"],
+            json!(["screens", "grandma", "name"])
+        );
+    }
 }
