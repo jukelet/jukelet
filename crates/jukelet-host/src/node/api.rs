@@ -1435,22 +1435,12 @@ impl Node {
         let current = configuration.current(self);
         self.configuration = Some(configuration);
         let mut current = current?;
-        let (written_private, profiles, hidden) = self.hidden_in(caller, &current.configuration);
+        // The one function the editor asks too (`Node::withholding`), for the same caller and the same flag, so that a
+        // stand-in key is numbered from the same hidden profiles in both.
+        let (written_private, _, hidden) =
+            self.hidden_as(caller, &current.configuration, assistant);
         let running_private = self.private_for(caller);
         let private = |profile: &str| running_private(profile) || written_private.contains(profile);
-        let hidden: BTreeSet<String> = match assistant {
-            false => hidden,
-            true => {
-                let offered: BTreeSet<String> = (self.config.stations.iter())
-                    .flat_map(|station| station.profiles.selectable())
-                    .map(|profile| profile.key.to_string())
-                    .collect();
-                (profiles.iter())
-                    .filter(|key| hidden.contains(*key) || !offered.contains(*key))
-                    .cloned()
-                    .collect()
-            }
-        };
         let profile_shown = |key: &str| {
             !hidden.contains(key)
                 && crate::permissions::may_edit_at(
@@ -1517,8 +1507,19 @@ impl Node {
         caller: &Caller,
         configuration: &serde_json::Map<String, serde_json::Value>,
     ) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
+        self.hidden_as(caller, configuration, self.for_assistant)
+    }
+
+    /// [`Self::hidden_in`], and for an assistant every profile no station offers hidden too: what `config.get` hides
+    /// from `caller` and what a step for it keeps, from this one function.
+    pub(super) fn hidden_as(
+        &self,
+        caller: &Caller,
+        configuration: &serde_json::Map<String, serde_json::Value>,
+        assistant: bool,
+    ) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
         let (private, profiles, mut hidden) = self.hidden_in(caller, configuration);
-        if self.for_assistant {
+        if assistant {
             hidden.extend(self.unoffered(&profiles));
         }
         (private, profiles, hidden)
