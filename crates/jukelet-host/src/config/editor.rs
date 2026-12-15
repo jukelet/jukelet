@@ -253,9 +253,10 @@ impl Editor {
 
     /// Refuses a step that takes the documents of `layers` to `after` where it changes what `withholding` withholds of
     /// its caller, value or place: no edit made for a caller changes anything withheld from it. A value the step writes
-    /// anew that names a profile hidden from the caller is judged as a key no profile has, so that the step is refused
-    /// as it would be with such a key, word for word: the step is judged with such a key in its place, and the
-    /// caller's key is put back in what the refusal says.
+    /// anew where a profile is named that names no profile told to the caller, a hidden one's or a key no profile has
+    /// ([`super::withheld::Withholding::written`]), is judged with a key nowhere in the documents in its place, and
+    /// the caller's key is put back in what the refusal says: so either is refused word for word as the other, and
+    /// where the configuration takes any key there, as a plugin's setting `profile`, either is refused `withheld`.
     fn keeps_withheld(
         &self,
         layers: &Layers,
