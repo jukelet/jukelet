@@ -14,7 +14,7 @@ use super::document::Documents;
 use super::journal::{self, Entry, Journal, Outcome, Texts};
 use super::withheld::Withholding;
 use super::{Diagnostic, Layers, Running, Written};
-use crate::node::{Author, Node, Plugins, TakeBack};
+use crate::node::{Author, Node, Plugins, Previewed, TakeBack};
 use jukelet_api::audit::Who;
 use jukelet_api::config::{
     Change, Current, Edit, Effect as Told, Origin as ToldOrigin, Overridden,
@@ -54,6 +54,65 @@ pub type Made = (Layers, Running);
 /// What a step made for a caller must keep as it is ([`Withholding`]), with the documents merged as they are written
 /// before the step.
 type Withheld = (Withholding, serde_json::Map<String, Value>);
+
+/// Whether a line that a step from `before` to `after` makes or takes away is one an entry of a profile `withholding`
+/// hides is written on, in a map keyed by profiles ([`super::withheld::keyed_by_profiles`]), in the document as it is
+/// before the step for a line taken away and after it for a line made ([`super::entry_lines`]).
+fn shows_withheld(before: &Texts, after: &Texts, withholding: Option<&Withheld>) -> bool {
+    let Some((withholding, _)) = withholding else {
+        return false;
+    };
+    let hidden = |path: &[String]| {
+        path.split_last().is_some_and(|(key, map)| {
+            withholding.hidden.contains(key) && super::withheld::keyed_by_profiles(map)
+        })
+    };
+    let within = |lines: &[(u64, u64)], line: usize| {
+        let line = line as u64;
+        lines
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&line))
+    };
+    let documents: std::collections::BTreeSet<&PathBuf> =
+        before.keys().chain(after.keys()).collect();
+    documents.into_iter().any(|document| {
+        let (old, new) = (
+            before.get(document).map_or("", String::as_str),
+            after.get(document).map_or("", String::as_str),
+        );
+        if old == new {
+            return false;
+        }
+        let (taken, made) = (
+            super::entry_lines(old, &hidden),
+            super::entry_lines(new, &hidden),
+        );
+        if taken.is_empty() && made.is_empty() {
+            return false;
+        }
+        let mut options = diffy::DiffOptions::new();
+        options.set_context_len(0);
+        let patch = options.create_patch(old, new);
+        patch.hunks().iter().any(|hunk| {
+            let (mut at_old, mut at_new) = (hunk.old_range().start(), hunk.new_range().start());
+            hunk.lines().iter().any(|line| match line {
+                diffy::Line::Context(_) => {
+                    at_old += 1;
+                    at_new += 1;
+                    false
+                }
+                diffy::Line::Delete(_) => {
+                    at_old += 1;
+                    within(&taken, at_old - 1)
+                }
+                diffy::Line::Insert(_) => {
+                    at_new += 1;
+                    within(&made, at_new - 1)
+                }
+            })
+        })
+    })
+}
 
 pub use crate::node::Stepped;
 
@@ -251,10 +310,18 @@ impl Editor {
             takes_back: Vec::new(),
         };
         let patch = journal::diff_with_context(&current, &after, 0);
+        let shows_withheld = shows_withheld(&current, &after, withholding.as_ref());
         let (made, id) = self.make(&layers, &current, &after, step, keep, |config| {
             applied(node, plugins, config)
         })?;
-        Ok((made, id.map(|id| Stepped { id, patch })))
+        Ok((
+            made,
+            id.map(|id| Stepped {
+                id,
+                patch,
+                shows_withheld,
+            }),
+        ))
     }
 
     /// What a change would change, nothing written: the lines of the household's documents it makes and takes away,
@@ -264,7 +331,7 @@ impl Editor {
     /// What is withheld of the caller of the step `node` is making ([`Node::withholding`]) is judged as
     /// [`Editor::change`] judges it, so that a change the step would refuse as one that changes what is withheld, or
     /// as one that names a profile the caller may not be told of, is refused so here, word for word.
-    pub fn preview(&self, node: &Node, edits: &[Edit]) -> Result<String, Error> {
+    pub fn preview(&self, node: &Node, edits: &[Edit]) -> Result<Previewed, Error> {
         let (layers, current) = self.read()?;
         let withholding = Self::withholding(node, &layers)?;
         let edits = match &withholding {
@@ -282,7 +349,10 @@ impl Editor {
             .map_err(|problems| {
                 invalid(&problems.iter().map(ToString::to_string).collect::<Vec<_>>())
             })?;
-        Ok(journal::diff_with_context(&current, &after, 0))
+        Ok(Previewed {
+            patch: journal::diff_with_context(&current, &after, 0),
+            shows_withheld: shows_withheld(&current, &after, withholding.as_ref()),
+        })
     }
 
     /// The configuration as its layers write it, merged: what a command that changes one thing at a time reads to

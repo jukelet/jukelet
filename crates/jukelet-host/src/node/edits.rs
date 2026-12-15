@@ -9,7 +9,7 @@
 
 use super::Node;
 use super::api::no_configuration_files;
-use super::{Author, Configuration};
+use super::{Author, Configuration, Previewed};
 use crate::audit;
 use crate::caller::Caller;
 use crate::config::commands::{self, Compiled, Context, Layered, Written};
@@ -218,13 +218,14 @@ impl Node {
         }
         let folder = (self.configuration.as_ref()).and_then(|configuration| configuration.folder());
         let assistant = self.for_assistant;
-        let answer = |made: bool, step: Option<String>, patch: String| {
+        let answer = |made: bool, step: Option<String>, patch: String, shows_withheld: bool| {
             let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
-            // An edit that reaches what holds a hidden profile's entry in a map by profile may rewrite lines that show its
-            // key, as a flow map on one line does: judged by where the edits write, never by the patch's words.
+            // An edit that reaches a map by profile that holds a hidden profile's entry may rewrite lines that show its
+            // key, and a line the patch rewrites elsewhere may be one such an entry is written on, in flow style:
+            // judged by where the edits write and where the entries are written, never by the patch's words.
             let (patch, patch_withheld) =
-                match reaches_hidden_entries(&edits, &written.merged, &hidden) {
+                match shows_withheld || reaches_hidden_entries(&edits, &written.merged, &hidden) {
                     true => (String::new(), true),
                     false => (patch, patch_withheld),
                 };
@@ -253,11 +254,19 @@ impl Node {
             }
         };
         if asked.dry_run {
-            let patch = match edits.is_empty() {
-                true => String::new(),
+            let previewed = match edits.is_empty() {
+                true => Previewed {
+                    patch: String::new(),
+                    shows_withheld: false,
+                },
                 false => self.previewed(caller, &edits)?,
             };
-            return Ok(answer(false, None, patch));
+            return Ok(answer(
+                false,
+                None,
+                previewed.patch,
+                previewed.shows_withheld,
+            ));
         }
         // What a person confirms first of a token's call: an edit outside the screens, and a key made to do what
         // only a person lets a token do.
@@ -275,7 +284,7 @@ impl Node {
             )));
         }
         if edits.is_empty() {
-            return Ok(answer(true, None, String::new()));
+            return Ok(answer(true, None, String::new(), false));
         }
         let change = Change {
             edits: edits.clone(),
@@ -300,8 +309,13 @@ impl Node {
             Ok(())
         })?;
         Ok(match stepped {
-            Some(stepped) => answer(true, Some(stepped.id), stepped.patch),
-            None => answer(true, None, String::new()),
+            Some(stepped) => answer(
+                true,
+                Some(stepped.id),
+                stepped.patch,
+                stepped.shows_withheld,
+            ),
+            None => answer(true, None, String::new(), false),
         })
     }
 
@@ -464,7 +478,7 @@ impl Node {
     /// What `edits` would change, nothing written ([`Configuration::preview`]), judged for `caller` as the change
     /// would be: the step is traced as being made for the caller, as [`Node::config_traced`] traces a change, so that
     /// what is withheld from it is kept as the change keeps it. Nothing is applied, so nothing is written to the trail.
-    fn previewed(&mut self, caller: &Caller, edits: &[Edit]) -> Result<String, Error> {
+    fn previewed(&mut self, caller: &Caller, edits: &[Edit]) -> Result<Previewed, Error> {
         let change = Change {
             edits: edits.to_vec(),
             session: None,
@@ -936,12 +950,14 @@ fn named_by(edits: &[Edit], merged: &Written) -> BTreeSet<String> {
     named
 }
 
-/// Whether an edit of `edits` reaches what holds an entry of a profile in `hidden` in a map keyed by profiles
-/// ([`keyed_by_profiles`]), in `merged`, the configuration as written before the change, or as the edits leave it: an
-/// edit at, above or within such a map, or within what the map belongs to (a screen, a tile, a collection or an item),
-/// but for the tiles of a screen, which are their own. Its lines may show the entry's key, as when the tile's behaviours
-/// are a flow map on the tile's line. It is judged by the paths and the documents' structure alone, never by the words
-/// of the patch, so that a label that is a hidden profile's key is answered as any other label.
+/// Whether an edit of `edits` reaches a map keyed by profiles ([`keyed_by_profiles`]) that holds an entry of a profile
+/// in `hidden`, in `merged`, the configuration as written before the change, or as the edits leave it: an edit at,
+/// above or within such a map, whose lines may show the entry's key wherever it is written. A line that holds such an
+/// entry beside what an edit elsewhere rewrites, in flow style, is known by where the entry is written
+/// ([`Previewed::shows_withheld`]). Both are judged by paths and by the documents as their reader finds them, never by
+/// the words of the patch, so that a label that is a hidden profile's key is answered as any other label.
+///
+/// [`Previewed::shows_withheld`]: crate::node::Previewed::shows_withheld
 ///
 /// [`keyed_by_profiles`]: crate::config::withheld::keyed_by_profiles
 fn reaches_hidden_entries(edits: &[Edit], merged: &Written, hidden: &BTreeSet<String>) -> bool {
@@ -980,19 +996,7 @@ fn reaches_hidden_entries(edits: &[Edit], merged: &Written, hidden: &BTreeSet<St
     for document in [&before, &after] {
         maps(document, &mut Vec::new(), hidden, &mut found);
     }
-    let reaches = |path: &[String], map: &[String]| {
-        // What the map belongs to: the screen, tile or collection of `…, behaviours, profiles`, the item of
-        // `items, <item>, profiles`.
-        let owner = match map {
-            [owner @ .., behaviours, _] if behaviours == "behaviours" => owner,
-            [owner @ .., _] => owner,
-            [] => map,
-        };
-        path.starts_with(map)
-            || map.starts_with(path)
-            || (path.starts_with(owner)
-                && path.get(owner.len()).is_some_and(|key| key != "placements"))
-    };
+    let reaches = |path: &[String], map: &[String]| path.starts_with(map) || map.starts_with(path);
     (edits.iter()).any(|edit| {
         let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
         found.iter().any(|map| reaches(path, map))
@@ -1088,8 +1092,8 @@ mod tests {
         keys.iter().map(|key| (*key).to_owned()).collect()
     }
 
-    /// An edit reaches a hidden profile's behaviours where it writes at, above or within the map that holds them, or
-    /// within what the map belongs to; a tile of the screen is its own.
+    /// An edit reaches a hidden profile's behaviours where it writes at, above or within the map that holds them; what
+    /// is beside the map is judged by where it is written ([`crate::node::Previewed::shows_withheld`]).
     #[test]
     fn what_reaches_a_hidden_profile_s_entry_is_judged_by_its_path() {
         let Value::Object(merged) = json!({ "screens": { "stories": {
@@ -1119,11 +1123,6 @@ mod tests {
                 ],
                 json!("group"),
             ),
-            set(
-                &["screens", "stories", "behaviours", "core.next"],
-                json!("group"),
-            ),
-            set(&["screens", "stories", "name"], json!("Bajki")),
             Edit::Drop {
                 path: path(&["screens", "stories"]),
             },
@@ -1134,6 +1133,11 @@ mod tests {
             );
         }
         for edit in [
+            set(
+                &["screens", "stories", "behaviours", "core.next"],
+                json!("group"),
+            ),
+            set(&["screens", "stories", "name"], json!("Bajki")),
             set(
                 &["screens", "stories", "placements", "album", "label"],
                 json!("Dad"),

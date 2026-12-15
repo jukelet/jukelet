@@ -609,7 +609,11 @@ impl Configuration for Changes {
         Ok(stepped)
     }
 
-    fn preview(&mut self, node: &Node, edits: &[Edit]) -> Result<String, Refused> {
+    fn preview(
+        &mut self,
+        node: &Node,
+        edits: &[Edit],
+    ) -> Result<jukelet_host::node::Previewed, Refused> {
         self.editor.borrow().preview(node, edits)
     }
 

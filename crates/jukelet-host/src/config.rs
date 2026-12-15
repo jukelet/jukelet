@@ -1588,6 +1588,107 @@ fn place(places: &BTreeMap<String, Place>, path: &str) -> Option<(u64, u64)> {
     }
 }
 
+/// The lines of each entry of a YAML document whose path `keep` takes, from the line of its key to the last line of
+/// its value, both counted from 1: what a line that is changed shows of the entry, written in block style on lines of
+/// its own or in flow style on a line it shares with what is around it. The path is the entry's keys, as
+/// [`Problem::path`] writes them, a list's elements by their number. An entry the reader cannot follow, under a key
+/// that is not plain text, is left out; a document that cannot be read gives what was found before the problem.
+///
+/// [`Problem::path`]: jukelet_core::config::Problem::path
+pub fn entry_lines(text: &str, keep: &dyn Fn(&[String]) -> bool) -> Vec<(u64, u64)> {
+    use serde_saphyr::granit_parser::StructureStyle;
+    /// A map or a list being read, with the path and the first line of the entry it is the value of, and whether it
+    /// is written in flow style, its end a character on the line of its last value.
+    enum Inside {
+        /// A map, and the key read whose value is next, with the line it is on.
+        Map(Option<(String, u64)>),
+        /// A list, with the number of its next element.
+        List(usize),
+    }
+    let mut stack: Vec<(Inside, Vec<String>, u64, bool)> = Vec::new();
+    let mut lines = Vec::new();
+    // The last line a value read so far ends on.
+    let mut last = 0u64;
+    // How deep the reader is in a key that is a map or a list.
+    let mut in_key = 0usize;
+    for parsed in Parser::new_from_str(text) {
+        let Ok((event, span)) = parsed else { break };
+        let line = |marker: &Marker| marker.line() as u64;
+        let (scalar, opens) = match &event {
+            Event::Scalar(value, ..) => (Some(value.to_string()), None),
+            Event::Alias(..) => (Some("?".to_owned()), None),
+            Event::MappingStart(style, ..) => (
+                None,
+                Some((Inside::Map(None), *style == StructureStyle::Flow)),
+            ),
+            Event::SequenceStart(style, ..) => (
+                None,
+                Some((Inside::List(0), *style == StructureStyle::Flow)),
+            ),
+            Event::MappingEnd | Event::SequenceEnd => {
+                if in_key > 0 {
+                    in_key -= 1;
+                    continue;
+                }
+                let Some((_, path, first, flow)) = stack.pop() else {
+                    continue;
+                };
+                if flow {
+                    last = last.max(line(&span.end));
+                }
+                if keep(&path) {
+                    lines.push((first, last));
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if in_key > 0 {
+            in_key += usize::from(opens.is_some());
+            continue;
+        }
+        let (path, first) = match stack.last_mut() {
+            Some((Inside::Map(key @ None), ..)) => {
+                // A key: its value is next.
+                match scalar {
+                    Some(name) => {
+                        last = last.max(line(&span.end));
+                        *key = Some((name, line(&span.start)));
+                    }
+                    None => {
+                        *key = Some(("?".to_owned(), line(&span.start)));
+                        in_key = 1;
+                    }
+                }
+                continue;
+            }
+            Some((Inside::Map(key @ Some(_)), path, ..)) => {
+                let (name, first) = key.take().unwrap_or_default();
+                let mut path = path.clone();
+                path.push(name);
+                (path, first)
+            }
+            Some((Inside::List(next), path, ..)) => {
+                let mut path = path.clone();
+                path.push(next.to_string());
+                *next += 1;
+                (path, line(&span.start))
+            }
+            None => (Vec::new(), line(&span.start)),
+        };
+        match opens {
+            Some((inside, flow)) => stack.push((inside, path, first, flow)),
+            None => {
+                last = last.max(line(&span.end));
+                if keep(&path) {
+                    lines.push((first, last));
+                }
+            }
+        }
+    }
+    lines
+}
+
 /// Where every value of a YAML document starts, by the keys that lead to it, as [`Problem::path`] writes
 /// them: `screens.stories.placements.sam.item`. Elements of a list are counted from 0. Lines and columns
 /// count from 1.
@@ -1683,7 +1784,33 @@ fn places(text: &str) -> BTreeMap<String, Place> {
 
 #[cfg(test)]
 mod tests {
-    use super::{place, places, visible};
+    use super::{entry_lines, place, places, visible};
+
+    /// The lines of an entry run from its key's to its value's last, written in block style or on a line in flow style.
+    #[test]
+    fn entry_lines_run_from_the_key_to_the_last_of_the_value() {
+        let text = "\
+screens:
+  stories:
+    behaviours:
+      profiles:
+        dad:
+          core.next: group
+          core.sort: name
+        mia: { core.next: artist }
+    placements:
+      radio: { label: Radio, behaviours: { profiles: { dad: { core.next: group } } } }
+      list: [ { dad: x }, { mia: y } ]
+";
+        let dad = |path: &[String]| path.last().is_some_and(|key| key == "dad");
+        assert_eq!(entry_lines(text, &dad), [(5, 7), (10, 10), (11, 11)]);
+        let mia = |path: &[String]| path.last().is_some_and(|key| key == "mia");
+        assert_eq!(entry_lines(text, &mia), [(8, 8), (11, 11)]);
+        let radio = |path: &[String]| path == ["screens", "stories", "placements", "radio"];
+        assert_eq!(entry_lines(text, &radio), [(10, 10)]);
+        let stories = |path: &[String]| path == ["screens", "stories"];
+        assert_eq!(entry_lines(text, &stories), [(2, 11)]);
+    }
 
     /// What steers a terminal or the direction of text is shown as its escape, and the rest as it is: concealing and
     /// clearing sequences, a carriage return, a newline, DEL, a C1 control and an override of the direction.

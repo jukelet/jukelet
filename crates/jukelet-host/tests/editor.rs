@@ -2194,3 +2194,75 @@ fn a_step_through_a_stand_in_key_is_kept_by_the_key_as_written() {
         .unwrap();
     assert_eq!(home_yaml(&folder), before);
 }
+
+/// A node of the household with Dad, private, whose behaviours are written on the tile `radio`, and the screen's
+/// placements as `placements`.
+fn dad_on_the_radio(name: &str, placements: &str) -> (Node, PathBuf) {
+    let household = written()
+        .replace(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        )
+        .replace(
+            "    placements:\n      sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: \"🚒\" } }\n      \
+             radio: { order: 20, item: { source: catalogue, path: trojka }, label: \"Radio\" }\n      \
+             album: { order: 30, item: { source: catalogue, path: album } }\n      \
+             gone: { order: 40, item: { source: catalogue, path: deleted }, label: \"Missing\" }\n",
+            placements,
+        );
+    assert!(household.contains(placements), "{household}");
+    let folder = folder(name, &household);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    (node, folder)
+}
+
+/// A tile beside one whose behaviours are written for Dad, private, on one line in flow style, is changed: the line
+/// shows Dad's key, so the patch is withheld from a member who may not be told of him, judged by where his entry is
+/// written. Written in block style, the tile's line is its own, and its patch is given.
+#[test]
+fn a_patch_of_a_line_that_holds_a_hidden_profile_s_entry_is_withheld() {
+    use jukelet_api::tile::UpdateTile;
+    let relabel = UpdateTile {
+        screen: "stories".parse().unwrap(),
+        tile: "album".parse().unwrap(),
+        content: None,
+        label: Some("A".into()),
+        icon: None,
+        unset: Vec::new(),
+        dry_run: true,
+        session: None,
+        description: None,
+    };
+    let flow = "    placements: { radio: { order: 20, item: { source: catalogue, path: trojka }, behaviours: { \
+                profiles: { dad: { core.next: group } } } }, album: { order: 30, item: { source: catalogue, path: \
+                album } } }\n";
+    let block = "    placements:\n      radio:\n        order: 20\n        item: { source: catalogue, path: trojka }\n        \
+                 behaviours: { profiles: { dad: { core.next: group } } }\n      album:\n        order: 30\n        \
+                 item: { source: catalogue, path: album }\n";
+    for (style, placements, withheld) in [("flow", flow, true), ("block", block, false)] {
+        let (mut node, _) = dad_on_the_radio(&format!("patch-one-line-{style}"), placements);
+        let answer = node.tile_update(&member(), &relabel).unwrap();
+        assert_eq!(answer.patch_withheld, withheld, "{style}: {answer:?}");
+        assert_eq!(answer.patch.is_empty(), withheld, "{style}: {answer:?}");
+        let told = node.tile_update(&Caller::local(), &relabel).unwrap();
+        assert!(
+            !told.patch_withheld && told.patch.contains("A"),
+            "{style}: {told:?}"
+        );
+        let made = node
+            .tile_update(
+                &member(),
+                &UpdateTile {
+                    dry_run: false,
+                    ..relabel.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(made.patch_withheld, withheld, "{style}: {made:?}");
+    }
+}

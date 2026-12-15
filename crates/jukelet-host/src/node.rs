@@ -295,6 +295,21 @@ pub trait KeptSignIns {
 pub struct Stepped {
     pub id: String,
     pub patch: String,
+    /// Whether a line the patch makes or takes away is a line of an entry of a profile the caller may not be told of,
+    /// in a map keyed by profiles, before or after the step ([`Previewed::shows_withheld`]).
+    pub shows_withheld: bool,
+}
+
+/// What a change would change, nothing written ([`Configuration::preview`]): the lines of the household's documents
+/// it would make and take away, as a unified diff without the lines around them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Previewed {
+    pub patch: String,
+    /// Whether a line the patch makes or takes away is one of the lines an entry of a profile the caller may not be
+    /// told of is written on, in a map keyed by profiles, before or after the change: from its key's line to its
+    /// value's last, as the documents' reader finds them, so that a line in flow style that holds such an entry beside
+    /// what the change rewrites is known by where the entry is written, not by the line's words.
+    pub shows_withheld: bool,
 }
 
 /// What changes the household's configuration documents and keeps the history of their changes (ADR 0005,
@@ -316,7 +331,7 @@ pub trait Configuration {
         &mut self,
         node: &Node,
         edits: &[jukelet_api::config::Edit],
-    ) -> Result<String, jukelet_api::error::Error>;
+    ) -> Result<Previewed, jukelet_api::error::Error>;
     /// The configuration as its layers write it, merged, and what the defaults and the packs say below the
     /// household's documents, for the commands that change it one thing at a time.
     fn written(
