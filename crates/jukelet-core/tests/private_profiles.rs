@@ -587,20 +587,31 @@ fn a_private_profile_cannot_stay_and_a_public_one_takes_no_switch_back() {
     );
 }
 
-/// No profile is keyed `private`, the word that answers and devices say in place of a private profile they do not name:
-/// it would read as that profile. A pack's profile of that name has another key.
+/// No profile is keyed `private`, the word that answers and devices say in place of a private profile they do not name,
+/// or `private-2` and the like, which they say for a second one where an answer lists several under their keys: it
+/// would read as that profile. A pack's profile of that name has another key, and `private-eye` is a key as others.
 #[test]
 fn no_profile_is_keyed_as_a_private_one_is_said() {
+    for keyed in ["private", "private-2", "private-17"] {
+        let mut document = household(json!({ "name": "Dad", "home": "home" }));
+        document["profiles"][keyed] = json!({ "name": "Private", "home": "home" });
+        assert_eq!(
+            problems(document),
+            [(
+                format!("profiles.{keyed}"),
+                format!(
+                    "the key '{keyed}' is what answers and devices say in place of a private profile they do not \
+                     name, as are 'private' and 'private-' with a number, so no profile is keyed so"
+                )
+            )]
+        );
+    }
     let mut document = household(json!({ "name": "Dad", "home": "home" }));
-    document["profiles"]["private"] = json!({ "name": "Private", "home": "home" });
-    assert_eq!(
-        problems(document),
-        [(
-            "profiles.private".to_owned(),
-            "the key 'private' is what answers and devices say in place of a private profile they do not name, so \
-             no profile is keyed so"
-                .to_owned()
-        )]
+    document["profiles"]["private-eye"] = json!({ "name": "Eye", "home": "home" });
+    assert!(
+        validated(document)
+            .profiles
+            .contains_key(&key("private-eye"))
     );
     let mut document = household(json!({ "name": "Dad", "home": "home" }));
     document["profiles"]["toys/private"] = json!({ "name": "Private", "home": "home" });

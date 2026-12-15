@@ -256,6 +256,8 @@ fn what_the_node_refuses_for_its_shape_the_schema_refuses() {
         json!({ "profiles": { "Mia": { "name": "Mia", "home": "stories" } } }),
         // A profile keyed as answers say a private profile they do not name.
         json!({ "profiles": { "private": { "name": "Private", "home": "stories" } } }),
+        // And as they say a second one.
+        json!({ "profiles": { "private-2": { "name": "Private", "home": "stories" } } }),
         // A word the node does not know.
         json!({ "screens": { "stories": { "placements": { "sam": { "action": "nav.sideways" } } } } }),
         // An identifier that is not one.

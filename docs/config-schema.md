@@ -3012,6 +3012,8 @@ if private, `allow-switch-back-on-device` (F-PRF-3, F-PRF-8, F-PRF-12, ADR 0013)
 - No profile is keyed `private` (since 2026-12-12): answers and devices say that word in place of a private profile
   they do not name, and a profile so keyed would read as one. The key is refused before Jukelet's first release, so
   no released configuration has one.
+- Nor is a profile keyed `private-` with a number, as `private-2` (since 2026-12-15): where an answer lists entries by
+  profile, as a screen's behaviours, several private profiles read `private`, `private-2` and on.
 
 ## 11. Open points
 
