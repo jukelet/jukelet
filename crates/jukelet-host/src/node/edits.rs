@@ -216,9 +216,11 @@ impl Node {
             )
             .map_err(|refused| in_the_list(&key, edit, &hidden, refused))?;
         }
+        let folder = (self.configuration.as_ref()).and_then(|configuration| configuration.folder());
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
+            let patch = documents_withheld(patch, &hidden, folder.as_deref());
             // A line that holds what can grant access, as an address with a password, withholds the patch: a line of
             // a document is not scrubbed in place, as what it says around the address is the household's.
             let (patch, patch_withheld) = match grants_access_in(&patch) {
@@ -940,6 +942,53 @@ fn shown_patch(
         .into_iter()
         .filter(|profile| profiles.contains(profile));
     (patch, false, named.collect())
+}
+
+/// `patch` with the name of each document it changes that names a profile in `hidden` written
+/// [`WITHHELD_DOCUMENT`](crate::config::withheld::WITHHELD_DOCUMENT) in its headers (`--- a/…`, `+++ b/…`), as
+/// `config.get`'s origins write it ([`names_untold`](crate::config::withheld::names_untold)): a change in `dad.yaml`
+/// tells of Dad by the file's name alone.
+fn documents_withheld(
+    patch: String,
+    hidden: &BTreeSet<String>,
+    folder: Option<&std::path::Path>,
+) -> String {
+    if hidden.is_empty() {
+        return patch;
+    }
+    let lines: Vec<&str> = patch.split_inclusive('\n').collect();
+    // A file's headers are a `--- ` line and the `+++ ` line right after it; a line the patch takes away that starts
+    // with two dashes is no header.
+    let header = |at: usize| {
+        let pair = |first: usize| {
+            (lines.get(first)).is_some_and(|line| line.starts_with("--- "))
+                && (lines.get(first + 1)).is_some_and(|line| line.starts_with("+++ "))
+        };
+        pair(at) || (at > 0 && pair(at - 1))
+    };
+    let mut shown = String::with_capacity(patch.len());
+    for (at, line) in lines.iter().enumerate() {
+        let written = line.trim_end_matches(['\n', '\r']);
+        let prefix = ["--- a/", "+++ b/", "--- ", "+++ "]
+            .into_iter()
+            .find(|prefix| written.starts_with(prefix))
+            .filter(|_| header(at));
+        match prefix {
+            Some(prefix)
+                if crate::config::withheld::names_untold(
+                    &written[prefix.len()..],
+                    hidden,
+                    folder,
+                ) =>
+            {
+                shown.push_str(prefix);
+                shown.push_str(crate::config::withheld::WITHHELD_DOCUMENT);
+                shown.push_str(&line[written.len()..]);
+            }
+            _ => shown.push_str(line),
+        }
+    }
+    shown
 }
 
 /// Whether a line the patch adds or takes away holds what `config.get` leaves out of an address

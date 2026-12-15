@@ -2747,7 +2747,8 @@ export interface components {
             made: boolean;
             /**
              * @description The lines of the household's documents that the change makes and takes away, as a unified diff without the
-             *     lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
+             *     lines around them, with their paths relative to the configuration's folder, a path that names a profile the
+             *     caller may not be told of read `[withheld]`, as in `config.get`'s origins; empty where nothing changes, and
              *     where it is withheld.
              */
             patch: string;
